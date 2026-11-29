@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 
 public final class IntegratedEmulatorActivity extends Activity {
+    private boolean saveSyncSessionRegistered;
     public static final String RESULT_GAME_ID = "gameId";
     public static final String RESULT_ELAPSED_SECONDS = "elapsedSeconds";
     private static final int ACCENT = Color.rgb(157, 255, 59);
@@ -97,6 +98,11 @@ public final class IntegratedEmulatorActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        saveSyncSessionRegistered = NativePspSaveTransfer.emulatorStarted();
+        if (!saveSyncSessionRegistered) {
+            Toast.makeText(this, "Aguarde a transferência de saves PSP terminar.", Toast.LENGTH_LONG).show();
+            finish(); return;
+        }
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         if (Build.VERSION.SDK_INT >= 28) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -213,6 +219,7 @@ public final class IntegratedEmulatorActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume(); hideSystemUI();
+        if (!saveSyncSessionRegistered) return;
         getSystemService(InputManager.class).registerInputDeviceListener(inputListener, new Handler(Looper.getMainLooper()));
         syncControllerOverlay(false);
         if (emulatorView != null) emulatorView.resumeEmulation();
@@ -231,10 +238,11 @@ public final class IntegratedEmulatorActivity extends Activity {
         if (achievementOverlay != null) achievementOverlay.destroy();
         if (emulatorView != null) emulatorView.destroy();
         if (romDescriptor != null) { try { romDescriptor.close(); } catch (Exception ignored) {} romDescriptor = null; }
+        if (saveSyncSessionRegistered) { NativePspSaveTransfer.emulatorStopped(); saveSyncSessionRegistered = false; }
         super.onDestroy();
     }
 
-    @Override public void onBackPressed() { closeEmulator(); }
+    @Override public void onBackPressed() { if (launch == null) finish(); else closeEmulator(); }
 
     private int resolvePhysicalPort(int deviceId) {
         if (deviceId <= 0) return 0;

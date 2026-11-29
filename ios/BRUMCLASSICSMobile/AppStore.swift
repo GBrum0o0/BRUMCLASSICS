@@ -24,6 +24,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var lastSyncFailed = false
     @Published private(set) var pokedexSyncFailed = false
     @Published private(set) var activePokedexSyncCount = 0
+    @Published private(set) var activeSaveSyncCount = 0
     @Published private(set) var activeRemoteGamepadSession: MurbRemoteLaunchTarget?
     @Published var selectedGame: Game?
     @Published var message: String?
@@ -70,7 +71,7 @@ final class AppStore: ObservableObject {
         Self.resolveSyncIndicatorState(
             isPaired: isPaired,
             connection: connection,
-            isSyncing: isSyncing,
+            isSyncing: isSyncing || activeSaveSyncCount > 0,
             pendingCount: pendingCount,
             conflictCount: noteConflicts.count,
             lastSuccessfulSyncAt: lastSuccessfulSyncAt,
@@ -114,6 +115,33 @@ final class AppStore: ObservableObject {
     func nativeSaveCatalog(for identity: CanonicalGameIdentity) async throws -> NativeSaveCandidatesResponse {
         guard connection == .online else { throw BridgeError.unreachable }
         return try await bridge.nativeSaveCatalog(for: identity)
+    }
+
+    func pspSaveCatalog(for identity: CanonicalGameIdentity, gameID: String) async throws -> PspSaveCatalog {
+        guard connection == .online else { throw BridgeError.unreachable }
+        return try await bridge.pspSaveCatalog(canonicalGameID: identity.canonicalGameID, gameID: gameID)
+    }
+
+    func beginSaveSyncActivity() { activeSaveSyncCount += 1 }
+    func endSaveSyncActivity() { if activeSaveSyncCount > 0 { activeSaveSyncCount -= 1 } }
+
+    func bindPspSave(for identity: CanonicalGameIdentity, gameID: String, profileID: String, folder: String) async throws -> PspSaveBinding {
+        guard connection == .online else { throw BridgeError.unreachable }
+        return try await bridge.bindPspSave(canonicalGameID: identity.canonicalGameID, gameID: gameID, profileID: profileID, folder: folder)
+    }
+
+    func exportPspSave(for identity: CanonicalGameIdentity, gameID: String) async throws -> PspSaveBundle {
+        guard connection == .online else { throw BridgeError.unreachable }
+        activeSaveSyncCount += 1
+        defer { activeSaveSyncCount -= 1 }
+        return try await bridge.exportPspSave(canonicalGameID: identity.canonicalGameID, gameID: gameID)
+    }
+
+    func uploadPspSave(_ bundle: PspSaveBundle, baseRevision: String?, forceApply: Bool) async throws -> PspSaveReceipt {
+        guard connection == .online else { throw BridgeError.unreachable }
+        activeSaveSyncCount += 1
+        defer { activeSaveSyncCount -= 1 }
+        return try await bridge.uploadPspSave(bundle, baseRevision: baseRevision, forceApply: forceApply)
     }
 
     func uploadNativeSave(_ save: VerifiedLocalBatterySave, identity: CanonicalGameIdentity,

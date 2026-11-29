@@ -10,6 +10,7 @@ import android.provider.DocumentsContract;
 import android.util.AtomicFile;
 
 import com.brumclassics.mobile.emulation.IntegratedEmulatorLaunch;
+import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -233,6 +234,13 @@ public final class ClassicsRepository {
         CoreRegistry.Descriptor core = CoreRegistry.integratedCore(stored.systemId, stored.filename);
         if (core == null) throw new IllegalStateException("Nenhum núcleo integrado aprovado está disponível para este sistema.");
 
+        if ("psp".equals(stored.systemId)) {
+            // Called by the launch worker before opening a core or writing new native saves.
+            File appFiles = context.getFilesDir().getCanonicalFile();
+            NativePspSaveTransfer transfer = new NativePspSaveTransfer(new File(appFiles, "integrated-emulator/saves/psp/PSP/SAVEDATA"), () -> false);
+            transfer.withClosedEmulators(() -> { transfer.recover(); return null; });
+        }
+
         String extension = ClassicsRules.extension(stored.filename);
         boolean directDocument = "ps2".equals(stored.systemId) || "neogeo".equals(stored.systemId);
         File localDownloaded = localFileFromUri(stored.uri);
@@ -331,6 +339,15 @@ public final class ClassicsRepository {
             null, stored.uri, new File(saveDirectory, stored.contentSha256 + ".srm"),
             new File(saveDirectory, stored.contentSha256 + ".save.json"), systemDirectory
         );
+    }
+
+    public synchronized String preparePspSaveSyncIdentity(LocalClassic game) throws Exception {
+        LocalClassic stored = find(game.id);
+        if (stored == null) throw new IllegalStateException("Atualize a pasta de ROMs antes de sincronizar.");
+        ensureIdentity(stored);
+        if (!"psp".equals(stored.systemId)) throw new IllegalStateException("Este jogo não é PSP.");
+        save();
+        return stored.canonicalGameId;
     }
 
     public synchronized SessionResult finishIntegratedSession(String gameId, long elapsedSeconds) throws Exception {

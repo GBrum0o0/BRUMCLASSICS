@@ -197,6 +197,8 @@ enum DirectSaveSyncOutcome: Sendable {
     private let runtime = PocketRuntimeFiles()
     private let playSessions = PocketPlaySessionFiles()
     private var integratedSessionActive = false
+    private var preparingIntegratedLaunch = false
+    @Published private(set) var pspSaveTransferActive = false
     private var activeIntegratedROM: ROMFolderGame?
     private let retroArchFiles = RetroArchLibraryFiles()
     private let romFolder = ROMFolderAccess()
@@ -382,6 +384,9 @@ enum DirectSaveSyncOutcome: Sendable {
         RetroArchLibraryRules.normalizedTitle(ROMTitleRules.clean(value))
     }
     func prepareIntegratedROM(_ rom: ROMFolderGame, launcher: AppStore) async throws -> EmulationLaunchDescriptor {
+        guard !pspSaveTransferActive, !preparingIntegratedLaunch else { throw PocketError.message("Aguarde a preparação ou o Save Sync PSP terminar antes de abrir um jogo.") }
+        preparingIntegratedLaunch = true
+        defer { preparingIntegratedLaunch = false }
         guard IntegratedEmulatorSupport.supports(rom) else {
             throw PocketError.message(IntegratedEmulatorSupport.availabilityReason(for: rom))
         }
@@ -394,6 +399,9 @@ enum DirectSaveSyncOutcome: Sendable {
             await update(record)
         }
         activeIntegratedROM = rom
+        if IntegratedEmulatorSupport.system(for: rom) == .playStationPortable {
+            try PspSaveTransfer.recover(root: PspSaveTransfer.savedataRoot(), historyRoot: PspSaveTransfer.historyRoot())
+        }
         if Self.autoSaveSyncEnabled && launcher.connection == .online && IntegratedEmulatorSupport.system(for: rom) != .playStationPortable {
             await runBoundedPreLaunchSync(rom, launcher: launcher)
         }
@@ -710,6 +718,23 @@ enum DirectSaveSyncOutcome: Sendable {
             throw PocketError.message("Os saves de PSP ficam locais em PSP/SAVEDATA. O Save Sync de bateria SRM ainda não suporta esse formato; nenhum save foi alterado.")
         }
     }
+
+    func preparePspSaveIdentity(_ rom: ROMFolderGame) async throws -> CanonicalGameIdentity {
+        guard !integratedSessionActive, !preparingIntegratedLaunch, IntegratedEmulatorSupport.system(for: rom) == .playStationPortable else {
+            throw PocketError.message("Feche a emulação no iPhone antes de sincronizar saves PSP.")
+        }
+        let staged = try await romFolder.stageForIntegratedPlay(rom)
+        return try await Task.detached(priority: .userInitiated) {
+            try ROMContentInspector.inspect(url: staged, filename: rom.filename, expectedSystem: .playStationPortable)
+        }.value
+    }
+
+    func beginPspSaveTransfer() throws {
+        guard !integratedSessionActive, !preparingIntegratedLaunch, !pspSaveTransferActive else { throw PocketError.message("Feche o jogo e aguarde a transferência atual.") }
+        pspSaveTransferActive = true
+    }
+
+    func endPspSaveTransfer() { pspSaveTransferActive = false }
     func launchROM(_ rom: ROMFolderGame, launcher: AppStore) async {
         if IntegratedEmulatorSupport.system(for: rom) == .playStationPortable,
            !IntegratedEmulatorSupport.supports(rom) {

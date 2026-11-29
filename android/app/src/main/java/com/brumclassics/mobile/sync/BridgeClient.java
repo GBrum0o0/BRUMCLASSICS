@@ -682,6 +682,8 @@ public final class BridgeClient {
             && !preferences.getString("tls_pin", "").isEmpty();
     }
 
+    public PspSaveSyncClient pspSaves() throws java.io.IOException { return new PspSaveSyncClient(context, preferences, baseUrl()); }
+
     public String endpointLabel() {
         String host = preferences.getString("host", "");
         return host.isEmpty() ? "Nenhum launcher conectado" : host + ":" + preferences.getInt("port", 46991);

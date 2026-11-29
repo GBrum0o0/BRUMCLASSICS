@@ -1401,6 +1401,7 @@ private struct GamingROMDetailView: View {
     @State private var showMurbManual = false
     @State private var activeMurbTarget: MurbRemoteLaunchTarget?
     @State private var syncingNativeSave = false
+    @State private var showPspSaveSync = false
     @State private var showSaveConflictDialog = false
     @State private var saveConflictDetail = ""
     @State private var actionMessage = ""
@@ -1557,8 +1558,9 @@ private struct GamingROMDetailView: View {
                         GamingInfoItem(label: "Biblioteca PC", value: linkedPCGame?.title ?? "Não vinculado")
                     ])
                     if system == .playStationPortable {
-                        Text("Saves de PSP ficam armazenados localmente neste aparelho.")
-                            .font(.caption).foregroundStyle(BrumTheme.muted)
+                        Button("SINCRONIZAR SAVES PSP COM PC") { showPspSaveSync = true }
+                            .buttonStyle(.bordered).tint(BrumTheme.primary)
+                            .disabled(store.connection != .online)
                     }
                     if installedCore != nil && system != .playStationPortable {
                         Button {
@@ -1610,6 +1612,10 @@ private struct GamingROMDetailView: View {
         .sheet(item: $associationTarget) { target in
             NavigationStack { PocketGameView(id: target.id) }
                 .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showPspSaveSync) {
+            PspSaveSyncView(rom: activeROM, gameID: linkedPCGame?.id ?? "")
+                .environmentObject(store).environmentObject(pocket)
         }
         .onAppear { GamingOrientation.request(.landscape) }
         .sheet(item: $pocket.pendingROMShare) { ticket in

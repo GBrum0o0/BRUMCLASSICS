@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "format": "psp-savedata-v1",
+  "canonicalGameId": "classic:psp:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "profileId": "primary",
+  "folder": "ULUS12345DATA",
+  "revisionId": "psp:v1:9c15574e99f7b30216b3bbfc60d2fe272022f545add8fccb3707af59930e25ca",
+  "files": [
+    {"path": "PARAM.SFO", "size": 17, "sha256": "13687e2782b28075b3a8a5b3af87fe4ab40bb8e57907414bb0ecd2adfcc4863f", "dataBase64": "QlJVTSBQU1AgZml4dHVyZQo="},
+    {"path": "SLOT0/DATA.BIN", "size": 5, "sha256": "103597c5abb6113da596c18e9d1da69364eafe00a2bfaa8b12e53c44bd6b0429", "dataBase64": "AAEC/v8="}
+  ]
+}

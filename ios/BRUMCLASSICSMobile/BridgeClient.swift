@@ -113,6 +113,35 @@ actor BridgeClient {
 
     func snapshot() async throws -> LibrarySnapshot { try await request(path: "/v1/snapshot") }
 
+    private func pspSaveQuery(_ canonicalGameID: String, gameID: String) -> String {
+        var components = URLComponents()
+        components.queryItems = [URLQueryItem(name: "canonicalGameId", value: canonicalGameID), URLQueryItem(name: "gameId", value: gameID)]
+        return components.percentEncodedQuery ?? ""
+    }
+
+    func pspSaveCatalog(canonicalGameID: String, gameID: String) async throws -> PspSaveCatalog {
+        try await request(path: "/v1/classics/saves/psp?" + pspSaveQuery(canonicalGameID, gameID: gameID))
+    }
+
+    func bindPspSave(canonicalGameID: String, gameID: String, profileID: String, folder: String) async throws -> PspSaveBinding {
+        let body = try JSONSerialization.data(withJSONObject: ["canonicalGameId": canonicalGameID, "gameId": gameID, "profileId": profileID, "folder": folder])
+        return try await request(path: "/v1/classics/saves/psp/bind", method: "POST", body: body)
+    }
+
+    func exportPspSave(canonicalGameID: String, gameID: String) async throws -> PspSaveBundle {
+        let data = try await dataRequest(path: "/v1/classics/saves/psp/export?" + pspSaveQuery(canonicalGameID, gameID: gameID), maximumBytes: 96 * 1024 * 1024, timeout: 120)
+        return try JSONDecoder().decode(PspSaveBundle.self, from: data)
+    }
+
+    func uploadPspSave(_ bundle: PspSaveBundle, baseRevision: String?, forceApply: Bool) async throws -> PspSaveReceipt {
+        try bundle.validate(canonicalGameId: bundle.canonicalGameId, profileId: bundle.profileId)
+        struct Upload: Encodable { let bundle: PspSaveBundle; let baseRevision: String?; let forceApply: Bool }
+        let data = try JSONEncoder().encode(Upload(bundle: bundle, baseRevision: baseRevision, forceApply: forceApply))
+        guard data.count <= 96 * 1024 * 1024 else { throw BridgeError.invalidResponse("Pacote PSP muito grande.") }
+        let response = try await dataRequest(path: "/v1/classics/saves/psp/\(UUID().uuidString)", method: "PUT", body: data, timeout: 120, profileID: bundle.profileId)
+        return try JSONDecoder().decode(PspSaveReceipt.self, from: response)
+    }
+
     func fetchPokedexState(platform: String = "ios") async throws -> PokedexSyncStateDocument {
         try await request(path: "/v1/extensions/pokedex/state?platform=\(platform)&view=0")
     }
@@ -475,20 +504,32 @@ actor BridgeClient {
         }
     }
 
-    private func dataRequest(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, maximumBytes: Int = 24 * 1024 * 1024, timeout: TimeInterval = 15) async throws -> Data {
+    private func dataRequest(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, maximumBytes: Int = 24 * 1024 * 1024, timeout: TimeInterval = 15, profileID: String? = nil) async throws -> Data {
         let candidates = try pairedHosts(overrideHost: overrideHost)
         var lastNetworkError: Error?
         let isRemoteLaunchPost = (method == "POST" && path == "/v1/remote")
         for candidate in candidates {
           guard var request = try makeRequest(path: path, authenticated: authenticated, overrideHost: candidate, overridePort: overridePort, timeout: timeout) else { throw BridgeError.notPaired }
           request.httpMethod = method; request.httpBody = body
+          if let profileID { request.setValue(profileID, forHTTPHeaderField: "X-BrumClassics-Profile-Id") }
           if body != nil { request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type") }
           do {
             let (data, response) = try await session.data(for: request)
             guard data.count <= maximumBytes else { throw BridgeError.invalidResponse("A resposta excede o limite de segurança.") }
             guard let http = response as? HTTPURLResponse else { throw BridgeError.invalidResponse("Resposta de rede inválida.") }
             if http.statusCode == 401 { throw BridgeError.unauthorized }
-            if http.statusCode == 409 { throw BridgeError.conflict }
+            if http.statusCode == 404 && path.hasPrefix("/v1/classics/saves/psp?") {
+                throw BridgeError.server("Atualize o Launcher PC para uma versão com Save Sync PSP. Nenhum save foi alterado.")
+            }
+            if http.statusCode == 409 {
+                if path.hasPrefix("/v1/classics/saves/psp") {
+                    let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                    if object?["status"] as? String != "conflict" {
+                        throw BridgeError.server(object?["message"] as? String ?? "O perfil, a associação ou a sessão PSP mudou. Atualize as pastas antes de tentar novamente.")
+                    }
+                }
+                throw BridgeError.conflict
+            }
             guard (200...299).contains(http.statusCode) else {
                 let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                 throw BridgeError.server((object?["message"] as? String) ?? pairingMessage(object?["error"] as? String) ?? "O launcher recusou a solicitação (\(http.statusCode)).")

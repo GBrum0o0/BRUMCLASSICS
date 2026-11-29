@@ -79,6 +79,8 @@ import com.brumclassics.mobile.murb.MurbRemoteGamepadActivity;
 import com.brumclassics.mobile.murb.MurbRemoteProtocol;
 import com.brumclassics.mobile.emulation.IntegratedEmulatorLaunch;
 import com.brumclassics.mobile.sync.BridgeClient;
+import com.brumclassics.mobile.sync.PspSaveSyncClient;
+import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
 import com.brumclassics.mobile.sync.MobileSyncState;
 import com.brumclassics.mobile.update.MobileUpdateManager;
 
@@ -97,6 +99,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 public final class MainActivity extends Activity {
+    private boolean pspSaveBusy;
     private static final int REQUEST_ROM_TREE = 7301;
     private static final int REQUEST_RUNTIME_TREE = 7302;
     private static final int REQUEST_INTEGRATED_EMULATOR = 7303;
@@ -3422,8 +3425,16 @@ public final class MainActivity extends Activity {
             page.addView(syncSave, margins(-1, 6, -1, 4, 44));
             page.addView(syncSaveStatus, margins(-1, 0, -1, 6));
         }
+        if (isPsp) {
+            Button pspSave = gamingAction("SAVE PSP · ENVIAR / RECEBER", false, null);
+            TextView pspStatus = text("Manual · uma pasta SAVEDATA · Auto Sync PSP desativado", 11, MUTED, false);
+            pspSave.setEnabled("connected".equals(syncState) && !pspSaveBusy);
+            pspSave.setOnClickListener(v -> openPspSaves(game, linked, pspSave, pspStatus));
+            page.addView(pspSave, margins(-1, 6, -1, 4, 44));
+            page.addView(pspStatus, margins(-1, 0, -1, 6));
+        }
         String infoText = isPsp
-                ? "Disponível neste celular.\nSaves de PSP ficam armazenados localmente neste aparelho.\nArquivo: " + game.filename
+                ? "Disponível neste celular.\nSave PSP manual: associe uma pasta antes de enviar ou receber do PC.\nArquivo: " + game.filename
                 : "Disponível neste celular.\nArquivo: " + game.filename;
         page.addView(noteCard("INFORMAÇÕES DO JOGO", infoText), margins(-1, 12, -1, 0));
         String unavailable = game.raGameId <= 0 ? "Vincule o ID oficial do jogo para carregar as conquistas."
@@ -3990,6 +4001,82 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private interface PspWork<T> { T run() throws Exception; }
+    private <T> void pspTask(Button button, TextView status, PspWork<T> work, java.util.function.Consumer<T> done,
+                             java.util.function.Consumer<PspSaveSyncClient.Conflict> conflict) {
+        if (pspSaveBusy) return;
+        pspSaveBusy = true; button.setEnabled(false); status.setText("Aguarde… Feche todos os emuladores no celular e todas as sessões PSP no PC.");
+        modelExecutor.execute(() -> {
+            try {
+                T result = work.run();
+                handler.post(() -> { pspSaveBusy = false; if (isFinishing() || isDestroyed()) return; button.setEnabled("connected".equals(syncState)); done.accept(result); });
+            } catch (Exception error) {
+                handler.post(() -> {
+                    pspSaveBusy = false; if (isFinishing() || isDestroyed()) return; button.setEnabled("connected".equals(syncState)); status.setText(error.getMessage());
+                    if (error instanceof PspSaveSyncClient.Conflict && conflict != null) conflict.accept((PspSaveSyncClient.Conflict) error);
+                });
+            }
+        });
+    }
+    private void openPspSaves(LocalClassic game, Game linked, Button button, TextView status) {
+        final PspSaveSyncClient client;
+        try { client = bridgeClient.pspSaves(); }
+        catch (java.io.IOException error) { status.setText("Não foi possível resolver a pasta privada do aplicativo."); return; }
+        pspTask(button, status, () -> client.open(classicsRepository.preparePspSaveSyncIdentity(game), linked == null ? game.launcherGameId : linked.id), session -> {
+            java.util.LinkedHashMap<String, String> names = new java.util.LinkedHashMap<>();
+            try {
+                for (NativePspSaveTransfer.Folder f : session.localFolders)
+                    names.put(f.name, f.name + " · celular: " + f.fileCount + " arquivos, " + f.sizeBytes + " bytes");
+                for (int i = 0; i < session.pcFolders.length(); i++) {
+                    org.json.JSONObject f = session.pcFolders.getJSONObject(i); String name = f.getString("name");
+                    names.put(name, names.getOrDefault(name, name) + " · PC: " + f.getInt("fileCount") + " arquivos, " + f.getLong("sizeBytes") + " bytes");
+                }
+            } catch (Exception error) { status.setText(error.getMessage()); return; }
+            List<String> folders = new ArrayList<>(names.keySet()); List<String> labels = new ArrayList<>(names.values());
+            labels.add("Digitar o nome exato de outra pasta…");
+            status.setText("Escolha explicitamente uma pasta para " + game.title + " · perfil " + session.profileId);
+            new AlertDialog.Builder(this).setTitle("Pasta SAVEDATA · " + session.profileId)
+                    .setItems(labels.toArray(new String[0]), (d, which) -> {
+                        if (which < folders.size()) confirmPspBinding(game, client, session, folders.get(which), button, status);
+                        else {
+                            EditText input = new EditText(this); input.setSingleLine(true); input.setHint("Ex.: ULUS12345DATA");
+                            new AlertDialog.Builder(this).setTitle("Nome da pasta PSP").setView(input)
+                                    .setMessage("Use o nome exato. A pasta pode ainda não existir para receber um save. Nenhuma pasta será escolhida automaticamente.")
+                                    .setPositiveButton("Escolher", (dialog, w) -> confirmPspBinding(game, client, session, input.getText().toString(), button, status))
+                                    .setNegativeButton("Cancelar", null).show();
+                        }
+                    }).setNegativeButton("Cancelar", null).show();
+        }, null);
+    }
+    private void confirmPspBinding(LocalClassic game, PspSaveSyncClient client, PspSaveSyncClient.Session session, String folder, Button button, TextView status) {
+        new AlertDialog.Builder(this).setTitle("Associar pasta PSP?")
+                .setMessage("Jogo: " + game.title + "\nPerfil: " + session.profileId + "\nPasta: " + folder + "\nPC: " + session.fingerprint +
+                        "\n\nEsta associação usa a identidade verificada da ROM. Apenas esta pasta será transferida; as outras permanecem preservadas.")
+                .setPositiveButton("Associar", (d, w) -> pspTask(button, status, () -> { client.bind(session, folder); return folder; }, bound -> {
+                    status.setText("Pasta associada: " + bound + " · Auto Sync PSP desativado");
+                    new AlertDialog.Builder(this).setTitle("Save PSP · " + bound)
+                            .setItems(new String[]{"Enviar deste celular para o PC", "Receber do PC neste celular"}, (dialog, which) ->
+                                    confirmPspTransfer(client, session, which == 0, button, status))
+                            .setNegativeButton("Cancelar", null).show();
+                }, null)).setNegativeButton("Cancelar", null).show();
+    }
+    private void confirmPspTransfer(PspSaveSyncClient client, PspSaveSyncClient.Session session, boolean send, Button button, TextView status) {
+        new AlertDialog.Builder(this).setTitle(send ? "Enviar pasta ao PC?" : "Receber pasta do PC?")
+                .setMessage("Pasta: " + session.folder() + "\nPerfil: " + session.profileId + "\n\n" +
+                        (send ? "A pasta selecionada do PC será substituída pelo save deste celular." : "A pasta selecionada deste celular será substituída pelo save do PC.") +
+                        " O conteúdo anterior será preservado em backup verificado. Feche todos os emuladores no celular e todas as sessões PSP no PC.")
+                .setPositiveButton(send ? "Enviar" : "Receber", (d, w) -> performPspTransfer(client, session, send, false, button, status))
+                .setNegativeButton("Cancelar", null).show();
+    }
+    private void performPspTransfer(PspSaveSyncClient client, PspSaveSyncClient.Session session, boolean send, boolean override, Button button, TextView status) {
+        pspTask(button, status, () -> send ? client.send(session, override) : client.receive(session, override), status::setText,
+                conflict -> new AlertDialog.Builder(this).setTitle("Conflito PSP · nenhuma escolha automática")
+                        .setMessage(conflict.getMessage() + "\n\nPasta: " + session.folder() + "\nPerfil: " + session.profileId + "\nO conteúdo anterior será preservado em backup.")
+                        .setPositiveButton(send ? "Usar este celular no PC" : "Usar PC neste celular", (d, w) ->
+                                performPspTransfer(client, session, send, true, button, status))
+                        .setNegativeButton("Cancelar", null).show());
+    }
+
     private void triggerManualSaveSync(LocalClassic game, Game linked, Button syncButton, TextView statusLabel, String conflictChoice) {
         syncButton.setEnabled(false);
         syncButton.setText("SINCRONIZANDO SAVE…");
@@ -4046,6 +4133,7 @@ public final class MainActivity extends Activity {
     }
 
     private void startIntegratedClassic(LocalClassic game, int virtualPadPort) {
+        if (pspSaveBusy) { Toast.makeText(this, "Aguarde a transferência de saves PSP terminar.", Toast.LENGTH_LONG).show(); return; }
         Toast.makeText(this, "Iniciando jogo…", Toast.LENGTH_SHORT).show();
         modelExecutor.execute(() -> {
             try {
