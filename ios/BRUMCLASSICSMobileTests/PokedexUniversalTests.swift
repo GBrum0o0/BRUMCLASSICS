@@ -2,6 +2,65 @@ import XCTest
 @testable import BRUMCLASSICSMobile
 
 final class PokedexUniversalTests: XCTestCase {
+    @MainActor
+    func testCaptureRetryOnlySchedulesRecoverableStorageFailures() {
+        XCTAssertFalse(PokedexUniversalCoordinator.shouldRetryCapturePersistence(PokedexUniversalError.invalidSpecies(0)))
+        XCTAssertFalse(PokedexUniversalCoordinator.shouldRetryCapturePersistence(PokedexUniversalError.invalidBackup("campo inválido")))
+        XCTAssertFalse(PokedexUniversalCoordinator.shouldRetryCapturePersistence(PokedexUniversalError.checksumMismatch))
+        XCTAssertFalse(PokedexUniversalCoordinator.shouldRetryCapturePersistence(NSError(domain: NSCocoaErrorDomain, code: CocoaError.Code.fileReadCorruptFile.rawValue)))
+        XCTAssertTrue(PokedexUniversalCoordinator.shouldRetryCapturePersistence(NSError(domain: NSCocoaErrorDomain, code: CocoaError.Code.fileWriteOutOfSpace.rawValue)))
+        XCTAssertTrue(PokedexUniversalCoordinator.shouldRetryCapturePersistence(NSError(domain: NSCocoaErrorDomain, code: CocoaError.Code.fileReadNoPermission.rawValue)))
+    }
+
+    func testSyncRejectsTamperingAndUnsupportedHeadersWithoutChangingCollection() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PokedexUniversalStore(registry: BrumExtensionRegistry(storageRoot: root))
+        _ = try store.recordCapture(nationalDexNumber: 7, isShiny: false, gameTitle: "FireRed")
+        let original = try store.loadSyncState()
+        var payload = original
+        payload.records = [] // Keep the original hash: this must never erase or certify corrupted data.
+        XCTAssertThrowsError(try store.mergeSyncPayload(payload))
+        for (field, value) in [("schemaVersion", 99 as Any), ("extensionId", "other.extension" as Any),
+                               ("catalogVersion", "99.0.0" as Any)] {
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+            json[field] = value
+            let unsupported = try JSONDecoder().decode(PokedexSyncStateDocument.self, from: JSONSerialization.data(withJSONObject: json))
+            XCTAssertThrowsError(try store.mergeSyncPayload(unsupported))
+        }
+        XCTAssertEqual(try store.loadSyncState(), original)
+        XCTAssertNoThrow(try store.mergeSyncPayload(original))
+    }
+
+    @MainActor
+    func testDiscoveryRetriesFailedPersistenceWithoutRecaptureOrDuplicatePopup() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let registry = BrumExtensionRegistry(storageRoot: root)
+        let store = PokedexUniversalStore(registry: registry)
+        let profileID = "retry-\(UUID().uuidString)"
+        let coordinator = PokedexUniversalCoordinator(store: store, profileID: profileID)
+        var discoveries: [PokedexDiscoveryEvent] = []
+        store.onDiscovery = { discoveries.append($0) }
+        let profile = try registry.isolatedStorageURL(for: BrumExtensionManifest.pokedexUniversal.id, profileID: profileID)
+        let collection = profile.appendingPathComponent("collection-v1.json")
+        // Block only this test's collection file. Existing user files are never involved.
+        try FileManager.default.createDirectory(at: collection, withIntermediateDirectories: true)
+        coordinator.handleDetectedCapture(nationalDexNumber: 7, isShiny: false, gameTitle: "FireRed",
+                                          gameID: "fr", systemID: "gba", captureLocation: "Pallet Town")
+        XCTAssertEqual(discoveries.count, 0)
+        try FileManager.default.removeItem(at: collection)
+        coordinator.retryPendingCaptures()
+        XCTAssertEqual(discoveries.count, 1)
+        XCTAssertEqual(try store.loadSyncState(profileID: profileID).records.first?.nationalDexNumber, 7)
+        let firstTimestamp = discoveries.first?.capturedAt
+        coordinator.retryPendingCaptures()
+        coordinator.handleDetectedCapture(nationalDexNumber: 7, isShiny: false, gameTitle: "FireRed",
+                                          gameID: "fr", systemID: "gba", captureLocation: "Route 1")
+        XCTAssertEqual(discoveries.count, 1)
+        XCTAssertEqual(try store.loadSyncState(profileID: profileID).records.first?.capturedAt, firstTimestamp)
+    }
+
     func testBackupRejectsForeignProfileAndAtomicInvalidBatch() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

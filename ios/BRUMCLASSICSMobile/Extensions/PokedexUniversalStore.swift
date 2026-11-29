@@ -796,6 +796,14 @@ final class PokedexUniversalStore {
     func mergeSyncPayload(_ payload: PokedexSyncStateDocument, profileID: String = "primary") throws -> PokedexMergeResult {
         lock.lock()
         defer { lock.unlock() }
+        guard payload.schemaVersion == 1,
+              payload.extensionId == BrumExtensionManifest.pokedexUniversal.id,
+              payload.catalogVersion == Self.catalogVersion else {
+            throw PokedexUniversalError.invalidBackup("documento de sincronização incompatível.")
+        }
+        guard payload.contentSha256 == Self.canonicalRecordsHash(payload.records) else {
+            throw PokedexUniversalError.checksumMismatch
+        }
         return try mergeCollection(profileID: profileID, incomingRecords: payload.records, incomingOwnerProfileId: payload.ownerProfileId)
     }
 

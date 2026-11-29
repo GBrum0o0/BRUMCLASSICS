@@ -254,6 +254,21 @@ final class PokedexUniversalCoordinator: ObservableObject {
     let profileID: String
     private var captureObserver: NSObjectProtocol?
     private var updateObserver: NSObjectProtocol?
+    private var activationObserver: NSObjectProtocol?
+    private var captureRetryTask: Task<Void, Never>?
+    private struct PendingCapture {
+        let dex: Int
+        let isShiny: Bool
+        let gameTitle: String
+        let gameID: String
+        let systemID: String
+        let location: String
+        let capturedAt: String
+    }
+    // Keep confirmed events until the atomic collection write succeeds. The core
+    // deduplicates detections, so a disk error cannot rely on another capture event.
+    private var pendingCaptures: [String: PendingCapture] = [:]
+    private var captureWriteFailed = false
 
     init(store: PokedexUniversalStore = .shared, profileID: String = "primary") {
         self.store = store
@@ -321,6 +336,11 @@ final class PokedexUniversalCoordinator: ObservableObject {
                 self?.reload()
             }
         }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.retryPendingCaptures() }
+        }
     }
 
     func reload() {
@@ -341,6 +361,8 @@ final class PokedexUniversalCoordinator: ObservableObject {
         isExtensionEnabled = enabled
         if !enabled {
             isDeviceOpen = false
+        } else {
+            retryPendingCaptures()
         }
     }
 
@@ -353,20 +375,76 @@ final class PokedexUniversalCoordinator: ObservableObject {
         captureLocation: String
     ) {
         guard isExtensionEnabled, (1...809).contains(nationalDexNumber) else { return }
-        guard let result = try? store.recordCapture(
+        let key = "\(nationalDexNumber):\(isShiny ? "shiny" : "normal")"
+        if pendingCaptures[key] == nil {
+            pendingCaptures[key] = PendingCapture(dex: nationalDexNumber, isShiny: isShiny,
+                gameTitle: gameTitle, gameID: gameID, systemID: systemID,
+                location: captureLocation, capturedAt: PokedexUniversalStore.currentIsoTimestamp())
+        }
+        retryPendingCaptures()
+    }
+
+    func retryPendingCaptures() {
+        guard isExtensionEnabled else { return }
+        var hasRetryableFailure = false
+        for key in Array(pendingCaptures.keys).sorted() {
+            guard let capture = pendingCaptures[key] else { continue }
+            do {
+                try persistDetectedCapture(capture)
+                pendingCaptures.removeValue(forKey: key)
+            } catch {
+                captureWriteFailed = true
+                hasRetryableFailure = hasRetryableFailure || Self.shouldRetryCapturePersistence(error)
+                syncFeedback = "Descoberta aguardando gravação no iPhone: \(error.localizedDescription)"
+            }
+        }
+        if pendingCaptures.isEmpty, captureWriteFailed {
+            captureWriteFailed = false
+            syncFeedback = "Descoberta salva no iPhone."
+        }
+        if !hasRetryableFailure {
+            captureRetryTask?.cancel()
+            captureRetryTask = nil
+        }
+        guard hasRetryableFailure, captureRetryTask == nil,
+              UIApplication.shared.applicationState == .active else { return }
+        captureRetryTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) }
+            catch { return }
+            guard let self else { return }
+            self.captureRetryTask = nil
+            guard UIApplication.shared.applicationState == .active else { return }
+            self.retryPendingCaptures()
+        }
+    }
+
+    static func shouldRetryCapturePersistence(_ error: Error) -> Bool {
+        let storageError = error as NSError
+        guard storageError.domain == NSCocoaErrorDomain else { return false }
+        // Data validation cannot recover on a timer. Only retry storage failures
+        // that can change when space/access/file protection becomes available.
+        return [CocoaError.Code.fileReadNoPermission.rawValue,
+                CocoaError.Code.fileWriteNoPermission.rawValue,
+                CocoaError.Code.fileWriteOutOfSpace.rawValue,
+                CocoaError.Code.fileReadUnknown.rawValue,
+                CocoaError.Code.fileWriteUnknown.rawValue].contains(storageError.code)
+    }
+
+    private func persistDetectedCapture(_ capture: PendingCapture) throws {
+        let result = try store.recordCapture(
             ownerProfileId: profileID,
-            nationalDexNumber: nationalDexNumber,
-            isShiny: isShiny,
-            gameTitle: gameTitle,
-            gameId: gameID,
-            systemId: systemID,
-            capturedAt: nil,
-            captureLocation: captureLocation
-        ) else { return }
+            nationalDexNumber: capture.dex,
+            isShiny: capture.isShiny,
+            gameTitle: capture.gameTitle,
+            gameId: capture.gameID,
+            systemId: capture.systemID,
+            capturedAt: capture.capturedAt,
+            captureLocation: capture.location
+        )
 
         reload()
-        selectedDexNumber = nationalDexNumber
-        if isShiny {
+        selectedDexNumber = capture.dex
+        if capture.isShiny {
             selectedTab = .shinies
         }
         NotificationCenter.default.post(name: .brumPokedexCollectionUpdated, object: nil)

@@ -2,6 +2,16 @@ import XCTest
 @testable import BRUMCLASSICSMobile
 
 final class MobileExperienceTests: XCTestCase {
+    func testPokedexSyncInFlightOverridesPreviousGreenOrFailure() {
+        for failed in [false, true] {
+            XCTAssertEqual(AppStore.resolveSyncIndicatorState(
+                isPaired: true, connection: .online, isSyncing: false,
+                pendingCount: 0, conflictCount: 0, lastSuccessfulSyncAt: Date(),
+                lastSyncFailed: failed, activePokedexSyncCount: 1
+            ), .syncing)
+        }
+    }
+
     func testOfflineStateExplainsCacheAndPendingChanges() {
         let value = MobileSyncSummary.make(connection: .offline, paired: true, cachedGames: 42, pending: 3, lastSuccess: Date())
         XCTAssertEqual(value.title, "Dados salvos no aparelho")

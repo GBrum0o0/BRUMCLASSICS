@@ -23,6 +23,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var isSyncing = false
     @Published private(set) var lastSyncFailed = false
     @Published private(set) var pokedexSyncFailed = false
+    @Published private(set) var activePokedexSyncCount = 0
     @Published private(set) var activeRemoteGamepadSession: MurbRemoteLaunchTarget?
     @Published var selectedGame: Game?
     @Published var message: String?
@@ -73,7 +74,8 @@ final class AppStore: ObservableObject {
             pendingCount: pendingCount,
             conflictCount: noteConflicts.count,
             lastSuccessfulSyncAt: lastSuccessfulSyncAt,
-            lastSyncFailed: lastSyncFailed || pokedexSyncFailed
+            lastSyncFailed: lastSyncFailed || pokedexSyncFailed,
+            activePokedexSyncCount: activePokedexSyncCount
         )
     }
 
@@ -84,9 +86,10 @@ final class AppStore: ObservableObject {
         pendingCount: Int,
         conflictCount: Int,
         lastSuccessfulSyncAt: Date?,
-        lastSyncFailed: Bool
+        lastSyncFailed: Bool,
+        activePokedexSyncCount: Int = 0
     ) -> SyncIndicatorState {
-        if isSyncing || connection == .connecting {
+        if isSyncing || activePokedexSyncCount > 0 || connection == .connecting {
             return .syncing
         }
         guard isPaired else {
@@ -178,6 +181,8 @@ final class AppStore: ObservableObject {
         guard isPaired, connection == .online else {
             return "Modo offline ativo. A coleção local permanece salva neste iPhone e sincronizará quando o PC estiver online."
         }
+        activePokedexSyncCount += 1
+        defer { activePokedexSyncCount -= 1 }
         do {
             let localDoc = try PokedexUniversalStore.shared.loadSyncState(profileID: profileID)
             _ = try await bridge.syncPokedex(localDoc, platform: "ios")
@@ -590,7 +595,7 @@ final class AppStore: ObservableObject {
         }
         if event["type"] as? String == "achievement_unlocked" {
             if let payload = BrumAchievementOverlayPayload.fromBridgeEvent(event) {
-                BrumAchievementOverlayCoordinator.shared.enqueue(payload)
+                BrumAchievementOverlayCoordinator.shared.enqueuePreferringActiveEmulator(payload)
             }
             await refresh()
             return
