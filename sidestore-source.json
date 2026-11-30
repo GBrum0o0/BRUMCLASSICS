@@ -21,12 +21,22 @@
       "tintColor": "#10B981",
       "category": "games",
       "screenshotURLs": [],
-      "version": "0.40.0",
-      "versionDate": "2026-11-30T10:55:33Z",
-      "versionDescription": "# BRUMCLASSICS+ iOS 0.40.0 — Save Sync PSP automático\n\n- Corrige a checagem dos caminhos internos do iOS que podia bloquear o início do PSP com **“Links não são permitidos no Save Sync PSP”**. Preserva o bloqueio de links dentro dos saves e do histórico.\n- Sincroniza a pasta PSP vinculada antes de iniciar e depois de encerrar o jogo. Pendências offline são tentadas ao reconectar ou retornar ao app.\n- Configure a pasta uma única vez em **Save Sync PSP · Configurar** e mantenha **Auto Save Sync** ativado. Requer PC 2.1.48 ou posterior e aplicativo móvel aberto.\n- Compara as revisões dos dois aparelhos e a última revisão comum confirmada. Alterações simultâneas ou desaparecimento de um save antes sincronizado exigem escolha manual; não há substituição forçada automática nem propagação de exclusão.\n- Backups, recuperação de interrupções e transferência manual para resolver conflitos continuam disponíveis. Emuladores ficam fechados durante a transferência.\n- Pendências são separadas por computador e jogo. A preparação aguarda o término da transferência, inclusive após cancelamento, antes de liberar a emulação.\n\nMantém o limite de uma pasta por associação, 512 arquivos e 64 MiB. Não habilita novos formatos de outros consoles. A validação de salvar pelo menu e recuperar em **Continue** entre aparelhos físicos ainda está pendente; não certifica todos os jogos PSP.\n\nA IPA precisa da assinatura pessoal pelo método habitual de instalação.",
-      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.40.0/BRUMCLASSICS-MOVEL-IOS-0.40.0.ipa",
-      "size": 16289853,
+      "version": "0.41.0",
+      "versionDate": "2026-11-30T15:57:30Z",
+      "versionDescription": "# BRUMCLASSICS+ iOS 0.41.0 — Conexão e Save Sync PSP\n\n- O indicador fica **vermelho quando desconectado**, **amarelo durante atividade de sincronização** e **verde conectado**. Pendências, conflitos e falhas anteriores de save permanecem no detalhe da sincronização, sem simular queda de conexão.\n- As mensagens automáticas identificam o jogo a que se referem. A primeira consulta PSP permite 30 segundos para a identificação completa da ROM no PC, mantendo o cancelamento protegido da operação automática.\n- **Atualize o Launcher PC para 2.1.49**: ele corrige a comparação de ROMs PSP grandes com o iPhone e a localização da pasta SAVEDATA usada pelo núcleo PC. Não é preciso criar um novo save para corrigir a identificação.\n\nO vínculo inicial da pasta continua necessário uma vez; depois o Save Sync opera ao abrir, encerrar e reconectar, com o app aberto e emuladores fechados. Versões divergentes exigem escolha manual. Não permite transferir saves entre ROMs realmente diferentes.\n\nA transferência e a recuperação em **Continue** entre aparelhos físicos ainda aguardam validação. Preserva a correção de caminhos internos do iOS da versão 0.40.0.",
+      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.41.0/BRUMCLASSICS-MOVEL-IOS-0.41.0.ipa",
+      "size": 16289832,
       "versions": [
+        {
+          "version": "0.41.0",
+          "buildVersion": "74",
+          "date": "2026-11-30T15:57:30Z",
+          "localizedDescription": "# BRUMCLASSICS+ iOS 0.41.0 — Conexão e Save Sync PSP\n\n- O indicador fica **vermelho quando desconectado**, **amarelo durante atividade de sincronização** e **verde conectado**. Pendências, conflitos e falhas anteriores de save permanecem no detalhe da sincronização, sem simular queda de conexão.\n- As mensagens automáticas identificam o jogo a que se referem. A primeira consulta PSP permite 30 segundos para a identificação completa da ROM no PC, mantendo o cancelamento protegido da operação automática.\n- **Atualize o Launcher PC para 2.1.49**: ele corrige a comparação de ROMs PSP grandes com o iPhone e a localização da pasta SAVEDATA usada pelo núcleo PC. Não é preciso criar um novo save para corrigir a identificação.\n\nO vínculo inicial da pasta continua necessário uma vez; depois o Save Sync opera ao abrir, encerrar e reconectar, com o app aberto e emuladores fechados. Versões divergentes exigem escolha manual. Não permite transferir saves entre ROMs realmente diferentes.\n\nA transferência e a recuperação em **Continue** entre aparelhos físicos ainda aguardam validação. Preserva a correção de caminhos internos do iOS da versão 0.40.0.",
+          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.41.0/BRUMCLASSICS-MOVEL-IOS-0.41.0.ipa",
+          "size": 16289832,
+          "sha256": "b6f88a20e6a5a89abbb2db4dcbf2ea60f0d52c07fb486f7cff5f8872084e1cdd",
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.40.0",
           "buildVersion": "73",
