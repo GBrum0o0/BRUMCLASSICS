@@ -21,12 +21,22 @@
       "tintColor": "#10B981",
       "category": "games",
       "screenshotURLs": [],
-      "version": "0.39.0",
-      "versionDate": "2026-11-29T23:56:30Z",
-      "versionDescription": "# BRUMCLASSICS+ iOS 0.39.0 — Save Sync manual PSP\n\n- No detalhe do jogo PSP no Gaming Mode, associe explicitamente uma pasta de saves ao jogo, perfil e PC e escolha enviar ou receber.\n- Uma pasta por operação, com jogos fechados; backup verificado, recuperação de interrupções e confirmação adicional em conflitos. Sincronização automática PSP permanece desativada.\n- Requer Brum Classics PC 2.1.48 ou posterior. Não converte formatos nem habilita saves de outros consoles.\n- Preserva descobertas pendentes da Pokédex e verifica o resultado da sincronização.\n\nOs testes de protocolo e arquivos usam dados sintéticos. Salvar pelo menu e recuperar em Continue em um PSP emulado no aparelho físico ainda aguarda validação. Esta versão não certifica compatibilidade universal de jogos PSP.\n\nInstalação pessoal: assine a IPA com seu método habitual; preserve o identificador do aplicativo e faça backup antes de migrar entre métodos de assinatura.",
-      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.39.0/BRUMCLASSICS-MOVEL-IOS-0.39.0.ipa",
-      "size": 16252028,
+      "version": "0.40.0",
+      "versionDate": "2026-11-30T10:55:33Z",
+      "versionDescription": "# BRUMCLASSICS+ iOS 0.40.0 — Save Sync PSP automático\n\n- Corrige a checagem dos caminhos internos do iOS que podia bloquear o início do PSP com **“Links não são permitidos no Save Sync PSP”**. Preserva o bloqueio de links dentro dos saves e do histórico.\n- Sincroniza a pasta PSP vinculada antes de iniciar e depois de encerrar o jogo. Pendências offline são tentadas ao reconectar ou retornar ao app.\n- Configure a pasta uma única vez em **Save Sync PSP · Configurar** e mantenha **Auto Save Sync** ativado. Requer PC 2.1.48 ou posterior e aplicativo móvel aberto.\n- Compara as revisões dos dois aparelhos e a última revisão comum confirmada. Alterações simultâneas ou desaparecimento de um save antes sincronizado exigem escolha manual; não há substituição forçada automática nem propagação de exclusão.\n- Backups, recuperação de interrupções e transferência manual para resolver conflitos continuam disponíveis. Emuladores ficam fechados durante a transferência.\n- Pendências são separadas por computador e jogo. A preparação aguarda o término da transferência, inclusive após cancelamento, antes de liberar a emulação.\n\nMantém o limite de uma pasta por associação, 512 arquivos e 64 MiB. Não habilita novos formatos de outros consoles. A validação de salvar pelo menu e recuperar em **Continue** entre aparelhos físicos ainda está pendente; não certifica todos os jogos PSP.\n\nA IPA precisa da assinatura pessoal pelo método habitual de instalação.",
+      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.40.0/BRUMCLASSICS-MOVEL-IOS-0.40.0.ipa",
+      "size": 16289853,
       "versions": [
+        {
+          "version": "0.40.0",
+          "buildVersion": "73",
+          "date": "2026-11-30T10:55:33Z",
+          "localizedDescription": "# BRUMCLASSICS+ iOS 0.40.0 — Save Sync PSP automático\n\n- Corrige a checagem dos caminhos internos do iOS que podia bloquear o início do PSP com **“Links não são permitidos no Save Sync PSP”**. Preserva o bloqueio de links dentro dos saves e do histórico.\n- Sincroniza a pasta PSP vinculada antes de iniciar e depois de encerrar o jogo. Pendências offline são tentadas ao reconectar ou retornar ao app.\n- Configure a pasta uma única vez em **Save Sync PSP · Configurar** e mantenha **Auto Save Sync** ativado. Requer PC 2.1.48 ou posterior e aplicativo móvel aberto.\n- Compara as revisões dos dois aparelhos e a última revisão comum confirmada. Alterações simultâneas ou desaparecimento de um save antes sincronizado exigem escolha manual; não há substituição forçada automática nem propagação de exclusão.\n- Backups, recuperação de interrupções e transferência manual para resolver conflitos continuam disponíveis. Emuladores ficam fechados durante a transferência.\n- Pendências são separadas por computador e jogo. A preparação aguarda o término da transferência, inclusive após cancelamento, antes de liberar a emulação.\n\nMantém o limite de uma pasta por associação, 512 arquivos e 64 MiB. Não habilita novos formatos de outros consoles. A validação de salvar pelo menu e recuperar em **Continue** entre aparelhos físicos ainda está pendente; não certifica todos os jogos PSP.\n\nA IPA precisa da assinatura pessoal pelo método habitual de instalação.",
+          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.40.0/BRUMCLASSICS-MOVEL-IOS-0.40.0.ipa",
+          "size": 16289853,
+          "sha256": "1d8804fa7c8d21f95d7ae5146e00703877d0d7322908be20d55479b31ffe4a17",
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.39.0",
           "buildVersion": "72",
