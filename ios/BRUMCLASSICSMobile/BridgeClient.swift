@@ -120,7 +120,7 @@ actor BridgeClient {
     }
 
     func pspSaveCatalog(canonicalGameID: String, gameID: String) async throws -> PspSaveCatalog {
-        try await request(path: "/v1/classics/saves/psp?" + pspSaveQuery(canonicalGameID, gameID: gameID))
+        try await request(path: "/v1/classics/saves/psp?" + pspSaveQuery(canonicalGameID, gameID: gameID), timeout: 30)
     }
 
     func bindPspSave(canonicalGameID: String, gameID: String, profileID: String, folder: String) async throws -> PspSaveBinding {

@@ -91,26 +91,10 @@ final class AppStore: ObservableObject {
         lastSyncFailed: Bool,
         activePokedexSyncCount: Int = 0
     ) -> SyncIndicatorState {
-        if isSyncing || activePokedexSyncCount > 0 || connection == .connecting {
-            return .syncing
-        }
-        guard isPaired else {
-            return .unsynced
-        }
-        switch connection {
-        case .offline, .error:
-            return .unsynced
-        case .connecting:
-            return .syncing
-        case .online:
-            if lastSyncFailed || conflictCount > 0 || lastSuccessfulSyncAt == nil {
-                return .unsynced
-            }
-            if pendingCount > 0 {
-                return .syncing
-            }
-            return .synced
-        }
+        // This dot reports the PC connection, not whether every save or note
+        // has been synchronized. Pending/conflicting saves keep their detail.
+        guard isPaired, connection == .online else { return .unsynced }
+        return isSyncing || activePokedexSyncCount > 0 ? .syncing : .synced
     }
 
     func nativeSaveCatalog(for identity: CanonicalGameIdentity) async throws -> NativeSaveCandidatesResponse {

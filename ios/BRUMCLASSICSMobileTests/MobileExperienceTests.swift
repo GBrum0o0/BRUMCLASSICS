@@ -313,109 +313,47 @@ final class MobileExperienceTests: XCTestCase {
         XCTAssertEqual(snapFF7DeletedLocal.library.map(\.id), ["drive:drv-ff7-1"])
     }
 
-    func testSyncIndicatorStateReflectsRealSyncGreenOrangeRed() {
-        let syncedAt = Date(timeIntervalSince1970: 1_700_000_000)
+    func testConnectedIndicatorIsGreenEvenWithPendingOrFailedSaves() {
+        for failed in [false, true] {
+            for previousSuccess in [nil, Date()] as [Date?] {
+                for (pending, conflicts) in [(0, 0), (3, 2)] {
+                    XCTAssertEqual(AppStore.resolveSyncIndicatorState(
+                        isPaired: true, connection: .online, isSyncing: false,
+                        pendingCount: pending, conflictCount: conflicts, lastSuccessfulSyncAt: previousSuccess,
+                        lastSyncFailed: failed
+                    ), .synced)
+                }
+            }
+        }
+    }
 
-        // Verde: pareado, online, sem pendências, sem conflitos, sem falha e última sincronização concluída
-        XCTAssertEqual(
-            AppStore.resolveSyncIndicatorState(
-                isPaired: true,
-                connection: .online,
-                isSyncing: false,
-                pendingCount: 0,
-                conflictCount: 0,
-                lastSuccessfulSyncAt: syncedAt,
-                lastSyncFailed: false
-            ),
-            .synced
-        )
+    func testConnectedIndicatorIsYellowOnlyDuringAnActiveTransfer() {
+        XCTAssertEqual(AppStore.resolveSyncIndicatorState(
+            isPaired: true, connection: .online, isSyncing: true,
+            pendingCount: 0, conflictCount: 0, lastSuccessfulSyncAt: nil,
+            lastSyncFailed: false
+        ), .syncing)
+        XCTAssertEqual(AppStore.resolveSyncIndicatorState(
+            isPaired: true, connection: .online, isSyncing: false,
+            pendingCount: 0, conflictCount: 1, lastSuccessfulSyncAt: Date(),
+            lastSyncFailed: true, activePokedexSyncCount: 1
+        ), .syncing)
+    }
 
-        // Laranja: sincronizando / conectando / fila pendente aguardando envio online
-        XCTAssertEqual(
-            AppStore.resolveSyncIndicatorState(
-                isPaired: true,
-                connection: .connecting,
-                isSyncing: false,
-                pendingCount: 0,
-                conflictCount: 0,
-                lastSuccessfulSyncAt: syncedAt,
-                lastSyncFailed: false
-            ),
-            .syncing
-        )
-        XCTAssertEqual(
-            AppStore.resolveSyncIndicatorState(
-                isPaired: true,
-                connection: .online,
-                isSyncing: true,
-                pendingCount: 0,
-                conflictCount: 0,
-                lastSuccessfulSyncAt: syncedAt,
-                lastSyncFailed: false
-            ),
-            .syncing
-        )
-        XCTAssertEqual(
-            AppStore.resolveSyncIndicatorState(
-                isPaired: true,
-                connection: .online,
-                isSyncing: false,
-                pendingCount: 2,
-                conflictCount: 0,
-                lastSuccessfulSyncAt: syncedAt,
-                lastSyncFailed: false
-            ),
-            .syncing
-        )
-
-        // Vermelho: não pareado, offline, erro, conflito ou falha de sincronização (mesmo com rede conectada)
-        XCTAssertEqual(
-            AppStore.resolveSyncIndicatorState(
-                isPaired: false,
-                connection: .offline,
-                isSyncing: false,
-                pendingCount: 0,
-                conflictCount: 0,
-                lastSuccessfulSyncAt: nil,
-                lastSyncFailed: false
-            ),
-            .unsynced
-        )
-        XCTAssertEqual(
-            AppStore.resolveSyncIndicatorState(
-                isPaired: true,
-                connection: .offline,
-                isSyncing: false,
-                pendingCount: 0,
-                conflictCount: 0,
-                lastSuccessfulSyncAt: syncedAt,
-                lastSyncFailed: false
-            ),
-            .unsynced
-        )
-        XCTAssertEqual(
-            AppStore.resolveSyncIndicatorState(
-                isPaired: true,
-                connection: .online,
-                isSyncing: false,
-                pendingCount: 0,
-                conflictCount: 1,
-                lastSuccessfulSyncAt: syncedAt,
-                lastSyncFailed: false
-            ),
-            .unsynced
-        )
-        XCTAssertEqual(
-            AppStore.resolveSyncIndicatorState(
-                isPaired: true,
-                connection: .online,
-                isSyncing: false,
-                pendingCount: 0,
-                conflictCount: 0,
-                lastSuccessfulSyncAt: syncedAt,
-                lastSyncFailed: true
-            ),
-            .unsynced
-        )
+    func testDisconnectedIndicatorStaysRedDespiteStaleTransferCounters() {
+        for state in [AppStore.ConnectionState.offline, .error("Sem rede"), .connecting] {
+            for paired in [false, true] {
+                XCTAssertEqual(AppStore.resolveSyncIndicatorState(
+                    isPaired: paired, connection: state, isSyncing: true,
+                    pendingCount: 3, conflictCount: 0, lastSuccessfulSyncAt: Date(),
+                    lastSyncFailed: false, activePokedexSyncCount: 1
+                ), .unsynced)
+            }
+        }
+        XCTAssertEqual(AppStore.resolveSyncIndicatorState(
+            isPaired: false, connection: .online, isSyncing: true,
+            pendingCount: 0, conflictCount: 0, lastSuccessfulSyncAt: Date(),
+            lastSyncFailed: false
+        ), .unsynced)
     }
 }

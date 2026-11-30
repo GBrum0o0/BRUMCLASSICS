@@ -176,22 +176,22 @@ struct ConnectionDot: View {
     private var color: Color {
         switch state {
         case .synced: return BrumTheme.primary
-        case .syncing: return .orange
+        case .syncing: return .yellow
         case .unsynced: return .red
         }
     }
     private var accessibilityLabel: String {
         switch state {
-        case .synced: return "Sincronizado com o computador"
+        case .synced: return "Conectado ao computador"
         case .syncing: return "Sincronizando com o computador"
-        case .unsynced: return "Não sincronizado com o computador"
+        case .unsynced: return "Desconectado do computador"
         }
     }
     private var accessibilityValue: String {
         switch state {
-        case .synced: return "Sincronizado"
+        case .synced: return "Conectado"
         case .syncing: return "Em andamento"
-        case .unsynced: return "Não sincronizado"
+        case .unsynced: return "Desconectado"
         }
     }
 }

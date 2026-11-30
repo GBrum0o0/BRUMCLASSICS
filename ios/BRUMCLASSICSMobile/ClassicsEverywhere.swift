@@ -836,10 +836,10 @@ enum DirectSaveSyncOutcome: Sendable {
                 // emulator gate stays held until that worker has finished.
                 return result
             }
-            lastSaveSyncSummary = outcome.message
+            lastSaveSyncSummary = "\(rom.title): \(outcome.message)"
             if outcome.completed { acknowledgePspSaveSync(rom, launcher: launcher) }
         } catch {
-            lastSaveSyncSummary = "Save PSP local preservado; sincronização pendente: \(error.localizedDescription)"
+            lastSaveSyncSummary = "\(rom.title): save PSP local preservado; sincronização pendente: \(error.localizedDescription)"
         }
     }
 
