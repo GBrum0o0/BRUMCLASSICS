@@ -256,6 +256,7 @@ jobs:
             android/app/src/main/java/com/brumclassics/mobile/emulation/IntegratedEmulatorLaunch.java \
             android/app/src/main/java/com/brumclassics/mobile/emulation/NativeSaveSync.java \
             android/app/src/main/java/com/brumclassics/mobile/emulation/NativePspSaveTransfer.java \
+            android/app/src/main/java/com/brumclassics/mobile/emulation/PspAutoSaveSync.java \
             android/app/src/main/java/com/brumclassics/mobile/emulation/CoreTiming.java \
             android/app/src/main/java/com/brumclassics/mobile/emulation/RetroAchievementsConsole.java \
             android/app/src/main/java/com/brumclassics/mobile/sync/MobileSyncState.java \
@@ -274,6 +275,7 @@ jobs:
             android/app/src/test/java/com/brumclassics/mobile/emulation/IntegratedEmulatorLaunchTest.java \
             android/app/src/test/java/com/brumclassics/mobile/emulation/NativeSaveSyncTest.java \
             android/app/src/test/java/com/brumclassics/mobile/emulation/NativePspSaveTransferTest.java \
+            android/app/src/test/java/com/brumclassics/mobile/emulation/PspAutoSaveSyncTest.java \
             android/app/src/test/java/com/brumclassics/mobile/emulation/CoreTimingTest.java \
             android/app/src/test/java/com/brumclassics/mobile/sync/MobileSyncStateTest.java \
             android/app/src/test/java/com/brumclassics/mobile/murb/MurbRemoteProtocolTest.java \
@@ -290,6 +292,7 @@ jobs:
             com.brumclassics.mobile.emulation.IntegratedEmulatorLaunchTest \
             com.brumclassics.mobile.emulation.NativeSaveSyncTest \
             com.brumclassics.mobile.emulation.NativePspSaveTransferTest \
+            com.brumclassics.mobile.emulation.PspAutoSaveSyncTest \
             com.brumclassics.mobile.emulation.CoreTimingTest \
             com.brumclassics.mobile.sync.MobileSyncStateTest \
             com.brumclassics.mobile.murb.MurbRemoteProtocolTest \

@@ -3,6 +3,7 @@ package com.brumclassics.mobile.sync;
 import android.content.Context;
 import android.content.SharedPreferences;
 import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
+import com.brumclassics.mobile.emulation.PspAutoSaveSync;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
@@ -11,7 +12,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Explicit one-folder PSP operations. Does not participate in automatic SRM sync. */
+/** One-folder PSP operations, with three-way automatic sync after an explicit association. */
 public final class PspSaveSyncClient {
     public static final class Session {
         public final String identity, gameId, profileId, fingerprint;
@@ -30,10 +31,20 @@ public final class PspSaveSyncClient {
     public static final class Conflict extends IOException {
         public Conflict(String message) { super(message); }
     }
+    public static final class AutomaticResult {
+        public final boolean completed;
+        public final String message;
+        AutomaticResult(boolean completed, String message) { this.completed = completed; this.message = message; }
+    }
     private final SharedPreferences preferences;
     private final NativePspSaveTransfer local;
     private final String endpoint;
     private final String pairedPin, pairedToken;
+    public String fingerprint() { return pairedPin; }
+    public boolean isCurrentPairing() {
+        return !pairedPin.isEmpty() && !pairedToken.isEmpty() && pairedPin.equals(preferences.getString("tls_pin", "")) &&
+                pairedToken.equals(preferences.getString("token", ""));
+    }
     PspSaveSyncClient(Context context, SharedPreferences preferences, String endpoint) throws IOException {
         this.preferences = preferences; this.endpoint = endpoint;
         pairedPin = preferences.getString("tls_pin", ""); pairedToken = preferences.getString("token", "");
@@ -44,6 +55,7 @@ public final class PspSaveSyncClient {
                 () -> !pairedPin.equals(preferences.getString("tls_pin", "")) || !pairedToken.equals(preferences.getString("token", "")));
     }
     private void current(Session s) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new IOException("Save Sync PSP interrompido; tentativa pendente preservada.");
         if (!s.fingerprint.equals(preferences.getString("tls_pin", "")) || !s.token.equals(preferences.getString("token", "")) ||
                 s.token.isEmpty() || s.fingerprint.isEmpty()) throw new IOException("O pareamento mudou. Abra a sincronização PSP novamente.");
     }
@@ -53,8 +65,11 @@ public final class PspSaveSyncClient {
     private JSONObject request(Session s, String route, String method, JSONObject body, boolean allowConflict) throws Exception {
         current(s);
         HttpURLConnection connection = PinnedTls.open(s.endpoint + "/v1/classics/saves/psp" + route, s.fingerprint);
+        // Disconnect the real connection, including a blocked streaming write. The caller
+        // still waits on this same worker; the closed-emulator gate is never abandoned.
+        PspAutoSaveSync.RequestDeadline deadline = PspAutoSaveSync.deadline(45_000, connection::disconnect);
         try {
-            connection.setRequestMethod(method); connection.setConnectTimeout(6000); connection.setReadTimeout(30000);
+            connection.setRequestMethod(method); connection.setConnectTimeout(6000); connection.setReadTimeout(15000);
             connection.setUseCaches(false); connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("Authorization", "Bearer " + s.token);
             connection.setRequestProperty("X-BrumClassics-Profile-Id", s.profileId);
@@ -64,7 +79,12 @@ public final class PspSaveSyncClient {
                 if (data.length > NativePspSaveTransfer.MAX_BODY) throw new IOException("Pacote PSP excede o limite.");
                 connection.setRequestProperty("Content-Type", "application/json"); connection.setDoOutput(true);
                 connection.setFixedLengthStreamingMode(data.length);
-                try (OutputStream out = connection.getOutputStream()) { out.write(data); }
+                try (OutputStream out = connection.getOutputStream()) {
+                    for (int offset = 0; offset < data.length; offset += 65536) {
+                        if (deadline.expired()) throw new java.net.SocketTimeoutException("Tempo limite do envio PSP excedido.");
+                        current(s); out.write(data, offset, Math.min(65536, data.length - offset));
+                    }
+                }
             }
             int code = connection.getResponseCode();
             if (code == 404 && !route.startsWith("/export") || code == 501 || code == 503)
@@ -74,16 +94,19 @@ public final class PspSaveSyncClient {
             if (stream != null) try (InputStream in = stream) {
                 byte[] buffer = new byte[65536]; int count;
                 while ((count = in.read(buffer)) != -1) {
+                    if (deadline.expired()) throw new java.net.SocketTimeoutException("Tempo limite da resposta PSP excedido.");
+                    current(s);
                     if ((long) bytes.size() + count > NativePspSaveTransfer.MAX_BODY) throw new IOException("Resposta PSP excede o limite.");
                     bytes.write(buffer, 0, count);
                 }
             }
             current(s);
+            if (deadline.expired()) throw new java.net.SocketTimeoutException("Tempo limite da transferência PSP excedido.");
             JSONObject result = bytes.size() == 0 ? new JSONObject() : new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
             if (allowConflict && code == 409 && "conflict".equals(result.optString("status"))) return result;
             if (code < 200 || code >= 300) throw new IOException(result.optString("message", "Operação PSP recusada pelo PC (" + code + ")."));
             return result;
-        } finally { connection.disconnect(); }
+        } finally { deadline.close(); connection.disconnect(); }
     }
     private JSONObject catalog(Session s) throws Exception {
         JSONObject result = request(s, query(s), "GET", null, false);
@@ -92,6 +115,83 @@ public final class PspSaveSyncClient {
                 !s.gameId.equals(result.getString("gameId"))) throw new IOException("Perfil ou jogo do PC mudou. Abra a sincronização PSP novamente.");
         if (result.optBoolean("gameRunning")) throw new IOException("Feche todas as sessões PSP no PC antes de sincronizar.");
         return result;
+    }
+    private static String remoteRevision(JSONObject catalog) throws Exception {
+        JSONObject binding = catalog.optJSONObject("binding");
+        if (binding == null || binding.isNull("revisionId")) return null;
+        String revision = binding.getString("revisionId");
+        if (!revision.matches("psp:v1:[0-9a-f]{64}")) throw new IOException("Revisão PSP do PC inválida.");
+        return revision;
+    }
+    private static boolean remoteHasFiles(JSONObject catalog, String folder) throws Exception {
+        JSONArray folders = catalog.getJSONArray("folders");
+        if (folders.length() > 128) throw new IOException("Lista PSP do PC excede o limite.");
+        for (int i = 0; i < folders.length(); i++) {
+            JSONObject row = folders.getJSONObject(i); String name = row.getString("name");
+            NativePspSaveTransfer.validateFolder(name);
+            long count = row.getLong("fileCount"), size = row.getLong("sizeBytes");
+            if (count < 0 || count > NativePspSaveTransfer.MAX_FILES || size < 0 || size > NativePspSaveTransfer.MAX_BYTES)
+                throw new IOException("Metadados PSP do PC inválidos.");
+            if (folder.equals(name)) return count > 0;
+        }
+        return false;
+    }
+    /** Entire operation owns the closed-emulator gate; no abandoned worker may write after launch. */
+    public AutomaticResult automatic(String identity, String linkedGameId) throws Exception {
+        Session s = open(identity, linkedGameId);
+        return local.withClosedEmulators(() -> {
+            current(s); JSONObject snapshot = catalog(s);
+            NativePspSaveTransfer.Binding binding = local.binding(s.identity, s.profileId, s.fingerprint);
+            JSONObject pcBinding = snapshot.optJSONObject("binding");
+            if (binding == null || pcBinding == null || !binding.folder.equals(pcBinding.optString("folder")))
+                return new AutomaticResult(false, "Save Sync PSP pendente: associe a pasta deste jogo uma única vez para ativar o automático.");
+            s.folder = binding.folder; s.baseRevision = binding.revisionId; s.localRevision = local.localRevision(s.folder);
+            String pcRevision = remoteRevision(snapshot);
+            boolean localHasFiles = false;
+            for (NativePspSaveTransfer.Folder folder : local.folders()) if (s.folder.equals(folder.name)) localHasFiles = folder.fileCount > 0;
+            String effectiveLocal = localHasFiles ? s.localRevision : null;
+            boolean pcHasFiles = remoteHasFiles(snapshot, s.folder);
+            String effectiveRemote = pcHasFiles ? pcRevision : null;
+            if ((localHasFiles && s.localRevision == null) || (pcHasFiles && pcRevision == null))
+                throw new IOException("Estado da pasta PSP mudou. A sincronização será repetida.");
+            String emptyRevision = "psp:v1:" + NativePspSaveTransfer.digest(("BRUM-PSP-SAVEDATA-V1\n" + s.folder + "\n").getBytes(StandardCharsets.UTF_8));
+            if ((!localHasFiles && s.localRevision != null && !emptyRevision.equals(s.localRevision)) ||
+                    (!pcHasFiles && pcRevision != null && !emptyRevision.equals(pcRevision)))
+                throw new IOException("A lista de arquivos PSP diverge da revisão. Nenhum save foi substituído.");
+            PspAutoSaveSync.Action action = PspAutoSaveSync.classify(effectiveLocal, effectiveRemote, s.baseRevision);
+            if (action == PspAutoSaveSync.Action.CONFLICT)
+                throw new Conflict("Conflito no Save Sync PSP automático. Abra Save Sync PSP para escolher a versão; as duas foram preservadas.");
+            if (action == PspAutoSaveSync.Action.EMPTY)
+                return new AutomaticResult(true, "Ainda não há arquivos de save PSP nesta pasta.");
+            if (action == PspAutoSaveSync.Action.IN_SYNC) {
+                current(s); local.recordRevision(s.identity, s.profileId, s.fingerprint, s.folder, effectiveLocal);
+                return new AutomaticResult(true, "Save PSP já sincronizado com o PC.");
+            }
+            if (action == PspAutoSaveSync.Action.UPLOAD) {
+                NativePspSaveTransfer.Bundle bundle = local.export(s.identity, s.profileId, s.fingerprint);
+                if (!Objects.equals(bundle.revisionId, s.localRevision)) throw new IOException("Save PSP local mudou; transferência adiada.");
+                associated(s);
+                if (!Objects.equals(remoteRevision(catalog(s)), pcRevision)) throw new Conflict("O save PSP do PC mudou; versões preservadas.");
+                JSONObject body = new JSONObject().put("bundle", encode(bundle))
+                        .put("baseRevision", pcRevision == null ? JSONObject.NULL : pcRevision).put("forceApply", false);
+                JSONObject receipt = request(s, "/" + UUID.randomUUID() + query(s), "PUT", body, true);
+                if ("conflict".equals(receipt.optString("status"))) throw new Conflict("O PC detectou alteração concorrente no save PSP; versões preservadas.");
+                if (!("applied".equals(receipt.optString("status")) || "in-sync".equals(receipt.optString("status"))) ||
+                        !bundle.revisionId.equals(receipt.optString("revisionId"))) throw new IOException("PC não confirmou a revisão PSP enviada.");
+                associated(s); current(s);
+                if (!Objects.equals(local.localRevision(s.folder), bundle.revisionId)) throw new IOException("Save local mudou após o envio; sincronização pendente.");
+                local.recordRevision(s.identity, s.profileId, s.fingerprint, s.folder, bundle.revisionId);
+                return new AutomaticResult(true, "Save PSP enviado automaticamente ao PC.");
+            }
+            NativePspSaveTransfer.Bundle bundle = decode(request(s, "/export" + query(s), "GET", null, false));
+            NativePspSaveTransfer.validate(bundle, s.identity, s.profileId, s.folder);
+            if (!Objects.equals(bundle.revisionId, pcRevision)) throw new Conflict("O save PSP do PC mudou durante o download; versões preservadas.");
+            associated(s);
+            if (!Objects.equals(remoteRevision(catalog(s)), pcRevision)) throw new Conflict("O save PSP do PC mudou; download adiado.");
+            current(s); local.install(bundle, s.identity, s.profileId, s.fingerprint, s.localRevision);
+            current(s); local.recordRevision(s.identity, s.profileId, s.fingerprint, s.folder, bundle.revisionId);
+            return new AutomaticResult(true, "Save PSP do PC aplicado automaticamente no celular, com backup local.");
+        });
     }
     public Session open(String identity, String linkedGameId) throws Exception {
         return local.withClosedEmulators(() -> {
@@ -104,7 +204,12 @@ public final class PspSaveSyncClient {
             Session s = new Session(identity, gameId, profile, pin, endpoint, token, local.folders(), data.getJSONArray("folders"));
             if (s.pcFolders.length() > 128) throw new IOException("Lista PSP do PC excede o limite.");
             for (int i = 0; i < s.pcFolders.length(); i++) NativePspSaveTransfer.validateFolder(s.pcFolders.getJSONObject(i).getString("name"));
-            catalog(s); // No default profile and no association inferred from the ROM filename.
+            JSONObject verified = catalog(s); // No default profile or association inferred from a filename.
+            NativePspSaveTransfer.Binding existing = local.binding(s.identity, s.profileId, s.fingerprint);
+            JSONObject remoteBinding = verified.optJSONObject("binding");
+            if (existing != null && remoteBinding != null && existing.folder.equals(remoteBinding.optString("folder"))) {
+                s.folder = existing.folder; s.baseRevision = existing.revisionId; s.localRevision = local.localRevision(existing.folder);
+            }
             return s;
         });
     }

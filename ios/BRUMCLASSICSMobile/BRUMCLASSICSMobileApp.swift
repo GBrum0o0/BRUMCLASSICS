@@ -38,6 +38,7 @@ struct BRUMCLASSICSMobileApp: App {
                     while !Task.isCancelled {
                         do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
                         await pocket.syncHours(launcher: store)
+                        await pocket.syncPendingPspSaves(launcher: store)
                     }
                 }
                 .onChange(of: scenePhase) { phase in

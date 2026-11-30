@@ -115,8 +115,8 @@ struct IntegratedEmulatorView: View {
             } else {
                 VStack(spacing: 14) {
                     ProgressView().tint(BrumTheme.primary).scaleEffect(1.25)
-                    Text("INICIANDO JOGO").font(.caption.bold()).tracking(2).foregroundStyle(BrumTheme.primary)
-                    Text("Carregando os arquivos do jogo neste aparelho…")
+                    Text(pocket.pspSaveTransferActive ? "SINCRONIZANDO SAVE" : "INICIANDO JOGO").font(.caption.bold()).tracking(2).foregroundStyle(BrumTheme.primary)
+                    Text(pocket.pspSaveTransferActive ? "Comparando a partida deste aparelho com o computador…" : "Carregando os arquivos do jogo neste aparelho…")
                         .font(.caption).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.62)).frame(maxWidth: 440)
                 }
             }
@@ -153,8 +153,8 @@ struct IntegratedEmulatorView: View {
         Task {
             if let startingSession {
                 await startingSession.value
-                await pocket.finishIntegratedPlay(launcher: launcher)
             }
+            await pocket.finishIntegratedPlay(launcher: launcher)
             dismiss()
         }
     }

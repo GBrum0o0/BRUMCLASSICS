@@ -25,6 +25,10 @@ struct PspSaveSyncView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Sincronização automática") {
+                    Text("Vincule a pasta uma única vez. Com Auto Save Sync ativado nas configurações, o app compara os saves antes de jogar, após encerrar e ao reconectar o PC. Versões divergentes exigem sua escolha abaixo.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Save Sync PSP · \(rom.title)") {
                     Text("Feche os jogos nos dois aparelhos. Associe somente a pasta que pertence a esta partida; os nomes são os identificadores usados pelo jogo.")
                     if folders.isEmpty { Text("Nenhuma pasta de save encontrada. Salve pelo menu do jogo antes de transferir.") }
@@ -117,7 +121,8 @@ struct PspSaveSyncView: View {
             boundFolder = selectedFolder
             localRevision = try PspSaveTransfer.revision(root: PspSaveTransfer.savedataRoot(), folder: boundFolder)
             catalog = try await store.pspSaveCatalog(for: id, gameID: remote.gameId)
-            message = "Pasta associada. Escolha enviar ou receber; nenhum save foi transferido ainda."
+            pocket.schedulePspSaveSync(rom, launcher: store)
+            message = "Pasta associada. Com Auto Save Sync ativado, o app sincroniza automaticamente antes de jogar, ao encerrar ou ao reconectar. Se os saves forem divergentes, escolha abaixo."
         } catch { message = saveError(error); boundFolder = "" }
     }
 
@@ -155,6 +160,11 @@ struct PspSaveSyncView: View {
                 let updated = try await store.pspSaveCatalog(for: id, gameID: remote.gameId)
                 guard updated.profileId == remote.profileId else { throw BridgeError.invalidResponse("O perfil ativo do PC mudou.") }
                 catalog = updated
+                if let agreed = localRevision, updated.binding?.folder == folder, updated.binding?.revisionId == agreed,
+                   store.configuration?.fingerprint == fingerprint, !updated.gameRunning {
+                    try PspSaveTransfer.recordCommonRevision(agreed, game: id.canonicalGameID, profile: remote.profileId, fingerprint: fingerprint, folder: folder)
+                    pocket.acknowledgePspSaveSync(rom, launcher: store)
+                }
             } catch {
                 message += " A lista de pastas não pôde ser atualizada: \(saveError(error))"
             }

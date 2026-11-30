@@ -1,11 +1,12 @@
 {
-  "version": "0.39.0",
-  "build": 72,
+  "version": "0.40.0",
+  "build": 73,
   "minimumIos": "16.0",
-  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.39.0",
+  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.40.0",
   "notes": [
-    "Adiciona Save Sync manual de uma pasta PSP/SAVEDATA por operação, com associação explícita entre jogo, perfil e computador.",
-    "Enviar e receber são ações separadas, com confirmação de conflitos, backup verificado e recuperação de transferências interrompidas. Requer Brum Classics PC 2.1.48 ou posterior e jogos fechados.",
-    "Preserva descobertas pendentes da Pokédex e verifica o resultado da sincronização. A transferência PSP ainda aguarda validação com partidas em aparelhos físicos."
+    "Corrige a checagem de caminhos internos do iOS que podia bloquear o início do PSP com o erro de links não permitidos no Save Sync.",
+    "Save Sync PSP automático antes de iniciar o jogo e após encerrar, com nova tentativa das pendências ao reconectar o PC ou retornar ao app.",
+    "Vincule a pasta uma única vez e mantenha Auto Save Sync ativado. O app compara a última versão comum; divergências ou saves removidos exigem sua escolha e não são sobrescritos automaticamente.",
+    "Preserva backups e partidas offline. Requer PC 2.1.48 ou posterior, app móvel aberto e emuladores fechados durante a transferência. O teste de partidas em aparelhos reais ainda está pendente."
   ]
 }

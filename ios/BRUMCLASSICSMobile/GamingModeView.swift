@@ -1558,7 +1558,7 @@ private struct GamingROMDetailView: View {
                         GamingInfoItem(label: "Biblioteca PC", value: linkedPCGame?.title ?? "Não vinculado")
                     ])
                     if system == .playStationPortable {
-                        Button("SINCRONIZAR SAVES PSP COM PC") { showPspSaveSync = true }
+                        Button("SAVE SYNC PSP · CONFIGURAR") { showPspSaveSync = true }
                             .buttonStyle(.bordered).tint(BrumTheme.primary)
                             .disabled(store.connection != .online)
                     }

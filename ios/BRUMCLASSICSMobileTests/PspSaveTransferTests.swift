@@ -4,6 +4,33 @@ import XCTest
 final class PspSaveTransferTests: XCTestCase {
     private let game = "classic:psp:sha256:" + String(repeating: "a", count: 64)
 
+    func testTrustedSystemAliasAndFreshSupportDoNotBlockPSPStartup() throws {
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+        let physical = sandbox.appendingPathComponent("physical")
+        let alias = sandbox.appendingPathComponent("system-alias")
+        try FileManager.default.createDirectory(at: physical, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: physical)
+        // Application Support does not exist until the first launch. The alias
+        // represents the trusted OS path, not a link inside a user's save tree.
+        let support = alias.appendingPathComponent("Library/Application Support")
+        let savedata = try PspSaveTransfer.savedataRoot(supportDirectory: support)
+        XCTAssertFalse(savedata.path.contains("/system-alias/"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: physical.appendingPathComponent("Library/Application Support").path))
+        let history = savedata.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("BrumSaveHistory")
+        XCTAssertNoThrow(try PspSaveTransfer.recover(root: savedata, historyRoot: history))
+
+        // Canonicalizing the trusted base must never resolve a save-tree link.
+        let outside = sandbox.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data("KEEP".utf8).write(to: outside.appendingPathComponent("MARKER"))
+        try FileManager.default.createDirectory(at: savedata.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: savedata, withDestinationURL: outside)
+        XCTAssertEqual(try PspSaveTransfer.savedataRoot(supportDirectory: support).path, savedata.path)
+        XCTAssertThrowsError(try PspSaveTransfer.recover(root: savedata, historyRoot: history))
+        XCTAssertEqual(try Data(contentsOf: outside.appendingPathComponent("MARKER")), Data("KEEP".utf8))
+    }
+
     func testGoldenRevisionMatchesPC() throws {
         let bundle = PspSaveBundle(canonicalGameId: game, profileId: "primary", folder: "ULUS12345DATA",
             revisionId: "psp:v1:9c15574e99f7b30216b3bbfc60d2fe272022f545add8fccb3707af59930e25ca", files: [

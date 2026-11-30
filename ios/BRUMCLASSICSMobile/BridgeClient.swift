@@ -128,17 +128,17 @@ actor BridgeClient {
         return try await request(path: "/v1/classics/saves/psp/bind", method: "POST", body: body)
     }
 
-    func exportPspSave(canonicalGameID: String, gameID: String) async throws -> PspSaveBundle {
-        let data = try await dataRequest(path: "/v1/classics/saves/psp/export?" + pspSaveQuery(canonicalGameID, gameID: gameID), maximumBytes: 96 * 1024 * 1024, timeout: 120)
+    func exportPspSave(canonicalGameID: String, gameID: String, timeout: TimeInterval = 120) async throws -> PspSaveBundle {
+        let data = try await dataRequest(path: "/v1/classics/saves/psp/export?" + pspSaveQuery(canonicalGameID, gameID: gameID), maximumBytes: 96 * 1024 * 1024, timeout: timeout)
         return try JSONDecoder().decode(PspSaveBundle.self, from: data)
     }
 
-    func uploadPspSave(_ bundle: PspSaveBundle, baseRevision: String?, forceApply: Bool) async throws -> PspSaveReceipt {
+    func uploadPspSave(_ bundle: PspSaveBundle, baseRevision: String?, forceApply: Bool, timeout: TimeInterval = 120) async throws -> PspSaveReceipt {
         try bundle.validate(canonicalGameId: bundle.canonicalGameId, profileId: bundle.profileId)
         struct Upload: Encodable { let bundle: PspSaveBundle; let baseRevision: String?; let forceApply: Bool }
         let data = try JSONEncoder().encode(Upload(bundle: bundle, baseRevision: baseRevision, forceApply: forceApply))
         guard data.count <= 96 * 1024 * 1024 else { throw BridgeError.invalidResponse("Pacote PSP muito grande.") }
-        let response = try await dataRequest(path: "/v1/classics/saves/psp/\(UUID().uuidString)", method: "PUT", body: data, timeout: 120, profileID: bundle.profileId)
+        let response = try await dataRequest(path: "/v1/classics/saves/psp/\(UUID().uuidString)", method: "PUT", body: data, timeout: timeout, profileID: bundle.profileId)
         return try JSONDecoder().decode(PspSaveReceipt.self, from: response)
     }
 

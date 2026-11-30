@@ -200,6 +200,8 @@ enum DirectSaveSyncOutcome: Sendable {
     private var preparingIntegratedLaunch = false
     @Published private(set) var pspSaveTransferActive = false
     private var activeIntegratedROM: ROMFolderGame?
+    private var activeIntegratedIdentity: CanonicalGameIdentity?
+    private static let pendingPspSaveKey = "brum-psp-auto-save-pending-v1"
     private let retroArchFiles = RetroArchLibraryFiles()
     private let romFolder = ROMFolderAccess()
     private var timeBusy = false
@@ -384,7 +386,7 @@ enum DirectSaveSyncOutcome: Sendable {
         RetroArchLibraryRules.normalizedTitle(ROMTitleRules.clean(value))
     }
     func prepareIntegratedROM(_ rom: ROMFolderGame, launcher: AppStore) async throws -> EmulationLaunchDescriptor {
-        guard !pspSaveTransferActive, !preparingIntegratedLaunch else { throw PocketError.message("Aguarde a preparação ou o Save Sync PSP terminar antes de abrir um jogo.") }
+        guard !integratedSessionActive, !pspSaveTransferActive, !preparingIntegratedLaunch else { throw PocketError.message("Feche o jogo atual e aguarde a preparação ou o Save Sync PSP terminar antes de abrir outro jogo.") }
         preparingIntegratedLaunch = true
         defer { preparingIntegratedLaunch = false }
         guard IntegratedEmulatorSupport.supports(rom) else {
@@ -406,7 +408,7 @@ enum DirectSaveSyncOutcome: Sendable {
             await runBoundedPreLaunchSync(rom, launcher: launcher)
         }
         let staged = try await romFolder.stageForIntegratedPlay(rom)
-        return try await Task.detached(priority: .userInitiated) {
+        let descriptor = try await Task.detached(priority: .userInitiated) {
             try EmulationLaunchBuilder.prepare(
                 romURL: staged,
                 title: rom.title,
@@ -415,11 +417,31 @@ enum DirectSaveSyncOutcome: Sendable {
                 retroAchievementsGameID: Int(record.retroAchievementID) ?? 0
             )
         }.value
+        if descriptor.identity.systemID == .playStationPortable {
+            activeIntegratedIdentity = descriptor.identity
+            if Self.autoSaveSyncEnabled {
+                setPspSavePending(rom, launcher: launcher, pending: true)
+                if launcher.connection == .online {
+                    await syncPspSaveAutomatically(rom, identity: descriptor.identity, launcher: launcher, beforeLaunch: true)
+                } else { lastSaveSyncSummary = "Save PSP local preservado. O envio será tentado ao reconectar o PC." }
+                // Preflight may have acknowledged an old save. Persist a fresh
+                // session entry before the core can run or emit onReady.
+                setPspSavePending(rom, launcher: launcher, pending: true)
+            }
+        }
+        try Task.checkCancellation()
+        // Reserve the session before returning the descriptor. The controller
+        // can begin running before its onReady callback reaches MainActor.
+        integratedSessionActive = true
+        return descriptor
     }
     func beginIntegratedPlay(_ rom: ROMFolderGame, launcher: AppStore) async {
         activeIntegratedROM = rom
         guard let record = games.first(where: { $0.filename.caseInsensitiveCompare(rom.filename) == .orderedSame }) else { return }
         integratedSessionActive = true
+        if IntegratedEmulatorSupport.system(for: rom) == .playStationPortable, Self.autoSaveSyncEnabled {
+            setPspSavePending(rom, launcher: launcher, pending: true)
+        }
         do { try await runtime.prepare(record, allGames: games) }
         catch { runtimeStatus = "O jogo iniciou, mas o contador preciso não pôde ser preparado: \(error.localizedDescription)" }
         do {
@@ -429,9 +451,20 @@ enum DirectSaveSyncOutcome: Sendable {
     }
     func finishIntegratedPlay(launcher: AppStore) async {
         let finishedROM = activeIntegratedROM
+        let finishedIdentity = activeIntegratedIdentity
         activeIntegratedROM = nil
+        activeIntegratedIdentity = nil
         integratedSessionActive = false
+        if let finishedROM, Self.autoSaveSyncEnabled, IntegratedEmulatorSupport.system(for: finishedROM) == .playStationPortable {
+            // Persist before any await: a lost connection or a new session must
+            // not discard the save waiting to be synchronized.
+            setPspSavePending(finishedROM, launcher: launcher, pending: true)
+        }
         await finishPlaySession(launcher: launcher)
+        if let finishedROM, Self.autoSaveSyncEnabled, IntegratedEmulatorSupport.system(for: finishedROM) == .playStationPortable,
+           launcher.connection == .online {
+            await syncPspSaveAutomatically(finishedROM, identity: finishedIdentity, launcher: launcher)
+        }
         if let finishedROM, Self.autoSaveSyncEnabled, launcher.connection == .online,
            IntegratedEmulatorSupport.system(for: finishedROM) != .playStationPortable {
             do {
@@ -735,6 +768,93 @@ enum DirectSaveSyncOutcome: Sendable {
     }
 
     func endPspSaveTransfer() { pspSaveTransferActive = false }
+
+    private func pendingPspSaves() -> [String: String] {
+        let stored = UserDefaults.standard.dictionary(forKey: Self.pendingPspSaveKey) as? [String: String] ?? [:]
+        return stored.filter { $0.key.utf8.count <= 2140 && $0.key.count > 65 &&
+            $0.value.range(of: #"^[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil &&
+            $0.key.hasPrefix($0.value.lowercased() + "|") }
+    }
+
+    private func setPspSavePending(_ rom: ROMFolderGame, launcher: AppStore, pending: Bool) {
+        guard let fingerprint = launcher.configuration?.fingerprint else { return }
+        var entries = pendingPspSaves()
+        let key = fingerprint.lowercased() + "|" + rom.id
+        if pending {
+            entries[key] = fingerprint
+        } else if entries[key]?.caseInsensitiveCompare(fingerprint) == .orderedSame {
+            entries.removeValue(forKey: key)
+        }
+        UserDefaults.standard.set(entries, forKey: Self.pendingPspSaveKey)
+        updatePspSaveIndicator(launcher)
+    }
+
+    private func updatePspSaveIndicator(_ launcher: AppStore) {
+        let pin = launcher.configuration?.fingerprint ?? ""
+        let count = Self.autoSaveSyncEnabled ? pendingPspSaves().values.filter { $0.caseInsensitiveCompare(pin) == .orderedSame }.count : 0
+        launcher.setPendingPspSaveSyncCount(count)
+    }
+
+    func acknowledgePspSaveSync(_ rom: ROMFolderGame, launcher: AppStore) {
+        setPspSavePending(rom, launcher: launcher, pending: false)
+    }
+
+    func schedulePspSaveSync(_ rom: ROMFolderGame, launcher: AppStore) {
+        if Self.autoSaveSyncEnabled { setPspSavePending(rom, launcher: launcher, pending: true) }
+    }
+
+    private func syncPspSaveAutomatically(_ rom: ROMFolderGame, identity: CanonicalGameIdentity? = nil,
+                                          launcher: AppStore, beforeLaunch: Bool = false) async {
+        guard Self.autoSaveSyncEnabled, launcher.connection == .online, !integratedSessionActive,
+              !pspSaveTransferActive, beforeLaunch || !preparingIntegratedLaunch else { return }
+        pspSaveTransferActive = true
+        launcher.beginSaveSyncActivity()
+        defer { pspSaveTransferActive = false; launcher.endSaveSyncActivity() }
+        do {
+            let resolved: CanonicalGameIdentity
+            if let identity { resolved = identity }
+            else {
+                let staged = try await romFolder.stageForIntegratedPlay(rom)
+                resolved = try await Task.detached(priority: .userInitiated) {
+                    try ROMContentInspector.inspect(url: staged, filename: rom.filename, expectedSystem: .playStationPortable)
+                }.value
+            }
+            let gameID = launcherGame(for: rom, launcher: launcher)?.id ?? ""
+            let outcome = try await withThrowingTaskGroup(of: PspAutoSaveSync.Outcome.self) { group in
+                group.addTask { @MainActor in
+                    try await PspAutoSaveSync.synchronize(identity: resolved, gameID: gameID, launcher: launcher) {
+                        Self.autoSaveSyncEnabled && !self.integratedSessionActive && self.pspSaveTransferActive && (beforeLaunch || !self.preparingIntegratedLaunch)
+                    }
+                }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: 45_000_000_000)
+                    throw PocketError.message("O PC não respondeu a tempo. O save local foi mantido para uma nova tentativa.")
+                }
+                defer { group.cancelAll() }
+                guard let result = try await group.next() else { throw BridgeError.unreachable }
+                // Structured cancellation waits for the transfer worker. The
+                // emulator gate stays held until that worker has finished.
+                return result
+            }
+            lastSaveSyncSummary = outcome.message
+            if outcome.completed { acknowledgePspSaveSync(rom, launcher: launcher) }
+        } catch {
+            lastSaveSyncSummary = "Save PSP local preservado; sincronização pendente: \(error.localizedDescription)"
+        }
+    }
+
+    func syncPendingPspSaves(launcher: AppStore) async {
+        updatePspSaveIndicator(launcher)
+        guard Self.autoSaveSyncEnabled, launcher.connection == .online, !integratedSessionActive,
+              !preparingIntegratedLaunch, !pspSaveTransferActive, let pin = launcher.configuration?.fingerprint else { return }
+        for (key, owner) in pendingPspSaves().sorted(by: { $0.key < $1.key }) where owner.caseInsensitiveCompare(pin) == .orderedSame {
+            guard !integratedSessionActive, !preparingIntegratedLaunch, !pspSaveTransferActive,
+                  launcher.configuration?.fingerprint == pin, launcher.connection == .online else { return }
+            let id = String(key.dropFirst(65))
+            guard let rom = romFolderGames.first(where: { $0.id == id && IntegratedEmulatorSupport.system(for: $0) == .playStationPortable }) else { continue }
+            await syncPspSaveAutomatically(rom, launcher: launcher)
+        }
+    }
     func launchROM(_ rom: ROMFolderGame, launcher: AppStore) async {
         if IntegratedEmulatorSupport.system(for: rom) == .playStationPortable,
            !IntegratedEmulatorSupport.supports(rom) {
@@ -908,6 +1028,7 @@ enum DirectSaveSyncOutcome: Sendable {
     func sync(launcher: AppStore, force: Bool = false) async {
         // Runtime logs and the offline outbox do not require a RetroAchievements key.
         await syncHours(launcher: launcher)
+        await syncPendingPspSaves(launcher: launcher)
         guard loaded, !busy, let account = credentials, force || Date().timeIntervalSince(lastSync) >= 60 else { return }
         busy = true; lastSync = Date(); defer { busy = false }
         var errors: [String] = []; var refreshed = 0

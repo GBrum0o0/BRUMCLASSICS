@@ -81,6 +81,7 @@ import com.brumclassics.mobile.emulation.IntegratedEmulatorLaunch;
 import com.brumclassics.mobile.sync.BridgeClient;
 import com.brumclassics.mobile.sync.PspSaveSyncClient;
 import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
+import com.brumclassics.mobile.emulation.PspAutoSaveSync;
 import com.brumclassics.mobile.sync.MobileSyncState;
 import com.brumclassics.mobile.update.MobileUpdateManager;
 
@@ -99,7 +100,14 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 public final class MainActivity extends Activity {
-    private boolean pspSaveBusy;
+    private volatile boolean pspSaveBusy;
+    private volatile boolean integratedLaunchPending;
+    private volatile boolean pspAutoForeground;
+    private final java.util.concurrent.atomic.AtomicBoolean pspAutoRetryQueued = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final Object PSP_AUTO_QUEUE_LOCK = new Object();
+    private static final String PSP_AUTO_PENDING = "psp_auto_pending_games_v1";
+    private final Runnable pspAutoRetry = this::retryPendingPspSaves;
+    private int pspAutoRetryCursor;
     private static final int REQUEST_ROM_TREE = 7301;
     private static final int REQUEST_RUNTIME_TREE = 7302;
     private static final int REQUEST_INTEGRATED_EMULATOR = 7303;
@@ -221,6 +229,7 @@ public final class MainActivity extends Activity {
                     activeRemoteGamepadSession = null;
                     if ("gaming".equals(currentScreen)) showGamingMode();
                 } else if ("connected".equals(state)) {
+                    handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 700);
                     bridgeClient.fetchActiveRemoteGamepad(new BridgeClient.BCardCallback() {
                         @Override public void onResult(org.json.JSONObject result) {
                             activeRemoteGamepadSession = (result != null && result.optBoolean("active", false)) ? result : null;
@@ -411,6 +420,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_INTEGRATED_EMULATOR) {
+            integratedLaunchPending = false;
             if (resultCode == RESULT_OK && data != null) {
                 String gameId = data.getStringExtra(IntegratedEmulatorActivity.RESULT_GAME_ID);
                 long elapsed = data.getLongExtra(IntegratedEmulatorActivity.RESULT_ELAPSED_SECONDS, 0L);
@@ -424,6 +434,12 @@ public final class MainActivity extends Activity {
                             refreshCurrentScreen();
                         });
                         android.content.SharedPreferences prefs = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE);
+                        if (game != null && "psp".equalsIgnoreCase(game.systemId)) {
+                            if (prefs.getBoolean("auto_save_sync", true)) {
+                                markPendingPspSave(game.id, true);
+                                syncAutomaticPspSave(game, true);
+                            }
+                        }
                         if (game != null && !"psp".equalsIgnoreCase(game.systemId) && prefs.getBoolean("auto_save_sync", true) && bridgeClient.isConfigured() && "connected".equals(syncState)) {
                             try {
                                 IntegratedEmulatorLaunch target = classicsRepository.prepareSaveSyncTarget(game);
@@ -438,6 +454,7 @@ public final class MainActivity extends Activity {
                     } catch (Exception error) { handler.post(() -> Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show()); }
                 });
             }
+            handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 1000);
             return;
         }
         if (requestCode == REQUEST_MYBRUM_QR_SCAN) {
@@ -484,6 +501,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        pspAutoForeground = false;
+        handler.removeCallbacks(pspAutoRetry);
         if (achievementOverlay != null) achievementOverlay.destroy();
         handler.removeCallbacks(performanceExpiry);
         bridgeClient.close();
@@ -497,6 +516,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        pspAutoForeground = true;
+        handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 1000);
         getSystemService(InputManager.class).registerInputDeviceListener(gamingInputListener, handler);
         updateGamingControllers();
         handler.removeCallbacks(performanceExpiry);
@@ -525,6 +546,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        pspAutoForeground = false;
+        handler.removeCallbacks(pspAutoRetry);
         getSystemService(InputManager.class).unregisterInputDeviceListener(gamingInputListener);
         handler.removeCallbacks(performanceExpiry);
         if (launchingClassic && classicsRepository != null) classicsRepository.markSessionBackgrounded();
@@ -3427,7 +3450,11 @@ public final class MainActivity extends Activity {
         }
         if (isPsp) {
             Button pspSave = gamingAction("SAVE PSP · ENVIAR / RECEBER", false, null);
-            TextView pspStatus = text("Manual · uma pasta SAVEDATA · Auto Sync PSP desativado", 11, MUTED, false);
+            String pspSummary = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getString(pspAutoStatusKey(game.id, bridgeClient.serverFingerprint()),
+                    "Vincule a pasta uma vez. O Save Sync automático funciona ao abrir, encerrar e reconectar.");
+            if (!getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getBoolean("auto_save_sync", true))
+                pspSummary = "Save Sync automático desativado nas configurações. A transferência manual continua disponível.";
+            TextView pspStatus = text(pspSummary, 11, MUTED, false);
             pspSave.setEnabled("connected".equals(syncState) && !pspSaveBusy);
             pspSave.setOnClickListener(v -> openPspSaves(game, linked, pspSave, pspStatus));
             page.addView(pspSave, margins(-1, 6, -1, 4, 44));
@@ -4001,10 +4028,98 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void markPendingPspSave(String gameId, boolean pending) throws java.io.IOException {
+        markPendingPspSave(gameId, bridgeClient == null ? null : bridgeClient.serverFingerprint(), pending);
+    }
+    private void markPendingPspSave(String gameId, String fingerprint, boolean pending) throws java.io.IOException {
+        android.content.SharedPreferences prefs = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE);
+        synchronized (PSP_AUTO_QUEUE_LOCK) {
+            Set<String> ids = PspAutoSaveSync.updatePending(prefs.getStringSet(PSP_AUTO_PENDING, java.util.Collections.emptySet()), fingerprint, gameId, pending);
+            if (!prefs.edit().putStringSet(PSP_AUTO_PENDING, ids).commit()) throw new java.io.IOException("Não foi possível guardar a pendência de Save Sync PSP.");
+        }
+    }
+    private List<String> pendingPspSaveIds() {
+        return pendingPspSaveIds(bridgeClient == null ? null : bridgeClient.serverFingerprint());
+    }
+    private List<String> pendingPspSaveIds(String fingerprint) {
+        synchronized (PSP_AUTO_QUEUE_LOCK) {
+            List<String> result = new ArrayList<>();
+            for (String entry : getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getStringSet(PSP_AUTO_PENDING, java.util.Collections.emptySet())) {
+                String gameId = PspAutoSaveSync.pendingGame(entry, fingerprint);
+                if (gameId != null) result.add(gameId);
+            }
+            java.util.Collections.sort(result); return result;
+        }
+    }
+    private String pspAutoStatusKey(String gameId, String fingerprint) {
+        String key = PspAutoSaveSync.pendingKey(fingerprint, gameId);
+        return "psp_auto_status_" + (key == null ? "unowned|" + gameId : key);
+    }
+    private void reportAutomaticPspSave(LocalClassic game, String fingerprint, String message, boolean announce) {
+        android.content.SharedPreferences prefs = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE);
+        String key = pspAutoStatusKey(game.id, fingerprint);
+        boolean changed = !message.equals(prefs.getString(key, ""));
+        prefs.edit().putString(key, message).apply();
+        if (announce && changed) handler.post(() -> {
+            if (!isFinishing() && !isDestroyed() && pspAutoForeground) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        });
+    }
+    /** Runs on the model worker, before launch or after the native core has stopped. */
+    private void syncAutomaticPspSave(LocalClassic game, boolean announce) {
+        syncAutomaticPspSave(game, announce, bridgeClient == null ? null : bridgeClient.serverFingerprint());
+    }
+    private void syncAutomaticPspSave(LocalClassic game, boolean announce, String fingerprint) {
+        android.content.SharedPreferences prefs = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE);
+        if (!prefs.getBoolean("auto_save_sync", true)) return;
+        try {
+            markPendingPspSave(game.id, fingerprint, true);
+            if (!bridgeClient.isConfigured() || !"connected".equals(syncState)) {
+                reportAutomaticPspSave(game, fingerprint, "Save PSP local preservado; será sincronizado quando reconectar ao PC.", announce);
+                return;
+            }
+            String identity = classicsRepository.preparePspSaveSyncIdentity(game);
+            Game linked = launcherGameFor(game);
+            PspSaveSyncClient client = bridgeClient.pspSaves();
+            if (fingerprint == null || !fingerprint.equalsIgnoreCase(client.fingerprint()) || !client.isCurrentPairing())
+                throw new java.io.IOException("O computador pareado mudou; a pendência anterior foi preservada.");
+            PspSaveSyncClient.AutomaticResult result = client.automatic(identity, linked == null ? game.launcherGameId : linked.id);
+            if (!bridgeClient.isConfigured() || !client.isCurrentPairing() || !fingerprint.equalsIgnoreCase(bridgeClient.serverFingerprint()))
+                throw new java.io.IOException("O pareamento mudou após a transferência; pendência anterior preservada.");
+            if (result.completed) markPendingPspSave(game.id, fingerprint, false);
+            reportAutomaticPspSave(game, fingerprint, result.message, announce);
+        } catch (Exception error) {
+            String message = error instanceof PspSaveSyncClient.Conflict ? error.getMessage()
+                    : "Save PSP preservado; sincronização pendente: " + (error.getMessage() == null ? "falha de conexão" : error.getMessage());
+            reportAutomaticPspSave(game, fingerprint, message, announce);
+        }
+    }
+    private void retryPendingPspSaves() {
+        handler.removeCallbacks(pspAutoRetry);
+        if (!pspAutoForeground || isFinishing() || isDestroyed() || classicsRepository == null || bridgeClient == null ||
+                !getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getBoolean("auto_save_sync", true)) return;
+        if (!integratedLaunchPending && !pspSaveBusy && bridgeClient.isConfigured() && "connected".equals(syncState) &&
+                pspAutoRetryQueued.compareAndSet(false, true)) {
+            try { modelExecutor.execute(() -> {
+                try {
+                    String fingerprint = bridgeClient.serverFingerprint();
+                    List<String> ids = pendingPspSaveIds(fingerprint);
+                    int count = Math.min(4, ids.size());
+                    for (int i = 0; i < count && pspAutoForeground && !integratedLaunchPending && !pspSaveBusy; i++) {
+                        String id = ids.get((pspAutoRetryCursor + i) % ids.size());
+                        LocalClassic game = classicsRepository.find(id);
+                        if (!fingerprint.equalsIgnoreCase(bridgeClient.serverFingerprint())) break;
+                        if (game != null && "psp".equalsIgnoreCase(game.systemId)) syncAutomaticPspSave(game, false, fingerprint);
+                    }
+                    if (!ids.isEmpty()) pspAutoRetryCursor = (pspAutoRetryCursor + count) % ids.size();
+                } finally { pspAutoRetryQueued.set(false); }
+            }); } catch (java.util.concurrent.RejectedExecutionException ignored) { pspAutoRetryQueued.set(false); }
+        }
+        if (!pendingPspSaveIds().isEmpty() && pspAutoForeground) handler.postDelayed(pspAutoRetry, 30_000);
+    }
     private interface PspWork<T> { T run() throws Exception; }
     private <T> void pspTask(Button button, TextView status, PspWork<T> work, java.util.function.Consumer<T> done,
                              java.util.function.Consumer<PspSaveSyncClient.Conflict> conflict) {
-        if (pspSaveBusy) return;
+        if (pspSaveBusy || integratedLaunchPending) { status.setText("Feche o jogo e aguarde a preparação terminar antes de gerenciar saves PSP."); return; }
         pspSaveBusy = true; button.setEnabled(false); status.setText("Aguarde… Feche todos os emuladores no celular e todas as sessões PSP no PC.");
         modelExecutor.execute(() -> {
             try {
@@ -4023,6 +4138,19 @@ public final class MainActivity extends Activity {
         try { client = bridgeClient.pspSaves(); }
         catch (java.io.IOException error) { status.setText("Não foi possível resolver a pasta privada do aplicativo."); return; }
         pspTask(button, status, () -> client.open(classicsRepository.preparePspSaveSyncIdentity(game), linked == null ? game.launcherGameId : linked.id), session -> {
+            if (session.folder() != null) {
+                status.setText("Pasta vinculada: " + session.folder() + ". O automático preserva divergências; escolha abaixo somente para transferência manual ou resolver conflito.");
+                new AlertDialog.Builder(this).setTitle("Gerenciar save PSP · " + session.folder())
+                        .setItems(new String[]{"Enviar deste celular para o PC", "Receber do PC neste celular"}, (dialog, which) ->
+                                confirmPspTransfer(client, session, which == 0, button, status))
+                        .setNeutralButton("Outra pasta", (dialog, which) -> showPspFolderChoices(game, client, session, button, status))
+                        .setNegativeButton("Fechar", null).show();
+                return;
+            }
+            showPspFolderChoices(game, client, session, button, status);
+        }, null);
+    }
+    private void showPspFolderChoices(LocalClassic game, PspSaveSyncClient client, PspSaveSyncClient.Session session, Button button, TextView status) {
             java.util.LinkedHashMap<String, String> names = new java.util.LinkedHashMap<>();
             try {
                 for (NativePspSaveTransfer.Folder f : session.localFolders)
@@ -4046,14 +4174,22 @@ public final class MainActivity extends Activity {
                                     .setNegativeButton("Cancelar", null).show();
                         }
                     }).setNegativeButton("Cancelar", null).show();
-        }, null);
     }
     private void confirmPspBinding(LocalClassic game, PspSaveSyncClient client, PspSaveSyncClient.Session session, String folder, Button button, TextView status) {
         new AlertDialog.Builder(this).setTitle("Associar pasta PSP?")
                 .setMessage("Jogo: " + game.title + "\nPerfil: " + session.profileId + "\nPasta: " + folder + "\nPC: " + session.fingerprint +
                         "\n\nEsta associação usa a identidade verificada da ROM. Apenas esta pasta será transferida; as outras permanecem preservadas.")
                 .setPositiveButton("Associar", (d, w) -> pspTask(button, status, () -> { client.bind(session, folder); return folder; }, bound -> {
-                    status.setText("Pasta associada: " + bound + " · Auto Sync PSP desativado");
+                    if (getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getBoolean("auto_save_sync", true)) {
+                        status.setText("Pasta associada: " + bound + " · Save Sync automático configurado; transferência pendente.");
+                        if (!client.isCurrentPairing() || !session.fingerprint.equalsIgnoreCase(bridgeClient.serverFingerprint())) {
+                            status.setText("Pareamento alterado após a associação; a associação anterior foi preservada."); return;
+                        }
+                        try { markPendingPspSave(game.id, session.fingerprint, true); } catch (java.io.IOException error) { status.setText(error.getMessage()); }
+                        handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 700);
+                        return;
+                    }
+                    status.setText("Pasta associada: " + bound + " · Save Sync automático desativado nas configurações");
                     new AlertDialog.Builder(this).setTitle("Save PSP · " + bound)
                             .setItems(new String[]{"Enviar deste celular para o PC", "Receber do PC neste celular"}, (dialog, which) ->
                                     confirmPspTransfer(client, session, which == 0, button, status))
@@ -4133,12 +4269,18 @@ public final class MainActivity extends Activity {
     }
 
     private void startIntegratedClassic(LocalClassic game, int virtualPadPort) {
-        if (pspSaveBusy) { Toast.makeText(this, "Aguarde a transferência de saves PSP terminar.", Toast.LENGTH_LONG).show(); return; }
+        if (pspSaveBusy || integratedLaunchPending) { Toast.makeText(this, "Aguarde a preparação do jogo ou a transferência de saves terminar.", Toast.LENGTH_LONG).show(); return; }
+        integratedLaunchPending = true;
         Toast.makeText(this, "Iniciando jogo…", Toast.LENGTH_SHORT).show();
         modelExecutor.execute(() -> {
             try {
                 IntegratedEmulatorLaunch launch = classicsRepository.prepareIntegratedLaunch(game);
                 android.content.SharedPreferences prefs = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE);
+                if ("psp".equalsIgnoreCase(launch.systemId) && prefs.getBoolean("auto_save_sync", true)) {
+                    syncAutomaticPspSave(game, true);
+                    // Persist before handing control to the native Activity, including offline or process death.
+                    markPendingPspSave(game.id, true);
+                }
                 if (!"psp".equalsIgnoreCase(launch.systemId) && prefs.getBoolean("auto_save_sync", true) && bridgeClient.isConfigured() && "connected".equals(syncState)) {
                     try {
                         Game linked = launcherGameFor(game);
@@ -4149,8 +4291,16 @@ public final class MainActivity extends Activity {
                         }
                     } catch (Exception ignored) {}
                 }
-                handler.post(() -> startActivityForResult(IntegratedEmulatorActivity.intent(this, launch, virtualPadPort), REQUEST_INTEGRATED_EMULATOR));
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) { integratedLaunchPending = false; return; }
+                    try { startActivityForResult(IntegratedEmulatorActivity.intent(this, launch, virtualPadPort), REQUEST_INTEGRATED_EMULATOR); }
+                    catch (Exception error) {
+                        integratedLaunchPending = false;
+                        Toast.makeText(this, "Não foi possível abrir o jogo: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                });
             } catch (Exception error) {
+                integratedLaunchPending = false;
                 handler.post(() -> Toast.makeText(this, "Não foi possível iniciar: " + error.getMessage(), Toast.LENGTH_LONG).show());
             }
         });

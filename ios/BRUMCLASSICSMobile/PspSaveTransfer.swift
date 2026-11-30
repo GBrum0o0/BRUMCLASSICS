@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 
 struct PspSaveFile: Codable, Sendable {
     let path: String
@@ -124,6 +125,7 @@ enum PspSaveTransfer {
         let profileId: String
         let fingerprint: String
         let folder: String
+        var lastCommonRevision: String?
     }
     private struct Journal: Codable {
         let folder: String
@@ -134,11 +136,27 @@ enum PspSaveTransfer {
         let profile: String
     }
 
-    static func savedataRoot() throws -> URL {
-        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            throw BridgeError.invalidResponse("Armazenamento indisponível.")
+    static func savedataRoot(supportDirectory: URL? = nil) throws -> URL {
+        let manager = FileManager.default
+        let support: URL
+        if let supportDirectory {
+            support = supportDirectory // Explicit trusted-base injection for sandbox tests.
+            if !manager.fileExists(atPath: support.path) {
+                try manager.createDirectory(at: support, withIntermediateDirectories: true)
+            }
+        } else {
+            support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         }
-        return support.resolvingSymlinksInPath().appendingPathComponent("IntegratedEmulator/Saves/psp/PSP/SAVEDATA", isDirectory: true)
+        // Foundation standardizing/resolving APIs may strip /private and
+        // reintroduce iOS's legitimate /var symlink. Resolve ONLY the existing
+        // OS-owned base with POSIX, then append the untrusted save subpaths.
+        guard support.isFileURL, !support.path.utf8.contains(0),
+              let physical = support.path.withCString({ realpath($0, nil) }) else {
+            throw BridgeError.invalidResponse("Não foi possível preparar o armazenamento interno dos saves PSP.")
+        }
+        defer { free(physical) }
+        let base = URL(fileURLWithPath: String(cString: physical), isDirectory: true)
+        return base.appendingPathComponent("IntegratedEmulator/Saves/psp/PSP/SAVEDATA", isDirectory: true)
     }
 
     static func historyRoot() throws -> URL {
@@ -146,8 +164,8 @@ enum PspSaveTransfer {
             .appendingPathComponent("BrumSaveHistory", isDirectory: true)
     }
 
-    static func associatedFolder(game: String, profile: String, fingerprint: String) throws -> String? {
-        let directory = try historyRoot().appendingPathComponent("Bindings", isDirectory: true)
+    private static func association(game: String, profile: String, fingerprint: String, metadataRoot: URL?) throws -> Association? {
+        let directory = try (metadataRoot ?? historyRoot()).appendingPathComponent("Bindings", isDirectory: true)
         try checkPath(directory)
         let file = directory.appendingPathComponent(PspSaveBundle.digest(Data(game.utf8)) + ".json")
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
@@ -158,10 +176,37 @@ enum PspSaveTransfer {
               PspSaveBundle.validFolder(association.folder) else {
             throw BridgeError.invalidResponse("Este save PSP está associado a outro perfil ou computador.")
         }
-        return association.folder
+        if let revision = association.lastCommonRevision,
+           revision.range(of: #"^psp:v1:[a-f0-9]{64}$"#, options: .regularExpression) == nil {
+            throw BridgeError.invalidResponse("Revisão comum do save PSP inválida.")
+        }
+        return association
     }
 
-    static func associate(folder: String, game: String, profile: String, fingerprint: String, persist: Bool = true) throws {
+    static func associatedFolder(game: String, profile: String, fingerprint: String, metadataRoot: URL? = nil) throws -> String? {
+        try association(game: game, profile: profile, fingerprint: fingerprint, metadataRoot: metadataRoot)?.folder
+    }
+
+    static func commonRevision(game: String, profile: String, fingerprint: String, folder: String, metadataRoot: URL? = nil) throws -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let value = try association(game: game, profile: profile, fingerprint: fingerprint, metadataRoot: metadataRoot) else { return nil }
+        guard value.folder == folder else { throw BridgeError.invalidResponse("A associação PSP mudou.") }
+        return value.lastCommonRevision
+    }
+
+    static func recordCommonRevision(_ revision: String, game: String, profile: String, fingerprint: String, folder: String, metadataRoot: URL? = nil) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard revision.range(of: #"^psp:v1:[a-f0-9]{64}$"#, options: .regularExpression) != nil,
+              var value = try association(game: game, profile: profile, fingerprint: fingerprint, metadataRoot: metadataRoot),
+              value.folder == folder else { throw BridgeError.invalidResponse("A associação PSP mudou antes da confirmação.") }
+        value.lastCommonRevision = revision
+        let file = try (metadataRoot ?? historyRoot()).appendingPathComponent("Bindings", isDirectory: true)
+            .appendingPathComponent(PspSaveBundle.digest(Data(game.utf8)) + ".json")
+        try checkPath(file)
+        try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+
+    static func associate(folder: String, game: String, profile: String, fingerprint: String, persist: Bool = true, metadataRoot: URL? = nil) throws {
         lock.lock(); defer { lock.unlock() }
         guard PspSaveBundle.validFolder(folder),
               game.range(of: #"^classic:psp:sha256:[a-f0-9]{64}$"#, options: .regularExpression) != nil,
@@ -169,8 +214,8 @@ enum PspSaveTransfer {
               fingerprint.range(of: #"^[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil else {
             throw BridgeError.invalidResponse("Associação de save PSP inválida.")
         }
-        _ = try associatedFolder(game: game, profile: profile, fingerprint: fingerprint)
-        let directory = try historyRoot().appendingPathComponent("Bindings", isDirectory: true)
+        let previous = try association(game: game, profile: profile, fingerprint: fingerprint, metadataRoot: metadataRoot)
+        let directory = try (metadataRoot ?? historyRoot()).appendingPathComponent("Bindings", isDirectory: true)
         try checkPath(directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isSymbolicLinkKey])
@@ -183,22 +228,33 @@ enum PspSaveTransfer {
             }
         }
         guard persist else { return }
-        let data = try JSONEncoder().encode(Association(canonicalGameId: game, profileId: profile, fingerprint: fingerprint.uppercased(), folder: folder))
+        let common = previous?.folder == folder ? previous?.lastCommonRevision : nil
+        let data = try JSONEncoder().encode(Association(canonicalGameId: game, profileId: profile, fingerprint: fingerprint.uppercased(), folder: folder, lastCommonRevision: common))
         try data.write(to: directory.appendingPathComponent(PspSaveBundle.digest(Data(game.utf8)) + ".json"), options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
     private static func checkPath(_ url: URL) throws {
-        var current = url.standardizedFileURL
-        while current.path != "/" {
-            guard (try? FileManager.default.destinationOfSymbolicLink(atPath: current.path)) == nil else {
-                throw BridgeError.invalidResponse("Links não são permitidos no Save Sync PSP.")
-            }
-            if FileManager.default.fileExists(atPath: current.path) {
-                guard try current.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
-                    throw BridgeError.invalidResponse("Links não são permitidos no Save Sync PSP.")
+        let path = url.path
+        let components = path.split(separator: "/").map(String.init)
+        guard url.isFileURL, path.hasPrefix("/"), !path.utf8.contains(0),
+              !components.contains("."), !components.contains("..") else {
+            throw BridgeError.invalidResponse("Caminho de Save Sync PSP inválido.")
+        }
+        // Do not normalize this physical path back into /var. Inspect each
+        // literal component without following links in SAVEDATA or history.
+        var current = ""
+        for component in components {
+            current += "/" + component
+            var information = stat()
+            let result = current.withCString { lstat($0, &information) }
+            let failure = errno
+            if result == 0 {
+                guard information.st_mode & mode_t(S_IFMT) != mode_t(S_IFLNK) else {
+                    throw BridgeError.invalidResponse("Links dentro das pastas de Save Sync PSP não são permitidos.")
                 }
+            } else if failure != ENOENT {
+                throw BridgeError.invalidResponse("Não foi possível verificar o armazenamento dos saves PSP (\(failure)). Os arquivos foram preservados.")
             }
-            current.deleteLastPathComponent()
         }
     }
 
