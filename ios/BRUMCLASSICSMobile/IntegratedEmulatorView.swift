@@ -150,12 +150,14 @@ struct IntegratedEmulatorView: View {
     private func finish() {
         guard !finishing else { return }
         finishing = true
+        // Native onExit is delivered only after the core has stopped and its
+        // saves are flushed. Network work belongs to the queue, not this view.
+        dismiss()
         Task {
             if let startingSession {
                 await startingSession.value
             }
             await pocket.finishIntegratedPlay(launcher: launcher)
-            dismiss()
         }
     }
 

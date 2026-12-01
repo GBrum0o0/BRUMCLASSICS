@@ -112,6 +112,9 @@ chmod 755 "$APP/Frameworks/$LIBRARY"
 file "$APP/Frameworks/$LIBRARY" | grep -q arm64
 
 if [ "$CORE" = ppsspp ]; then
+  # The host may move EAGL only after the pinned core confirms quiescence.
+  # Consume nm output fully (grep -q can SIGPIPE nm under pipefail).
+  xcrun nm -gU "$APP/Frameworks/$LIBRARY" | grep ' _brum_retro_stop_step$' > /dev/null
   python3 "$SCRIPT_DIR/prepare_ppsspp_assets.py" "$SOURCE" "$APP/Frameworks"
   for asset in flash0/font/ltn0.pgf flash0/font/jpn0.pgf ppge_atlas.zim lang/en_US.ini; do
     test -s "$APP/Frameworks/CoreAssets/PPSSPP/$asset"

@@ -202,6 +202,16 @@ enum DirectSaveSyncOutcome: Sendable {
     private var activeIntegratedROM: ROMFolderGame?
     private var activeIntegratedIdentity: CanonicalGameIdentity?
     private static let pendingPspSaveKey = "brum-psp-auto-save-pending-v1"
+    private var pspQueueRestoredFor = ""
+    private var pspKnownBindings: [String: PspSaveTransfer.BoundGame] = [:]
+    private var pspRetryState = PspAutoSaveSync.RetryState()
+    private var pspQueueRunning = false
+    private var allSaveQueuesRunning = false
+    private var nativeRetryAfter: [String: Date] = [:]
+    private var nativeAwaitingUser: Set<String> = []
+    var saveSyncLocalFilesAvailable: Bool {
+        !integratedSessionActive && !preparingIntegratedLaunch && !pspSaveTransferActive
+    }
     private let retroArchFiles = RetroArchLibraryFiles()
     private let romFolder = ROMFolderAccess()
     private var timeBusy = false
@@ -460,7 +470,7 @@ enum DirectSaveSyncOutcome: Sendable {
             // not discard the save waiting to be synchronized.
             setPspSavePending(finishedROM, launcher: launcher, pending: true)
         }
-        await finishPlaySession(launcher: launcher)
+        await finishPlaySession(launcher: launcher, synchronizeHours: false)
         if let finishedROM, Self.autoSaveSyncEnabled, IntegratedEmulatorSupport.system(for: finishedROM) == .playStationPortable,
            launcher.connection == .online {
             await syncPspSaveAutomatically(finishedROM, identity: finishedIdentity, launcher: launcher)
@@ -479,6 +489,7 @@ enum DirectSaveSyncOutcome: Sendable {
                 lastSaveSyncSummary = "Save local mantido; sincronização pendente: \(error.localizedDescription)"
             }
         }
+        await syncHours(launcher: launcher)
     }
     private func runBoundedPreLaunchSync(_ rom: ROMFolderGame, launcher: AppStore) async {
         await withTaskGroup(of: Void.self) { group in
@@ -509,6 +520,12 @@ enum DirectSaveSyncOutcome: Sendable {
                                 launcher: AppStore,
                                 conflictChoice: DirectSaveConflictChoice? = nil,
                                 pullOnly: Bool = false) async throws -> DirectSaveSyncOutcome {
+        guard !integratedSessionActive, !pspSaveTransferActive else {
+            throw PocketError.message("Feche o jogo e aguarde a transferência atual antes de sincronizar o save.")
+        }
+        pspSaveTransferActive = true
+        launcher.beginSaveSyncActivity()
+        defer { pspSaveTransferActive = false; launcher.endSaveSyncActivity() }
         try requireBatterySaveFormat(rom)
         guard IntegratedEmulatorSupport.supports(rom) else {
             throw PocketError.message("Este jogo não usa um núcleo integrado compatível com save nativo.")
@@ -518,20 +535,34 @@ enum DirectSaveSyncOutcome: Sendable {
         let identity = try await Task.detached(priority: .userInitiated) {
             try ROMContentInspector.inspect(url: stagedROM, filename: rom.filename, expectedSystem: expectedSystem)
         }.value
+        nativeAwaitingUser.remove(identity.canonicalGameID)
+        let record = games.first(where: { $0.filename.caseInsensitiveCompare(rom.filename) == .orderedSame })
+        let gameID = [record?.launcherGameID, launcherGame(for: rom, launcher: launcher)?.id]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        return try await syncBoundNativeSave(identity, launcher: launcher, preferredGameID: gameID,
+                                            conflictChoice: conflictChoice, pullOnly: pullOnly)
+    }
+
+    private func syncBoundNativeSave(_ identity: CanonicalGameIdentity, launcher: AppStore,
+                                     preferredGameID: String? = nil,
+                                     conflictChoice: DirectSaveConflictChoice? = nil,
+                                     pullOnly: Bool = false) async throws -> DirectSaveSyncOutcome {
         guard launcher.connection == .online,
               let fingerprint = launcher.configuration?.fingerprint else {
             throw BridgeError.unreachable
         }
         let catalog = try await launcher.nativeSaveCatalog(for: identity)
+        try Task.checkCancellation()
+        guard launcher.configuration?.fingerprint == fingerprint, launcher.connection == .online, !integratedSessionActive else {
+            throw BridgeError.invalidResponse("O computador ou a sessão mudou durante o Save Sync. A partida foi preservada.")
+        }
         if catalog.pcGameRunning == true {
             throw PocketError.message("Feche este jogo no computador antes de sincronizar o save.")
         }
         try NativeSaveTransfer.checkProfileBinding(for: identity, profileID: catalog.activeProfileId,
                                                    launcherFingerprint: fingerprint)
-        let recordMatch = games.first(where: { $0.filename.caseInsensitiveCompare(rom.filename) == .orderedSame })
         let catalogGameID = catalog.resolvedGameId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedGameID = [recordMatch?.launcherGameID,
-                              launcherGame(for: rom, launcher: launcher)?.id,
+        let resolvedGameID = [preferredGameID,
                               catalogGameID,
                               catalog.candidates.first?.gameId]
             .compactMap { value -> String? in
@@ -563,6 +594,9 @@ enum DirectSaveSyncOutcome: Sendable {
 
         switch action {
         case .inSync:
+            guard local != nil || pcRevision != nil else {
+                return .upToDate("Nenhum save nativo foi encontrado nos destinos consultados. Nenhuma partida foi entregue.")
+            }
             if let agreedRevision = local?.revisionId ?? pcRevision {
                 try NativeSaveTransfer.recordSyncedRevision(agreedRevision, for: identity,
                                                             profileID: catalog.activeProfileId,
@@ -600,7 +634,10 @@ enum DirectSaveSyncOutcome: Sendable {
                     try? FileManager.default.removeItem(at: temporaryDirectory)
                 }
             }
-            if pullOnly { try Task.checkCancellation() }
+            try Task.checkCancellation()
+            guard launcher.configuration?.fingerprint == fingerprint, launcher.connection == .online, !integratedSessionActive else {
+                throw BridgeError.invalidResponse("O computador ou a sessão mudou antes de aplicar o save. A partida foi preservada.")
+            }
             _ = try NativeSaveTransfer.installStagedBatterySave(stagedFile, identity: identity,
                                                                 candidate: candidate, allowReplace: true)
             try NativeSaveTransfer.recordSyncedRevision(candidate.revisionId, for: identity,
@@ -627,6 +664,10 @@ enum DirectSaveSyncOutcome: Sendable {
                 baseRevision: baseRevision,
                 forceApply: conflictChoice == .keepPhone
             )
+            try Task.checkCancellation()
+            guard launcher.configuration?.fingerprint == fingerprint, launcher.connection == .online, !integratedSessionActive else {
+                throw BridgeError.invalidResponse("O computador ou a sessão mudou antes da confirmação do save. A cópia local foi preservada.")
+            }
             switch receipt.status {
             case "applied":
                 let syncedRev = receipt.revisionId ?? local.revisionId
@@ -782,6 +823,7 @@ enum DirectSaveSyncOutcome: Sendable {
         let key = fingerprint.lowercased() + "|" + rom.id
         if pending {
             entries[key] = fingerprint
+            pspRetryState.schedule(key)
         } else if entries[key]?.caseInsensitiveCompare(fingerprint) == .orderedSame {
             entries.removeValue(forKey: key)
         }
@@ -795,31 +837,78 @@ enum DirectSaveSyncOutcome: Sendable {
         launcher.setPendingPspSaveSyncCount(count)
     }
 
-    func acknowledgePspSaveSync(_ rom: ROMFolderGame, launcher: AppStore) {
+    func acknowledgePspSaveSync(_ rom: ROMFolderGame, identity: CanonicalGameIdentity? = nil, launcher: AppStore) {
         setPspSavePending(rom, launcher: launcher, pending: false)
+        if let identity, let pin = launcher.configuration?.fingerprint {
+            acknowledgePspBinding(identity, fingerprint: pin, launcher: launcher)
+        }
     }
 
     func schedulePspSaveSync(_ rom: ROMFolderGame, launcher: AppStore) {
         if Self.autoSaveSyncEnabled { setPspSavePending(rom, launcher: launcher, pending: true) }
     }
 
-    private func syncPspSaveAutomatically(_ rom: ROMFolderGame, identity: CanonicalGameIdentity? = nil,
-                                          launcher: AppStore, beforeLaunch: Bool = false) async {
+    private func pspBindingQueueKey(_ identity: CanonicalGameIdentity, fingerprint: String) -> String {
+        fingerprint.lowercased() + "|binding:" + identity.canonicalGameID
+    }
+
+    private func acknowledgePspBinding(_ identity: CanonicalGameIdentity, fingerprint: String, launcher: AppStore) {
+        guard launcher.configuration?.fingerprint.caseInsensitiveCompare(fingerprint) == .orderedSame else { return }
+        let key = pspBindingQueueKey(identity, fingerprint: fingerprint)
+        var entries = pendingPspSaves()
+        entries.removeValue(forKey: key)
+        pspRetryState.schedule(key)
+        UserDefaults.standard.set(entries, forKey: Self.pendingPspSaveKey)
+        updatePspSaveIndicator(launcher)
+    }
+
+    func restorePspSaveQueue(launcher: AppStore, force: Bool = false) async {
+        guard Self.autoSaveSyncEnabled, let pin = launcher.configuration?.fingerprint,
+              force || pspQueueRestoredFor != pin.lowercased() else { return }
+        pspQueueRestoredFor = pin.lowercased()
+        do {
+            let scan = try await Task.detached(priority: .utility) {
+                try PspSaveTransfer.associatedGames(fingerprint: pin)
+            }.value
+            guard launcher.configuration?.fingerprint.caseInsensitiveCompare(pin) == .orderedSame else { return }
+            pspKnownBindings = Dictionary(uniqueKeysWithValues: scan.games.map { ($0.identity.canonicalGameID, $0) })
+            var entries = pendingPspSaves()
+            for binding in scan.games {
+                let key = pspBindingQueueKey(binding.identity, fingerprint: pin)
+                entries[key] = pin
+                pspRetryState.schedule(key)
+            }
+            UserDefaults.standard.set(entries, forKey: Self.pendingPspSaveKey)
+            updatePspSaveIndicator(launcher)
+            if let issue = scan.issues.first { lastSaveSyncSummary = issue }
+        } catch {
+            pspQueueRestoredFor = "" // A later foreground attempt can retry the metadata read.
+            lastSaveSyncSummary = "Não foi possível restaurar a fila PSP: \(error.localizedDescription)"
+        }
+    }
+
+    private func syncPspSaveAutomatically(_ rom: ROMFolderGame?, identity: CanonicalGameIdentity? = nil,
+                                          launcher: AppStore, beforeLaunch: Bool = false, pendingKey: String? = nil,
+                                          displayTitle: String? = nil) async {
         guard Self.autoSaveSyncEnabled, launcher.connection == .online, !integratedSessionActive,
-              !pspSaveTransferActive, beforeLaunch || !preparingIntegratedLaunch else { return }
+              !pspSaveTransferActive, beforeLaunch || !preparingIntegratedLaunch,
+              let fingerprint = launcher.configuration?.fingerprint else { return }
         pspSaveTransferActive = true
         launcher.beginSaveSyncActivity()
         defer { pspSaveTransferActive = false; launcher.endSaveSyncActivity() }
+        let title = displayTitle ?? rom?.title ?? "Save PSP"
+        let key = pendingKey ?? (rom.map { fingerprint.lowercased() + "|" + $0.id }) ?? identity.map { pspBindingQueueKey($0, fingerprint: fingerprint) } ?? ""
         do {
             let resolved: CanonicalGameIdentity
             if let identity { resolved = identity }
             else {
+                guard let rom else { throw PocketError.message("A associação PSP precisa ser conferida em Save Sync PSP · Configurar.") }
                 let staged = try await romFolder.stageForIntegratedPlay(rom)
                 resolved = try await Task.detached(priority: .userInitiated) {
                     try ROMContentInspector.inspect(url: staged, filename: rom.filename, expectedSystem: .playStationPortable)
                 }.value
             }
-            let gameID = launcherGame(for: rom, launcher: launcher)?.id ?? ""
+            let gameID = rom.flatMap { launcherGame(for: $0, launcher: launcher) }?.id ?? ""
             let outcome = try await withThrowingTaskGroup(of: PspAutoSaveSync.Outcome.self) { group in
                 group.addTask { @MainActor in
                     try await PspAutoSaveSync.synchronize(identity: resolved, gameID: gameID, launcher: launcher) {
@@ -836,24 +925,95 @@ enum DirectSaveSyncOutcome: Sendable {
                 // emulator gate stays held until that worker has finished.
                 return result
             }
-            lastSaveSyncSummary = "\(rom.title): \(outcome.message)"
-            if outcome.completed { acknowledgePspSaveSync(rom, launcher: launcher) }
+            lastSaveSyncSummary = "\(title): \(outcome.message)"
+            pspRetryState.record(outcome, for: key)
+            if outcome.completed, launcher.configuration?.fingerprint.caseInsensitiveCompare(fingerprint) == .orderedSame {
+                if let rom { acknowledgePspSaveSync(rom, identity: resolved, launcher: launcher) }
+                else { acknowledgePspBinding(resolved, fingerprint: fingerprint, launcher: launcher) }
+            }
+        } catch is CancellationError {
+            pspRetryState.failed(key)
+            lastSaveSyncSummary = "\(title): sincronização pausada. A partida local foi preservada para uma nova tentativa."
+        } catch BridgeError.conflict {
+            pspRetryState.record(.conflict, for: key)
+            lastSaveSyncSummary = "\(title): \(PspAutoSaveSync.Outcome.conflict.message)"
         } catch {
-            lastSaveSyncSummary = "\(rom.title): save PSP local preservado; sincronização pendente: \(error.localizedDescription)"
+            pspRetryState.failed(key)
+            lastSaveSyncSummary = "\(title): save PSP local preservado; sincronização pendente: \(error.localizedDescription)"
         }
     }
 
     func syncPendingPspSaves(launcher: AppStore) async {
         updatePspSaveIndicator(launcher)
-        guard Self.autoSaveSyncEnabled, launcher.connection == .online, !integratedSessionActive,
-              !preparingIntegratedLaunch, !pspSaveTransferActive, let pin = launcher.configuration?.fingerprint else { return }
+        guard Self.autoSaveSyncEnabled, !integratedSessionActive, !preparingIntegratedLaunch,
+              !pspSaveTransferActive, !pspQueueRunning else { return }
+        pspQueueRunning = true
+        defer { pspQueueRunning = false }
+        guard await launcher.reconnectForSaveSyncIfNeeded() else { return }
+        await restorePspSaveQueue(launcher: launcher)
+        guard let pin = launcher.configuration?.fingerprint else { return }
         for (key, owner) in pendingPspSaves().sorted(by: { $0.key < $1.key }) where owner.caseInsensitiveCompare(pin) == .orderedSame {
             guard !integratedSessionActive, !preparingIntegratedLaunch, !pspSaveTransferActive,
                   launcher.configuration?.fingerprint == pin, launcher.connection == .online else { return }
             let id = String(key.dropFirst(65))
+            guard pspRetryState.shouldAttempt(key) else { continue }
+            if id.hasPrefix("binding:") {
+                let canonical = String(id.dropFirst(8))
+                guard let bound = pspKnownBindings[canonical] else { continue }
+                await syncPspSaveAutomatically(nil, identity: bound.identity, launcher: launcher, pendingKey: key,
+                    displayTitle: "PSP · \(bound.folder)")
+                continue
+            }
             guard let rom = romFolderGames.first(where: { $0.id == id && IntegratedEmulatorSupport.system(for: $0) == .playStationPortable }) else { continue }
-            await syncPspSaveAutomatically(rom, launcher: launcher)
+            await syncPspSaveAutomatically(rom, launcher: launcher, pendingKey: key)
         }
+    }
+
+    func syncAllPendingSaves(launcher: AppStore) async {
+        guard Self.autoSaveSyncEnabled, !allSaveQueuesRunning, !integratedSessionActive,
+              !preparingIntegratedLaunch, !pspSaveTransferActive else { return }
+        allSaveQueuesRunning = true
+        defer { allSaveQueuesRunning = false }
+        await syncPendingPspSaves(launcher: launcher)
+        guard await launcher.reconnectForSaveSyncIfNeeded(), !integratedSessionActive,
+              !preparingIntegratedLaunch, !pspSaveTransferActive,
+              let pin = launcher.configuration?.fingerprint else { return }
+        do {
+            let scan = try await Task.detached(priority: .utility) {
+                try NativeSaveTransfer.associatedGames(fingerprint: pin)
+            }.value
+            if let issue = scan.issues.first { lastSaveSyncSummary = issue }
+            for bound in scan.games {
+                guard launcher.configuration?.fingerprint == pin, launcher.connection == .online,
+                      !integratedSessionActive, !preparingIntegratedLaunch, !pspSaveTransferActive else { return }
+                let key = bound.identity.canonicalGameID
+                if nativeAwaitingUser.contains(key) || (nativeRetryAfter[key].map { $0 > Date() } ?? false) { continue }
+                pspSaveTransferActive = true // Shared native/PSP filesystem-emulation gate.
+                launcher.beginSaveSyncActivity()
+                do {
+                    let outcome = try await syncBoundNativeSave(bound.identity, launcher: launcher)
+                    switch outcome {
+                    case .conflict:
+                        nativeAwaitingUser.insert(key)
+                        lastSaveSyncSummary = "\(bound.identity.systemID.rawValue.uppercased()): há partidas divergentes; escolha manualmente no Save Sync."
+                    case .quarantined(let text):
+                        nativeAwaitingUser.insert(key)
+                        lastSaveSyncSummary = "\(bound.identity.systemID.rawValue.uppercased()): \(text)"
+                    case .synced(let text), .upToDate(let text):
+                        // A successful battery-save check must not hide a PSP
+                        // transfer that is still pending or needs a decision.
+                        if !pendingPspSaves().values.contains(where: { $0.caseInsensitiveCompare(pin) == .orderedSame }) {
+                            lastSaveSyncSummary = "\(bound.identity.systemID.rawValue.uppercased()): \(text)"
+                        }
+                    }
+                } catch {
+                    lastSaveSyncSummary = "\(bound.identity.systemID.rawValue.uppercased()): save local preservado; sincronização pendente: \(error.localizedDescription)"
+                }
+                pspSaveTransferActive = false
+                launcher.endSaveSyncActivity()
+                nativeRetryAfter[key] = Date().addingTimeInterval(60)
+            }
+        } catch { lastSaveSyncSummary = "Não foi possível restaurar a fila de saves nativos: \(error.localizedDescription)" }
     }
     func launchROM(_ rom: ROMFolderGame, launcher: AppStore) async {
         if IntegratedEmulatorSupport.system(for: rom) == .playStationPortable,
@@ -975,7 +1135,7 @@ enum DirectSaveSyncOutcome: Sendable {
         do { try await playSessions.markBackgrounded() }
         catch { runtimeStatus = "A sessão abriu, mas o instante de início não pôde ser salvo: \(error.localizedDescription)" }
     }
-    func finishPlaySession(launcher: AppStore) async {
+    func finishPlaySession(launcher: AppStore, synchronizeHours: Bool = true) async {
         do {
             guard let finished = try await playSessions.finish(preserveIntegrated: integratedSessionActive) else { return }
             let integrated = finished.session.integrated == true
@@ -986,7 +1146,7 @@ enum DirectSaveSyncOutcome: Sendable {
                 _ = try await runtime.creditEstimated(finished.session.gameID, filename: finished.session.filename, seconds: finished.seconds)
             }
             await reloadRuntime()
-            await syncHours(launcher: launcher)
+            if synchronizeHours { await syncHours(launcher: launcher) }
             if integrated {
                 runtimeStatus = "Sessão BRUM Core registrada: \(finished.seconds / 60)min \(finished.seconds % 60)s."
             } else if !exactLogsConfigured {
@@ -1027,8 +1187,8 @@ enum DirectSaveSyncOutcome: Sendable {
     func file(_ game: PocketClassic) async throws -> URL { try await files.file(game) }
     func sync(launcher: AppStore, force: Bool = false) async {
         // Runtime logs and the offline outbox do not require a RetroAchievements key.
+        await syncAllPendingSaves(launcher: launcher)
         await syncHours(launcher: launcher)
-        await syncPendingPspSaves(launcher: launcher)
         guard loaded, !busy, let account = credentials, force || Date().timeIntervalSince(lastSync) >= 60 else { return }
         busy = true; lastSync = Date(); defer { busy = false }
         var errors: [String] = []; var refreshed = 0

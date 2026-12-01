@@ -31,14 +31,19 @@ struct BRUMCLASSICSMobileApp: App {
                     }
                 }
                 .onChange(of: store.connection) { connection in
-                    if connection == .online { Task { await pocket.sync(launcher: store) } }
+                    if connection == .online {
+                        Task {
+                            await pocket.restorePspSaveQueue(launcher: store, force: true)
+                            await pocket.sync(launcher: store)
+                        }
+                    }
                 }
                 .task(id: scenePhase) {
                     guard scenePhase == .active else { return }
                     while !Task.isCancelled {
                         do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+                        await pocket.syncAllPendingSaves(launcher: store)
                         await pocket.syncHours(launcher: store)
-                        await pocket.syncPendingPspSaves(launcher: store)
                     }
                 }
                 .onChange(of: scenePhase) { phase in
@@ -48,6 +53,7 @@ struct BRUMCLASSICSMobileApp: App {
                             await pocket.restore()
                             await pocket.finishPlaySession(launcher: store)
                             await pocket.refreshROMFolder()
+                            await pocket.restorePspSaveQueue(launcher: store, force: true)
                             await pocket.sync(launcher: store)
                             await store.checkForPersonalUpdate()
                         }

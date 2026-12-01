@@ -17,6 +17,8 @@ struct PspSaveSyncView: View {
     @State private var sending = false
     @State private var localRevision: String?
     @State private var showNewerConflict = false
+    @State private var localFoldersLoaded = false
+    @State private var remoteFoldersLoaded = false
 
     private var folders: [String] {
         Set(localFolders.map(\.name) + (catalog?.folders.map(\.name) ?? [])).sorted()
@@ -31,7 +33,9 @@ struct PspSaveSyncView: View {
                 }
                 Section("Save Sync PSP · \(rom.title)") {
                     Text("Feche os jogos nos dois aparelhos. Associe somente a pasta que pertence a esta partida; os nomes são os identificadores usados pelo jogo.")
-                    if folders.isEmpty { Text("Nenhuma pasta de save encontrada. Salve pelo menu do jogo antes de transferir.") }
+                    if folders.isEmpty && localFoldersLoaded && remoteFoldersLoaded {
+                        Text("Nenhuma pasta de save foi encontrada nos dois destinos consultados. Se já possui uma partida, confira a associação e o diagnóstico antes de criar outra.")
+                    }
                     else {
                         Picker("Pasta da partida", selection: $selectedFolder) {
                             Text("Selecionar…").tag("")
@@ -44,7 +48,7 @@ struct PspSaveSyncView: View {
                             Text("PC: \(remote.fileCount) arquivos · \(ByteCountFormatter.string(fromByteCount: Int64(remote.sizeBytes), countStyle: .file))")
                         }
                         Button(boundFolder == selectedFolder ? "Pasta associada" : "Associar esta pasta ao jogo") { Task { await bind() } }
-                            .disabled(busy || selectedFolder.isEmpty || boundFolder == selectedFolder)
+                            .disabled(busy || !remoteFoldersLoaded || selectedFolder.isEmpty || boundFolder == selectedFolder)
                     }
                 }
                 Section("Escolher o save") {
@@ -82,23 +86,25 @@ struct PspSaveSyncView: View {
     @MainActor private func load() async {
         guard !busy else { return }
         busy = true; defer { busy = false }
+        remoteFoldersLoaded = false
         do {
             try pocket.beginPspSaveTransfer(); defer { pocket.endPspSaveTransfer() }
             let id = try await pocket.preparePspSaveIdentity(rom)
             guard let fingerprint = store.configuration?.fingerprint else { throw BridgeError.notPaired }
+            let root = try PspSaveTransfer.savedataRoot(), history = try PspSaveTransfer.historyRoot()
+            localFolders = try await Task.detached(priority: .userInitiated) {
+                try PspSaveTransfer.recover(root: root, historyRoot: history)
+                return try PspSaveTransfer.folders(root: root)
+            }.value
+            localFoldersLoaded = true
             let remote = try await store.pspSaveCatalog(for: id, gameID: gameID)
             guard remote.protocolVersion == 1, remote.format == "psp-savedata-v1", remote.available, !remote.gameRunning,
                   remote.profileId.range(of: #"^[A-Za-z0-9_-]{1,100}$"#, options: .regularExpression) != nil,
                   remote.folders.count <= 128, remote.folders.allSatisfy({ PspSaveBundle.validFolder($0.name) && $0.fileCount >= 0 && $0.fileCount <= 512 && $0.sizeBytes >= 0 && $0.sizeBytes <= PspSaveBundle.maximumBytes }) else {
                 throw BridgeError.invalidResponse("O PC ainda não oferece este formato de Save Sync ou possui um jogo aberto.")
             }
-            let root = try PspSaveTransfer.savedataRoot(), history = try PspSaveTransfer.historyRoot()
-            let local = try await Task.detached(priority: .userInitiated) {
-                try PspSaveTransfer.recover(root: root, historyRoot: history)
-                return try PspSaveTransfer.folders(root: root)
-            }.value
             let association = try PspSaveTransfer.associatedFolder(game: id.canonicalGameID, profile: remote.profileId, fingerprint: fingerprint)
-            identity = id; catalog = remote; localFolders = local
+            identity = id; catalog = remote; remoteFoldersLoaded = true
             boundFolder = association == remote.binding?.folder ? (association ?? "") : ""
             if selectedFolder.isEmpty { selectedFolder = boundFolder }
             if boundFolder.isEmpty { localRevision = nil }
@@ -121,6 +127,7 @@ struct PspSaveSyncView: View {
             boundFolder = selectedFolder
             localRevision = try PspSaveTransfer.revision(root: PspSaveTransfer.savedataRoot(), folder: boundFolder)
             catalog = try await store.pspSaveCatalog(for: id, gameID: remote.gameId)
+            await pocket.restorePspSaveQueue(launcher: store, force: true)
             pocket.schedulePspSaveSync(rom, launcher: store)
             message = "Pasta associada. Com Auto Save Sync ativado, o app sincroniza automaticamente antes de jogar, ao encerrar ou ao reconectar. Se os saves forem divergentes, escolha abaixo."
         } catch { message = saveError(error); boundFolder = "" }
@@ -163,7 +170,7 @@ struct PspSaveSyncView: View {
                 if let agreed = localRevision, updated.binding?.folder == folder, updated.binding?.revisionId == agreed,
                    store.configuration?.fingerprint == fingerprint, !updated.gameRunning {
                     try PspSaveTransfer.recordCommonRevision(agreed, game: id.canonicalGameID, profile: remote.profileId, fingerprint: fingerprint, folder: folder)
-                    pocket.acknowledgePspSaveSync(rom, launcher: store)
+                    pocket.acknowledgePspSaveSync(rom, identity: id, launcher: store)
                 }
             } catch {
                 message += " A lista de pastas não pôde ser atualizada: \(saveError(error))"

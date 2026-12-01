@@ -142,6 +142,15 @@ struct VerifiedLocalBatterySave: Sendable {
 }
 
 enum NativeSaveTransfer {
+    struct BoundGame: Sendable {
+        let identity: CanonicalGameIdentity
+        let profileID: String
+        let fingerprint: String
+    }
+    struct BindingScan: Sendable {
+        let games: [BoundGame]
+        let issues: [String]
+    }
     private static func batteryPaths(for identity: CanonicalGameIdentity) throws -> (payload: URL, metadata: URL, journal: URL) {
         guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             throw BridgeError.invalidResponse("Armazenamento local indisponível.")
@@ -282,6 +291,45 @@ enum NativeSaveTransfer {
                 .appendingPathComponent("Bindings", isDirectory: true)
         }
         return baseDirectory.appendingPathComponent("\(identity.systemID.rawValue)-\(identity.contentSHA256).json")
+    }
+
+    // Enumerate only previously authorized native-save bindings. This lets the
+    // foreground queue retry every linked system without mounting/hash-reading
+    // the ROM or guessing a game by its title.
+    static func associatedGames(fingerprint: String, bindingsRoot: URL? = nil) throws -> BindingScan {
+        guard fingerprint.range(of: #"^[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil else {
+            throw BridgeError.invalidResponse("Computador não identificado para o Save Sync.")
+        }
+        let probe = CanonicalGameIdentity(systemID: .gameBoyAdvance, contentSHA256: String(repeating: "0", count: 64), detectionSource: .header)
+        let directory = try bindingFile(for: probe, bindingsRoot: bindingsRoot).deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: directory.path) else { return BindingScan(games: [], issues: []) }
+        guard try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw BridgeError.invalidResponse("A pasta de associações Save Sync não pode ser um link.")
+        }
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard files.count <= 4096 else { throw BridgeError.invalidResponse("Limite de associações Save Sync excedido; os arquivos foram preservados.") }
+        var games: [BoundGame] = [], issues: [String] = []
+        for file in files where file.pathExtension == "json" {
+            do {
+                let attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+                      let size = attributes.fileSize, size <= 65536 else { throw BridgeError.invalidResponse("Associação excessiva ou não regular.") }
+                let value = try JSONDecoder().decode(NativeSaveProfileBinding.self, from: Data(contentsOf: file))
+                let parts = value.canonicalGameID.split(separator: ":", omittingEmptySubsequences: false)
+                guard parts.count == 4, parts[0] == "classic", parts[2] == "sha256",
+                      let system = EmulatedSystemID(rawValue: String(parts[1])),
+                      String(parts[3]).range(of: #"^[a-f0-9]{64}$"#, options: .regularExpression) != nil,
+                      file.lastPathComponent == "\(system.rawValue)-\(parts[3]).json",
+                      value.profileID.range(of: #"^[A-Za-z0-9_-]{1,100}$"#, options: .regularExpression) != nil,
+                      value.launcherFingerprint.range(of: #"^[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil else {
+                    throw BridgeError.invalidResponse("Associação Save Sync inválida.")
+                }
+                guard system != .playStationPortable, value.launcherFingerprint.caseInsensitiveCompare(fingerprint) == .orderedSame else { continue }
+                let identity = CanonicalGameIdentity(systemID: system, contentSHA256: String(parts[3]), detectionSource: .extensionFallback)
+                games.append(BoundGame(identity: identity, profileID: value.profileID, fingerprint: value.launcherFingerprint))
+            } catch { issues.append("Uma associação de save nativo não pôde ser lida com segurança; seus dados foram preservados.") }
+        }
+        return BindingScan(games: games.sorted { $0.identity.canonicalGameID < $1.identity.canonicalGameID }, issues: issues)
     }
 
     static func checkProfileBinding(for identity: CanonicalGameIdentity, profileID: String,

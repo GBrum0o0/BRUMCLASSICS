@@ -78,7 +78,7 @@ jobs:
         working-directory: ios
         run: |
           node validate-ios-project.js
-          python3 -m unittest -v test_validate_ipa.py test_prepare_ppsspp_assets.py
+          python3 -m unittest -v test_validate_ipa.py test_prepare_ppsspp_assets.py test_libretro_host_timing.py test_psp_cooperative_stop.py
 
       - name: Instalar XcodeGen
         run: brew install xcodegen
@@ -122,7 +122,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: BRUMCLASSICS-IOS-TESTES-0.41.0
+          name: BRUMCLASSICS-IOS-TESTES-0.42.0
           path: ios/build/iOS-Tests.xcresult
           retention-days: 7
           if-no-files-found: warn
@@ -422,7 +422,7 @@ jobs:
       - name: Guardar build pessoal
         uses: actions/upload-artifact@v4
         with:
-          name: BRUMCLASSICS-MOVEL-IOS-${{ inputs.experimental && 'EXPERIMENTAL' || 'PESSOAL' }}-0.41.0
+          name: BRUMCLASSICS-MOVEL-IOS-${{ inputs.experimental && 'EXPERIMENTAL' || 'PESSOAL' }}-0.42.0
           path: |
             ios/build/BRUMCLASSICS-MOVEL-IOS-*.ipa
             ios/build/BRUMCLASSICS-MOVEL-IOS-*.ipa.sha256

@@ -723,32 +723,22 @@ index 682adc0..5546ccc 100644
  	virtual const char *Ident() = 0;
  
 diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
-index 4518574..f3d572f 100644
+index 4518574..03931c1 100644
 --- a/libretro/libretro.cpp
 +++ b/libretro/libretro.cpp
-@@ -4,7 +4,11 @@
- #include <thread>
- #include <atomic>
- #include <vector>
+@@ -6,0 +7,3 @@
 +#if defined(IOS)
 +#include <pthread.h>
 +#endif
- 
+@@ -7,0 +11 @@
 +#include "base/display.h"
- #include "base/timeutil.h"
- #include "Common/ChunkFile.h"
- #include "Core/Config.h"
-@@ -284,15 +288,23 @@ static void check_variables(CoreParameter &coreParam) {
- 		g_Config.iLanguage = get_language_auto();
- 	}
- 
+@@ -287 +291,4 @@ static void check_variables(CoreParameter &coreParam) {
 -	if (!PSP_IsInited() && ppsspp_internal_resolution.Update(&g_Config.iInternalResolution)) {
 +	const bool resChanged = ppsspp_internal_resolution.Update(&g_Config.iInternalResolution);
 +	if (!PSP_IsInited()) {
 +		if (g_Config.iInternalResolution < 1)
 +			g_Config.iInternalResolution = 1;
- 		coreParam.pixelWidth = coreParam.renderWidth = g_Config.iInternalResolution * 480;
- 		coreParam.pixelHeight = coreParam.renderHeight = g_Config.iInternalResolution * 272;
+@@ -290,6 +297,11 @@ static void check_variables(CoreParameter &coreParam) {
 -		if (gpu) {
 -			retro_system_av_info av_info;
 -			retro_get_system_av_info(&av_info);
@@ -766,26 +756,14 @@ index 4518574..f3d572f 100644
 +		retro_get_system_av_info(&av_info);
 +		environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av_info);
 +		gpu->Resized();
- 	}
- 
- 	if (ppsspp_texture_scaling_type.Update(&g_Config.iTexScalingType) && gpu) {
-@@ -302,6 +314,12 @@ static void check_variables(CoreParameter &coreParam) {
- 	if (ppsspp_texture_scaling_level.Update(&g_Config.iTexScalingLevel) && gpu) {
- 		gpu->ClearCacheNextFrame();
- 	}
+@@ -304,0 +317,6 @@ static void check_variables(CoreParameter &coreParam) {
 +#if defined(IOS)
 +	coreParam.cpuCore = CPUCore::IR_JIT;
 +	g_Config.iCpuCore = (int)CPUCore::IR_JIT;
 +	g_Config.bVertexDecoderJit = false;
 +	g_Config.bFastMemory = false;
 +#endif
- }
- 
- void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_cb = cb; }
-@@ -325,6 +343,22 @@ void retro_init(void) {
- 
- 	g_Config.iFirmwareVersion = PSP_DEFAULT_FIRMWARE;
- 	g_Config.iPSPModel = PSP_MODEL_SLIM;
+@@ -327,0 +346,16 @@ void retro_init(void) {
 +#if defined(IOS)
 +	// g_Config.Load("") is disabled in libretro; restore critical PPSSPP defaults
 +	// so bad memory accesses never trigger CORE_STEPPING and GPU caches stay active.
@@ -802,24 +780,12 @@ index 4518574..f3d572f 100644
 +	g_Config.iInflightFrames = 3;
 +	g_Config.bSeparateSASThread = false;
 +#endif
- 
- 	LogManager::Init();
- 
-@@ -338,7 +372,9 @@ void retro_init(void) {
- 		logman->RemoveListener(logman->GetDebuggerListener());
- 		logman->ChangeFileLog(nullptr);
- 		logman->AddListener(printfLogger);
+@@ -341 +375,3 @@ void retro_init(void) {
 -#if 1
 +#if defined(IOS)
 +		logman->SetAllLogLevels(LogTypes::LWARNING);
 +#elif 1
- 		logman->SetAllLogLevels(LogTypes::LINFO);
- #endif
- 	}
-@@ -385,7 +421,17 @@ namespace Libretro {
- bool useEmuThread = false;
- std::atomic<EmuThreadState> emuThreadState(EmuThreadState::DISABLED);
- 
+@@ -387,0 +424,9 @@ std::atomic<EmuThreadState> emuThreadState(EmuThreadState::DISABLED);
 +#if defined(IOS)
 +static pthread_t emuPthread;
 +static bool emuPthreadValid = false;
@@ -829,23 +795,21 @@ index 4518574..f3d572f 100644
 +	return nullptr;
 +}
 +#else
- static std::thread emuThread;
+@@ -388,0 +434 @@ static std::thread emuThread;
 +#endif
- static void EmuFrame() {
- 	ctx->SetRenderTarget();
- 	if (ctx->GetDrawContext()) {
-@@ -431,43 +477,68 @@ static void EmuThreadFunc() {
- }
- 
- void EmuThreadStart() {
+@@ -425,0 +472,5 @@ static void EmuThreadFunc() {
++#if defined(IOS)
++			// Publish only after render work is quiescent, before host EAGL migration.
++			ctx->StopThread();
++			emuThreadState = EmuThreadState::STOPPED;
++#else
+@@ -427,0 +479 @@ static void EmuThreadFunc() {
++#endif
+@@ -433,0 +486,3 @@ void EmuThreadStart() {
 +	if (emuThreadState == EmuThreadState::START_REQUESTED || emuThreadState == EmuThreadState::RUNNING) {
 +		return;
 +	}
- 	bool wasPaused = emuThreadState == EmuThreadState::PAUSED;
- 	emuThreadState = EmuThreadState::START_REQUESTED;
- 
- 	if (!wasPaused) {
- 		ctx->ThreadStart();
+@@ -438,0 +494,7 @@ void EmuThreadStart() {
 +#if defined(IOS)
 +		pthread_attr_t attr;
 +		pthread_attr_init(&attr);
@@ -853,45 +817,26 @@ index 4518574..f3d572f 100644
 +		emuPthreadValid = (pthread_create(&emuPthread, &attr, EmuThreadEntry, nullptr) == 0);
 +		pthread_attr_destroy(&attr);
 +#else
- 		emuThread = std::thread(&EmuThreadFunc);
+@@ -439,0 +502 @@ void EmuThreadStart() {
 +#endif
- 	}
- }
- 
- void EmuThreadStop() {
+@@ -444 +507 @@ void EmuThreadStop() {
 -	if (emuThreadState != EmuThreadState::RUNNING) {
 +	if (emuThreadState != EmuThreadState::RUNNING && emuThreadState != EmuThreadState::START_REQUESTED && emuThreadState != EmuThreadState::PAUSED) {
- 		return;
- 	}
- 
- 	emuThreadState = EmuThreadState::QUIT_REQUESTED;
+@@ -448,0 +512 @@ void EmuThreadStop() {
 +	coreState = CORE_POWERDOWN;
- 
- 	while (ctx->ThreadFrame()) {
- 		// Need to keep eating frames to allow the EmuThread to exit correctly.
- 		continue;
- 	}
- 
+@@ -454,0 +519,6 @@ void EmuThreadStop() {
 +#if defined(IOS)
 +	if (emuPthreadValid) {
 +		pthread_join(emuPthread, nullptr);
 +		emuPthreadValid = false;
 +	}
 +#else
- 	emuThread.join();
- 	emuThread = std::thread();
+@@ -456,0 +527 @@ void EmuThreadStop() {
 +#endif
- 	ctx->ThreadEnd();
- }
- 
- void EmuThreadPause() {
+@@ -461 +532 @@ void EmuThreadPause() {
 -	if (emuThreadState != EmuThreadState::RUNNING) {
 +	if (emuThreadState != EmuThreadState::RUNNING && emuThreadState != EmuThreadState::START_REQUESTED) {
- 		return;
- 	}
- 
- 	emuThreadState = EmuThreadState::PAUSE_REQUESTED;
- 
+@@ -467,4 +538,10 @@ void EmuThreadPause() {
 -	ctx->ThreadFrame(); // Eat 1 frame
 -
 -	while (emuThreadState != EmuThreadState::PAUSED) {
@@ -906,13 +851,40 @@ index 4518574..f3d572f 100644
 +			sleep_ms(1);
 +		}
 +#endif
- 	}
- }
- 
-@@ -570,6 +641,15 @@ bool retro_load_game(const struct retro_game_info *game) {
- 	coreParam.cpuCore = CPUCore::JIT;
- 	check_variables(coreParam);
- 
+@@ -475,0 +553,32 @@ void EmuThreadPause() {
++#if defined(IOS)
++extern "C" RETRO_API bool brum_retro_stop_step(void) {
++	using namespace Libretro;
++	if (!useEmuThread || !ctx || emuThreadState == EmuThreadState::DISABLED)
++		return true;
++	auto state = emuThreadState.load();
++	while (state != EmuThreadState::STOPPED && state != EmuThreadState::QUIT_REQUESTED) {
++		if (emuThreadState.compare_exchange_weak(state, EmuThreadState::QUIT_REQUESTED))
++			break;
++	}
++	if (state != EmuThreadState::STOPPED) {
++		// A frame entered before QUIT can reset coreState after the request.
++		// Reassert every pump without overwriting terminal thread state.
++		coreState = CORE_POWERDOWN;
++		if (!emuPthreadValid) {
++			ctx->ThreadEnd();
++			emuThreadState = EmuThreadState::STOPPED;
++			return true;
++		}
++		ctx->ThreadFrameTimed(1);
++		if (emuThreadState != EmuThreadState::STOPPED)
++			return false;
++	}
++	if (emuPthreadValid) {
++		pthread_join(emuPthread, nullptr);
++		emuPthreadValid = false;
++		ctx->ThreadEnd();
++	}
++	return true;
++}
++#endif
++
+@@ -572,0 +682,9 @@ bool retro_load_game(const struct retro_game_info *game) {
 +#if defined(IOS)
 +	coreParam.printfEmuLog = false;
 +	// BRUM iOS: sideloaded IPA builds run without executable JIT memory; IR_JIT runs via pure IRInterpret.
@@ -922,67 +894,36 @@ index 4518574..f3d572f 100644
 +	g_Config.bFastMemory = false;
 +#endif
 +
- #if 0
- 	g_Config.bVertexDecoderJit = (coreParam.cpuCore == CPU_JIT) ? true : false;
- #endif
-@@ -686,13 +766,19 @@ void retro_run(void) {
- 			return;
- 		}
- 
+@@ -689 +807 @@ void retro_run(void) {
 -		if (emuThreadState != EmuThreadState::RUNNING) {
 +		if (emuThreadState == EmuThreadState::DISABLED || emuThreadState == EmuThreadState::STOPPED || emuThreadState == EmuThreadState::PAUSED) {
- 			EmuThreadStart();
- 		}
- 
+@@ -692,0 +811,5 @@ void retro_run(void) {
 +#if defined(IOS)
 +		if (!ctx->ThreadFrameTimed(15)) {
 +			return;
 +		}
 +#else
- 		if (!ctx->ThreadFrame()) {
- 			return;
- 		}
+@@ -695,0 +819 @@ void retro_run(void) {
 +#endif
- 	} else {
- 		EmuFrame();
- 	}
-@@ -716,16 +802,28 @@ struct SaveStart {
- } // namespace SaveState
- 
- size_t retro_serialize_size(void) {
+@@ -718,0 +843,3 @@ size_t retro_serialize_size(void) {
 +	if (!PSP_IsInited() || !gpu)
 +		return 0;
 +
- 	// TODO: Libretro API extension to use the savestate queue
+@@ -719,0 +847,2 @@ size_t retro_serialize_size(void) {
 +	const bool wasRunning = useEmuThread &&
 +		(emuThreadState == EmuThreadState::RUNNING || emuThreadState == EmuThreadState::START_REQUESTED);
- 	if (useEmuThread) {
- 		EmuThreadPause();
- 	}
- 
- 	SaveState::SaveStart state;
+@@ -725 +854,5 @@ size_t retro_serialize_size(void) {
 -	return (CChunkFileReader::MeasurePtr(state) + 0x800000) & ~0x7FFFFF; // We don't unpause intentionally
 +	size_t measured = (CChunkFileReader::MeasurePtr(state) + 0x800000) & ~0x7FFFFF;
 +	if (wasRunning) {
 +		EmuThreadStart();
 +	}
 +	return measured;
- }
- 
- bool retro_serialize(void *data, size_t size) {
+@@ -728,0 +862,3 @@ bool retro_serialize(void *data, size_t size) {
 +	if (!PSP_IsInited() || !gpu)
 +		return false;
 +
- 	// TODO: Libretro API extension to use the savestate queue
- 	if (useEmuThread) {
- 		EmuThreadPause(); // Does nothing if already paused
-@@ -744,6 +842,9 @@ bool retro_serialize(void *data, size_t size) {
- }
- 
- bool retro_unserialize(const void *data, size_t size) {
+@@ -746,0 +883,3 @@ bool retro_unserialize(const void *data, size_t size) {
 +	if (!PSP_IsInited() || !gpu)
 +		return false;
 +
- 	// TODO: Libretro API extension to use the savestate queue
- 	if (useEmuThread) {
- 		EmuThreadPause(); // Does nothing if already paused

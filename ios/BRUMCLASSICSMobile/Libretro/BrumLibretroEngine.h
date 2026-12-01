@@ -29,6 +29,11 @@ typedef void (^BrumEmulatorReadyHandler)(void);
 @property(nonatomic) BOOL integerScalingEnabled;
 @property(nonatomic, copy) NSString *videoFilterMode;
 
+// PSP's cooperative extension drains rendering on its original thread, then
+// flushes local saves off main. Older cores retain synchronous safe teardown.
+// Completion returns on main after teardown; duplicate callers join that stop.
+- (void)stopCoreWithCompletion:(nullable dispatch_block_t)completion;
+
 - (instancetype)initWithNibName:(nullable NSString *)nibNameOrNil
                           bundle:(nullable NSBundle *)nibBundleOrNil NS_UNAVAILABLE;
 - (instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;

@@ -1,12 +1,12 @@
 {
-  "version": "0.41.0",
-  "build": 74,
+  "version": "0.42.0",
+  "build": 75,
   "minimumIos": "16.0",
-  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.41.0",
+  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.42.0",
   "notes": [
-    "Indicador conforme a conexão real: vermelho desconectado, amarelo durante transferência ativa e verde conectado. Um save pendente não deixa a conexão vermelha.",
-    "Identifica o título nas mensagens de Save Sync PSP e dá mais tempo à primeira verificação completa da ROM no PC.",
-    "Atualize também o Launcher PC para 2.1.49, que corrige a identificação de ROMs PSP grandes e a pasta de saves do núcleo PC. Saves e caminhos antigos são preservados; ROMs realmente diferentes continuam sendo recusadas.",
-    "Save Sync continua automático após o vínculo inicial da pasta, com o app aberto e o PC conectado. Conflitos reais exigem sua escolha. A recuperação de partidas entre aparelhos físicos ainda aguarda validação."
+    "Save Sync local tenta enviar e receber saves já vinculados ao abrir o app, retornar ao primeiro plano e reconectar ao PC, sem precisar reabrir cada jogo.",
+    "Pendências de PSP são recuperadas das associações locais; ausência de save e conflitos não são tratados como transferência concluída. ROMs diferentes continuam sendo recusadas.",
+    "Encerramento cooperativo do PSP e preservação do orçamento de quadros e áudio quando a atualização de tela atrasa. A confirmação em iPhone físico ainda depende de teste no aparelho.",
+    "Atualize também o Launcher PC para 2.1.50, com preparo de recursos PSP mais enxuto e ajustes de apresentação gráfica. Google Drive não está habilitado nesta atualização."
   ]
 }

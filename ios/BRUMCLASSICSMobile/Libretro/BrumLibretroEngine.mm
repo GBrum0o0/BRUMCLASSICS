@@ -283,7 +283,10 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
     BOOL _coreInitialized;
     BOOL _gameLoaded;
     BOOL _stopped;
+    BOOL _stopCompleted;
+    NSMutableArray<dispatch_block_t> *_stopCompletions;
     BOOL _fastForwardEnabled;
+    BOOL _preservePspFrameBudget;
     BOOL _suppressVideo;
     BOOL _screenFillsDisplay;
     BOOL _shutdownRequested;
@@ -356,6 +359,7 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
     NSData *_romData;
     std::vector<brum_retro_memory_descriptor> _memoryDescriptors;
     std::shared_ptr<brum::RetroAchievementsRuntime> _raRuntime;
+    std::shared_ptr<brum::RetroAchievementsRuntime> _raStoppingRuntime;
     os_unfair_lock _raLock;
     BOOL _raSessionStarted;
     BOOL _hasCachedSerializeSize;
@@ -416,6 +420,10 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
 
 - (void)closeEmulator;
 - (void)stopCore;
+- (BOOL)prepareToStopCore;
+- (void)finishCoreTeardown;
+- (BOOL)stepPspCoreStop;
+- (void)pumpPspCoreStopThen:(dispatch_block_t)completion;
 - (void)persistSaveRAM;
 - (void)updateDisplayModeButton;
 - (void)showBrumQuickMenu;
@@ -704,7 +712,7 @@ static bool BrumEnvironment(unsigned command, void *data) {
 
 static void BrumVideo(const void *data, unsigned width, unsigned height, size_t pitch) {
     BrumLibretroViewController *host = BrumCurrentHost;
-    if (!host || host->_suppressVideo) return;
+    if (!host || host->_stopped || host->_suppressVideo) return;
     ++host->_videoCallbackCount;
     if (!data || !width || !height) {
         ++host->_videoNullCount;
@@ -1041,6 +1049,7 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
     _gameTitle = [title copy];
     _canonicalGameID = [canonicalGameID copy];
     _emulatedSystemID = [systemID copy];
+    _preservePspFrameBudget = [systemID isEqualToString:@"psp"];
     _contentSHA256 = [contentSHA256 copy];
     _coreID = [coreID copy];
     _coreVersion = [coreVersion copy];
@@ -3020,7 +3029,11 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
     if (_hardwareInitialized) [EAGLContext setCurrentContext:_hardwareContext];
     const CFTimeInterval started = _performanceHUDEnabled ? CACurrentMediaTime() : 0;
     NSUInteger frameCount = _fastForwardEnabled ? 5 : _frameCadence.framesDue(CACurrentMediaTime());
-    if (_hardwareInitialized && !_fastForwardEnabled && frameCount > 1) frameCount = 1;
+    // framesDue already consumes the wall-clock debt. Capping this to one for
+    // hardware cores discarded overdue frames and their PCM on jittery/30 Hz
+    // display callbacks. Its 100 ms bound still prevents suspension catch-up.
+    // Keep unrelated hardware backends unchanged in this PSP-specific fix.
+    if (_hardwareInitialized && !_fastForwardEnabled && !_preservePspFrameBudget && frameCount > 1) frameCount = 1;
     if (frameCount == 0) return;
     for (NSUInteger frame = 0; frame < frameCount; frame++) {
         _suppressVideo = frame + 1 < frameCount;
@@ -3358,23 +3371,14 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
     // possible in that state, and delivers the frontend callback only once.
     if (_exitDelivered) return;
     _exitDelivered = YES;
-    [self stopCore];
-    if (_onExit) _onExit();
+    [self stopCoreWithCompletion:^{
+        if (self->_onExit) self->_onExit();
+    }];
 }
 
 - (void)handleCoreShutdown {
     if (_stopped) return;
     [_displayLink invalidate]; _displayLink = nil;
-    std::shared_ptr<brum::RetroAchievementsRuntime> raToUnload;
-    os_unfair_lock_lock(&_raLock);
-    raToUnload = std::move(_raRuntime);
-    _raRuntime.reset();
-    os_unfair_lock_unlock(&_raLock);
-    if (raToUnload) {
-        raToUnload->unloadGame();
-    }
-    _pokedexTracker.reset();
-    [_achievementOverlay invalidate];
     _startupError = [NSError errorWithDomain:BrumLibretroErrorDomain code:18 userInfo:@{NSLocalizedDescriptionKey: @"O núcleo interrompeu o jogo. Consulte o aviso registrado no relatório para identificar a causa."}];
     [self captureDiagnosticsMetrics];
     [_diagnostics recordFailure:_startupError.localizedDescription];
@@ -3390,14 +3394,79 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
 }
 
 - (void)stopCore {
-    std::shared_ptr<brum::RetroAchievementsRuntime> raToUnload;
+    [self stopCoreWithCompletion:nil];
+}
+
+- (void)stopCoreWithCompletion:(dispatch_block_t)completion {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self stopCoreWithCompletion:completion]; });
+        return;
+    }
+    // Session entry points are serialized by the frontend on the main thread.
+    // Repeated callers join the same teardown rather than dismissing early.
+    if (_stopCompleted) {
+        if (completion) completion();
+        return;
+    }
+    if (completion) {
+        if (!_stopCompletions) _stopCompletions = [NSMutableArray array];
+        [_stopCompletions addObject:[completion copy]];
+    }
+    if (![self prepareToStopCore]) return;
+    dispatch_block_t deliverCompletions = ^{
+        self->_stopCompleted = YES;
+        NSArray<dispatch_block_t> *callbacks = [self->_stopCompletions copy];
+        self->_stopCompletions = nil;
+        for (dispatch_block_t callback in callbacks) callback();
+    };
+    if ([_emulatedSystemID isEqualToString:@"psp"] &&
+        (!_gameLoaded || (_coreHandle && dlsym(_coreHandle, "brum_retro_stop_step")))) {
+        // Drain render work on its original thread before EAGL can move. An old
+        // core without the cooperative export keeps the synchronous safe path.
+        [self pumpPspCoreStopThen:deliverCompletions];
+    } else {
+        [self finishCoreTeardown];
+        deliverCompletions();
+    }
+}
+
+- (BOOL)stepPspCoreStop {
+    if (!_gameLoaded) return YES;
+    if (_hardwareContext) [EAGLContext setCurrentContext:_hardwareContext];
+    using StopStep = bool (*)(void);
+    StopStep step = _coreHandle ? reinterpret_cast<StopStep>(dlsym(_coreHandle, "brum_retro_stop_step")) : nullptr;
+    return step ? step() : NO;
+}
+
+- (void)pumpPspCoreStopThen:(dispatch_block_t)completion {
+    NSAssert(NSThread.isMainThread, @"PSP render work must drain on its original thread");
+    if (![self stepPspCoreStop]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            [self pumpPspCoreStopThen:completion];
+        });
+        return;
+    }
+    // STOPPED is published only after StopThread; the export has joined the
+    // emulation worker and completed ThreadEnd on main. No live render queue
+    // or render-thread-only push buffer can now be drained on the worker.
+    if (_hardwareContext && [EAGLContext currentContext] == _hardwareContext) {
+        glFlush();
+        [EAGLContext setCurrentContext:nil];
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [self finishCoreTeardown];
+        dispatch_async(dispatch_get_main_queue(), completion);
+    });
+}
+
+- (BOOL)prepareToStopCore {
     os_unfair_lock_lock(&_raLock);
     if (_stopped) {
         os_unfair_lock_unlock(&_raLock);
-        return;
+        return NO;
     }
     _stopped = YES;
-    raToUnload = std::move(_raRuntime);
+    _raStoppingRuntime = std::move(_raRuntime);
     _raRuntime.reset();
     os_unfair_lock_unlock(&_raLock);
     _hasPendingAVInfo = NO;
@@ -3409,27 +3478,44 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
     [_secondaryDPad reset];
     _pointerPressed = NO;
     _pointerLatchFrames = 0;
-    [self captureDiagnosticsMetrics];
-    [_diagnostics markStopped];
     [_displayLink invalidate]; _displayLink = nil;
-    if (raToUnload) {
-        raToUnload->unloadGame();
-    }
     _pokedexTracker.reset();
     [_achievementOverlay invalidate];
+    // Never mutate a presentation layer from the native teardown worker.
+    [_hardwareDisplayLayer removeFromSuperlayer];
+    _hardwareDisplayLayer = nil;
+    return YES;
+}
+
+- (void)finishCoreTeardown {
+    if (_raStoppingRuntime) {
+        _raStoppingRuntime->unloadGame();
+        _raStoppingRuntime.reset();
+    }
     if (_audioQueue) { AudioQueueStop(_audioQueue, true); AudioQueueDispose(_audioQueue, true); _audioQueue = NULL; }
     _audioSampleRate = 0;
     [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
     [self persistSaveRAM];
-    if (_hardwareInitialized) [EAGLContext setCurrentContext:_hardwareContext];
+    // context_destroy releases the frontend's GL surfaces, but unload/deinit
+    // can still destroy core-owned GL objects. Keep EAGL alive and current
+    // through those destructors, after the render queue has been drained.
+    EAGLContext *teardownContext = _hardwareContext;
+    if (teardownContext) [EAGLContext setCurrentContext:teardownContext];
     [self destroyHardware];
+    if (teardownContext) [EAGLContext setCurrentContext:teardownContext];
     os_unfair_lock_lock(&_raLock);
     const BOOL unloadGameNow = _gameLoaded;
     _gameLoaded = NO;
     os_unfair_lock_unlock(&_raLock);
     if (unloadGameNow) { _core.unloadGame(); }
     if (_coreInitialized) { _core.deinitialize(); _coreInitialized = NO; }
+    if (teardownContext && [EAGLContext currentContext] == teardownContext) {
+        glFlush();
+        [EAGLContext setCurrentContext:nil];
+    }
     if (BrumCurrentHost == self) BrumCurrentHost = nil;
+    [self captureDiagnosticsMetrics];
+    [_diagnostics markStopped];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -3440,7 +3526,9 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [self stopCore];
+    // An asynchronous stop retains the controller through its completion. This
+    // fallback covers a never-presented controller without escaping dealloc.
+    if (!_stopCompleted && [self prepareToStopCore]) [self finishCoreTeardown];
     if (_coreHandle) dlclose(_coreHandle);
     if (_rgbColorSpace) { CGColorSpaceRelease(_rgbColorSpace); _rgbColorSpace = NULL; }
     free(_audioRing);

@@ -5,15 +5,35 @@ enum PspAutoSaveSync {
         case synchronized(String)
         case needsAssociation
         case conflict
+        case noSave
 
         var message: String {
             switch self {
             case .synchronized(let text): return text
             case .needsAssociation: return "Vincule a pasta PSP uma única vez em Save Sync PSP para ativar a sincronização automática."
             case .conflict: return "Saves PSP divergentes ou removidos. As cópias foram mantidas; escolha qual usar em Save Sync PSP."
+            case .noSave: return "A pasta associada não contém um save nos destinos consultados. Nenhuma partida foi entregue; a pendência será conferida novamente."
             }
         }
         var completed: Bool { if case .synchronized = self { return true }; return false }
+        var requiresUserAction: Bool {
+            switch self { case .needsAssociation, .conflict: return true; default: return false }
+        }
+    }
+
+    struct RetryState {
+        private var awaitingUser: Set<String> = []
+        private var retryAfter: [String: Date] = [:]
+        mutating func schedule(_ key: String) { awaitingUser.remove(key); retryAfter.removeValue(forKey: key) }
+        func shouldAttempt(_ key: String, at now: Date = Date()) -> Bool {
+            !awaitingUser.contains(key) && (retryAfter[key].map { $0 <= now } ?? true)
+        }
+        mutating func record(_ outcome: Outcome, for key: String, at now: Date = Date()) {
+            if outcome.requiresUserAction { awaitingUser.insert(key) }
+            else if !outcome.completed { retryAfter[key] = now.addingTimeInterval(60) }
+            else { schedule(key) }
+        }
+        mutating func failed(_ key: String, at now: Date = Date()) { retryAfter[key] = now.addingTimeInterval(30) }
     }
 
     static func action(local: String?, remote: String?, base: String?) -> NativeSaveSyncAction {
@@ -82,8 +102,9 @@ enum PspAutoSaveSync {
         case .conflict: return .conflict
         case .inSync:
             try await verifyRemote(binding.revisionId)
-            if let agreed = local.available { try record(agreed) }
-            return .synchronized(local.available == nil ? "Nenhum save PSP criado ainda." : "Save PSP sincronizado com o PC.")
+            guard let agreed = local.available else { return .noSave }
+            try record(agreed)
+            return .synchronized("Save PSP sincronizado com o PC.")
         case .upload:
             let bundle = try await Task.detached(priority: .userInitiated) {
                 try PspSaveTransfer.export(root: root, folder: folder, canonicalGameId: identity.canonicalGameID, profileId: profile)

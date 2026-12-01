@@ -7,6 +7,7 @@ enum BridgeError: LocalizedError, Equatable {
     case notPaired
     case invalidPairing
     case unreachable
+    case requestTimedOut
     case unauthorized
     case invalidCertificate
     case conflict
@@ -18,6 +19,7 @@ enum BridgeError: LocalizedError, Equatable {
         case .notPaired: return "Conecte este iPhone ao launcher primeiro."
         case .invalidPairing: return "QR Code de pareamento inválido ou expirado."
         case .unreachable: return "Launcher não encontrado. Confirme o Wi-Fi e abra Configurações → MÓVEL no computador."
+        case .requestTimedOut: return "O PC demorou a responder ao Save Sync PSP. A partida local foi preservada e será tentada novamente; isso não significa que o pareamento foi perdido."
         case .unauthorized: return "A autorização deste iPhone foi revogada. Faça um novo pareamento."
         case .invalidCertificate: return "A identidade segura do launcher não corresponde ao QR Code."
         case .conflict: return "As anotações mudaram no launcher. Escolha qual versão manter."
@@ -52,6 +54,10 @@ private final class PinnedSessionDelegate: NSObject, URLSessionDelegate, URLSess
 }
 
 actor BridgeClient {
+    nonisolated static func cancellationError(taskCancelled: Bool) -> Error {
+        if taskCancelled { return CancellationError() }
+        return BridgeError.invalidCertificate
+    }
     struct PairResponse: Decodable { let token: String; let device: Device; let protocolVersion: Int }
     struct Device: Codable { let id: String; let name: String }
     struct ServerEnvelope<T: Decodable>: Decodable { let ok: Bool?; let result: T?; let message: String?; let error: String? }
@@ -507,6 +513,7 @@ actor BridgeClient {
     private func dataRequest(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, maximumBytes: Int = 24 * 1024 * 1024, timeout: TimeInterval = 15, profileID: String? = nil) async throws -> Data {
         let candidates = try pairedHosts(overrideHost: overrideHost)
         var lastNetworkError: Error?
+        var encounteredTimeout = false
         let isRemoteLaunchPost = (method == "POST" && path == "/v1/remote")
         for candidate in candidates {
           guard var request = try makeRequest(path: path, authenticated: authenticated, overrideHost: candidate, overridePort: overridePort, timeout: timeout) else { throw BridgeError.notPaired }
@@ -519,7 +526,8 @@ actor BridgeClient {
             guard let http = response as? HTTPURLResponse else { throw BridgeError.invalidResponse("Resposta de rede inválida.") }
             if http.statusCode == 401 { throw BridgeError.unauthorized }
             if http.statusCode == 404 && path.hasPrefix("/v1/classics/saves/psp?") {
-                throw BridgeError.server("Atualize o Launcher PC para uma versão com Save Sync PSP. Nenhum save foi alterado.")
+                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                throw BridgeError.server(object?["message"] as? String ?? "Atualize o Launcher PC para uma versão com Save Sync PSP. Nenhum save foi alterado.")
             }
             if http.statusCode == 409 {
                 if path.hasPrefix("/v1/classics/saves/psp") {
@@ -538,14 +546,19 @@ actor BridgeClient {
             return data
           } catch let error as BridgeError { throw error }
           catch let error as URLError where [.cannotConnectToHost, .timedOut, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost].contains(error.code) {
+            if error.code == .timedOut { encounteredTimeout = true }
             if error.code == .timedOut && isRemoteLaunchPost {
                 throw BridgeError.unreachable
             }
             lastNetworkError = error
             continue
-          } catch let error as URLError where error.code == .cancelled || error.code == .serverCertificateUntrusted { throw BridgeError.invalidCertificate }
+          } catch let error as URLError where error.code == .cancelled {
+            throw Self.cancellationError(taskCancelled: Task.isCancelled)
+          } catch let error as URLError where error.code == .serverCertificateUntrusted { throw BridgeError.invalidCertificate }
+          catch is CancellationError { throw CancellationError() }
           catch { lastNetworkError = error; continue }
         }
+        if encounteredTimeout && path.hasPrefix("/v1/classics/saves/psp") { throw BridgeError.requestTimedOut }
         if lastNetworkError != nil { throw BridgeError.unreachable }
         throw BridgeError.notPaired
     }

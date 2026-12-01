@@ -111,6 +111,12 @@ final class AppStore: ObservableObject {
     func endSaveSyncActivity() { if activeSaveSyncCount > 0 { activeSaveSyncCount -= 1 } }
     func setPendingPspSaveSyncCount(_ count: Int) { pendingPspSaveSyncCount = max(0, count) }
 
+    func reconnectForSaveSyncIfNeeded() async -> Bool {
+        guard isPaired, appActive else { return false }
+        if connection != .online { await refresh() }
+        return connection == .online
+    }
+
     func bindPspSave(for identity: CanonicalGameIdentity, gameID: String, profileID: String, folder: String) async throws -> PspSaveBinding {
         guard connection == .online else { throw BridgeError.unreachable }
         return try await bridge.bindPspSave(canonicalGameID: identity.canonicalGameID, gameID: gameID, profileID: profileID, folder: folder)
@@ -300,6 +306,7 @@ final class AppStore: ObservableObject {
         if let refreshTask { await refreshTask.value; return }
         refreshTask = Task { [weak self] in
             guard let self else { return }
+            let fingerprint = self.configuration?.fingerprint
             self.isSyncing = true
             defer {
                 self.isSyncing = false
@@ -308,22 +315,36 @@ final class AppStore: ObservableObject {
             if self.connection != .online { self.connection = .connecting }
             do {
                 await self.flushOutbox()
+                guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
                 let fresh = try await self.bridge.snapshot()
-                guard !fresh.games.isEmpty || self.snapshot.games.isEmpty else { throw BridgeError.invalidResponse("A resposta vazia foi ignorada para preservar sua biblioteca offline.") }
+                guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
+                // A valid authenticated response proves connectivity. Keeping an
+                // offline cache or failing to write it must not turn Wi-Fi red.
+                let keepCachedLibrary = fresh.games.isEmpty && !self.snapshot.games.isEmpty
                 let previousPerformance = self.snapshot.performance
-                self.snapshot = fresh
+                if !keepCachedLibrary { self.snapshot = fresh }
                 self.applyLocalLaunches()
                 if previousPerformance?.sampledAt != fresh.performance?.sampledAt { self.performanceReceivedUptime = fresh.performance?.active == true ? ProcessInfo.processInfo.systemUptime : nil }
-                await self.overlayPending()
-                try await self.saveOfflineSnapshot()
+                await self.overlayPending(expectedFingerprint: fingerprint)
+                guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
                 self.connection = .online
-                self.lastSyncFailed = false
+                self.lastSyncFailed = keepCachedLibrary
+                if keepCachedLibrary { self.realtimeWarning = "Conectado ao PC. Uma biblioteca vazia foi ignorada para preservar a cópia offline." }
+                do { try await self.saveOfflineSnapshot() }
+                catch {
+                    guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
+                    self.lastSyncFailed = true
+                    self.realtimeWarning = "Conectado ao PC. Não foi possível atualizar a cópia offline neste iPhone; seus dados anteriores foram mantidos."
+                }
+                guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
                 self.lastSuccessfulSyncAt = Date()
                 UserDefaults.standard.set(self.lastSuccessfulSyncAt?.timeIntervalSince1970, forKey: Self.lastSyncKey)
                 self.prefetchAllArtwork()
                 _ = await self.syncPokedexWithLauncher(profileID: "primary")
+                guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
                 await self.refreshActiveRemoteGamepad()
             } catch {
+                guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
                 self.lastSyncFailed = true
                 self.connection = .error(error.localizedDescription)
                 self.activeRemoteGamepadSession = nil
@@ -508,8 +529,11 @@ final class AppStore: ObservableObject {
         await overlayPending()
     }
 
-    private func overlayPending() async {
+    private func overlayPending(expectedFingerprint: String? = nil) async {
         let pending = await offline.loadOutbox()
+        if let expectedFingerprint {
+            guard appActive, isPaired, configuration?.fingerprint == expectedFingerprint else { return }
+        }
         pendingCount = pending.count
         pendingGameIDs = Set(pending.map(\.gameID))
         for mutation in pending {

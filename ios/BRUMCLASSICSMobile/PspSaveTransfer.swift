@@ -120,6 +120,16 @@ struct PspSaveBundle: Codable, Sendable {
 
 enum PspSaveTransfer {
     private static let lock = NSRecursiveLock()
+    struct BoundGame: Sendable {
+        let identity: CanonicalGameIdentity
+        let profileId: String
+        let fingerprint: String
+        let folder: String
+    }
+    struct BindingScan: Sendable {
+        let games: [BoundGame]
+        let issues: [String]
+    }
     private struct Association: Codable {
         let canonicalGameId: String
         let profileId: String
@@ -185,6 +195,45 @@ enum PspSaveTransfer {
 
     static func associatedFolder(game: String, profile: String, fingerprint: String, metadataRoot: URL? = nil) throws -> String? {
         try association(game: game, profile: profile, fingerprint: fingerprint, metadataRoot: metadataRoot)?.folder
+    }
+
+    // Existing bindings already contain the exact ROM SHA verified when the
+    // user associated this folder. Rebuild the queue from them, not from a
+    // title guess or another full ISO read. Each corrupt entry fails alone.
+    static func associatedGames(fingerprint: String, metadataRoot: URL? = nil) throws -> BindingScan {
+        lock.lock(); defer { lock.unlock() }
+        guard fingerprint.range(of: #"^[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil else {
+            throw BridgeError.invalidResponse("Computador PSP não identificado.")
+        }
+        let directory = try (metadataRoot ?? historyRoot()).appendingPathComponent("Bindings", isDirectory: true)
+        try checkPath(directory)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return BindingScan(games: [], issues: []) }
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard files.count <= 4096 else { throw BridgeError.invalidResponse("Limite de associações PSP excedido; os arquivos foram preservados.") }
+        var games: [BoundGame] = [], issues: [String] = []
+        for file in files where file.pathExtension == "json" {
+            do {
+                try checkPath(file)
+                let attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard attributes.isRegularFile == true, let size = attributes.fileSize, size <= 65536 else {
+                    throw BridgeError.invalidResponse("Associação PSP excessiva ou não regular.")
+                }
+                let value = try JSONDecoder().decode(Association.self, from: Data(contentsOf: file))
+                guard value.canonicalGameId.range(of: #"^classic:psp:sha256:[a-f0-9]{64}$"#, options: .regularExpression) != nil,
+                      file.lastPathComponent == PspSaveBundle.digest(Data(value.canonicalGameId.utf8)) + ".json",
+                      value.profileId.range(of: #"^[A-Za-z0-9_-]{1,100}$"#, options: .regularExpression) != nil,
+                      value.fingerprint.range(of: #"^[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil,
+                      PspSaveBundle.validFolder(value.folder),
+                      value.lastCommonRevision == nil || value.lastCommonRevision?.range(of: #"^psp:v1:[a-f0-9]{64}$"#, options: .regularExpression) != nil else {
+                    throw BridgeError.invalidResponse("Associação PSP inválida.")
+                }
+                guard value.fingerprint.caseInsensitiveCompare(fingerprint) == .orderedSame else { continue }
+                let identity = CanonicalGameIdentity(systemID: .playStationPortable,
+                    contentSHA256: String(value.canonicalGameId.suffix(64)), detectionSource: .extensionFallback)
+                games.append(BoundGame(identity: identity, profileId: value.profileId, fingerprint: value.fingerprint, folder: value.folder))
+            } catch { issues.append("Uma associação PSP não pôde ser lida com segurança; seus dados foram preservados.") }
+        }
+        return BindingScan(games: games.sorted { $0.identity.canonicalGameID < $1.identity.canonicalGameID }, issues: issues)
     }
 
     static func commonRevision(game: String, profile: String, fingerprint: String, folder: String, metadataRoot: URL? = nil) throws -> String? {
