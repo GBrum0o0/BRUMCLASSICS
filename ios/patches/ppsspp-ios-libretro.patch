@@ -927,3 +927,25 @@ index 4518574..03931c1 100644
 +	if (!PSP_IsInited() || !gpu)
 +		return false;
 +
+diff --git a/Core/TextureReplacer.cpp b/Core/TextureReplacer.cpp
+--- a/Core/TextureReplacer.cpp
++++ b/Core/TextureReplacer.cpp
+@@ -71,0 +72,9 @@ void TextureReplacer::NotifyConfigChanged() {
++	if (g_Config.bReplaceTextures) {
++		if (enabled_) {
++			NOTICE_LOG(G3D, "BRUM_PSP_TEXTURE_PACK status=activated game=%s path=%s aliases=%zu",
++				gameID_.c_str(), basePath_.c_str(), aliases_.size());
++		} else {
++			WARN_LOG(G3D, "BRUM_PSP_TEXTURE_PACK status=error game=%s path=%s detail=ini_or_dir_unavailable",
++				gameID_.c_str(), basePath_.c_str());
++		}
++	}
+@@ -369,0 +379,8 @@ void TextureReplacer::PopulateReplacement(ReplacedTexture *result, u64 cachekey,
++	if (!result->levels_.empty()) {
++		static std::string s_lastLoggedPackPath;
++		if (s_lastLoggedPackPath != basePath_) {
++			s_lastLoggedPackPath = basePath_;
++			NOTICE_LOG(G3D, "BRUM_PSP_TEXTURE_PACK status=texture_applied game=%s file=%s size=%dx%d",
++				gameID_.c_str(), result->levels_[0].file.c_str(), result->levels_[0].w, result->levels_[0].h);
++		}
++	}

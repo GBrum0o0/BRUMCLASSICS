@@ -47,5 +47,27 @@ final class GraphicsResolutionPackTests: XCTestCase {
             let resolved3D = pack.resolve(systemID: "psp", settings: shaderSettings, hardwareTier: .high)
             XCTAssertEqual(resolved3D.videoFilterMode, shader.rawValue)
         }
+
+        // Pin 7b4ddb42 contract on iOS: uses "off"/"1"/"auto" and omits unsupported Vulkan/desktop options.
+        let pspEnhanced = pack.resolve(systemID: "psp", settings: GraphicsResolutionSettings(profile: .enhanced), hardwareTier: .high)
+        XCTAssertEqual(pspEnhanced.coreVariables["ppsspp_texture_anisotropic_filtering"], "8x")
+        XCTAssertEqual(pspEnhanced.coreVariables["ppsspp_texture_scaling_level"], "2")
+        XCTAssertEqual(pspEnhanced.coreVariables["ppsspp_texture_scaling_type"], "hybrid_bicubic")
+        XCTAssertEqual(pspEnhanced.coreVariables["ppsspp_texture_deposterize"], "enabled")
+        XCTAssertEqual(pspEnhanced.coreVariables["ppsspp_texture_replacement"], "disabled")
+        XCTAssertNil(pspEnhanced.coreVariables["ppsspp_cropto16x9"])
+        XCTAssertNil(pspEnhanced.coreVariables["ppsspp_spline_quality"])
+
+        let pspWithPack = pack.resolve(systemID: "psp", settings: GraphicsResolutionSettings(profile: .enhanced), hardwareTier: .high, pspTexturePackActive: true)
+        XCTAssertTrue(pspWithPack.pspTexturePackActive)
+        XCTAssertEqual(pspWithPack.coreVariables["ppsspp_texture_replacement"], "enabled")
+        XCTAssertEqual(pspWithPack.coreVariables["ppsspp_texture_scaling_level"], "1")
+        XCTAssertEqual(pspWithPack.coreVariables["ppsspp_texture_deposterize"], "disabled")
+
+        let origPack = pack.resolve(systemID: "psp", settings: GraphicsResolutionSettings(profile: .original), hardwareTier: .high, pspTexturePackActive: true)
+        XCTAssertFalse(origPack.pspTexturePackActive)
+        XCTAssertEqual(origPack.coreVariables["ppsspp_texture_replacement"], "disabled")
+        XCTAssertEqual(origPack.coreVariables["ppsspp_texture_anisotropic_filtering"], "off")
+        XCTAssertEqual(origPack.coreVariables["ppsspp_texture_scaling_level"], "1")
     }
 }

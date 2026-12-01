@@ -144,12 +144,73 @@ struct GraphicsResolutionSettingsView: View {
                 LabeledContent("Escala", value: preview.scaleMode.rawValue)
                 LabeledContent("Filtro", value: preview.videoFilter.rawValue)
                 LabeledContent("Tier detectado", value: preview.hardwareTier.rawValue)
+                if selectedSystem == "__global__" || selectedSystem == "psp" {
+                    LabeledContent("AF PSP", value: preview.coreVariables["ppsspp_texture_anisotropic_filtering"] ?? "auto")
+                    LabeledContent("Upscale textura PSP", value: preview.coreVariables["ppsspp_texture_scaling_level"] ?? "1")
+                }
                 Button("Restaurar original", role: .destructive) {
                     settings = GraphicsResolutionPack.shared.resetSettings(systemID: selectedSystem == "__global__" ? nil : selectedSystem)
                     statusMessage = "Configurações gráficas restauradas."
                 }
                 if !statusMessage.isEmpty {
                     Text(statusMessage).font(.caption).foregroundStyle(BrumTheme.primary)
+                }
+            }
+
+            if selectedSystem == "__global__" || selectedSystem == "psp" {
+                Section("Recursos gráficos PSP (PPSSPP 7b4ddb42)") {
+                    Picker("Filtragem anisotrópica", selection: Binding(
+                        get: { settings.pspEnhancements.anisotropicFiltering },
+                        set: { val in
+                            settings.pspEnhancements.anisotropicFiltering = val
+                            GraphicsResolutionPack.shared.saveSettings(settings)
+                        }
+                    )) {
+                        Text("Automático (4x/8x)").tag("auto")
+                        Text("Desativado").tag("off")
+                        Text("2x").tag("2x")
+                        Text("4x").tag("4x")
+                        Text("8x").tag("8x")
+                        Text("16x").tag("16x")
+                    }
+                    Picker("Upscaler de texturas", selection: Binding(
+                        get: { settings.pspEnhancements.textureScalingLevel },
+                        set: { val in
+                            settings.pspEnhancements.textureScalingLevel = val
+                            GraphicsResolutionPack.shared.saveSettings(settings)
+                        }
+                    )) {
+                        Text("Automático (2x no Melhorada)").tag("auto")
+                        Text("Desativado (1x)").tag("1")
+                        Text("2x").tag("2")
+                        Text("3x").tag("3")
+                    }
+                    Picker("Método de textura", selection: Binding(
+                        get: { settings.pspEnhancements.textureScalingType },
+                        set: { val in
+                            settings.pspEnhancements.textureScalingType = val
+                            GraphicsResolutionPack.shared.saveSettings(settings)
+                        }
+                    )) {
+                        Text("Hybrid + Bicubic").tag("hybrid_bicubic")
+                        Text("xBRZ").tag("xbrz")
+                        Text("Hybrid").tag("hybrid")
+                        Text("Bicubic").tag("bicubic")
+                    }
+                    Picker("Deposterização", selection: Binding(
+                        get: { settings.pspEnhancements.textureDeposterize },
+                        set: { val in
+                            settings.pspEnhancements.textureDeposterize = val
+                            GraphicsResolutionPack.shared.saveSettings(settings)
+                        }
+                    )) {
+                        Text("Automática").tag("auto")
+                        Text("Ativada").tag("enabled")
+                        Text("Desativada").tag("disabled")
+                    }
+                    Text("No iPhone (PPSSPP 7b4ddb42 em OpenGL ES sem JIT), pacotes externos são importados por jogo na biblioteca e suportam exclusivamente texturas PNG + textures.ini.")
+                        .font(.caption)
+                        .foregroundStyle(BrumTheme.muted)
                 }
             }
         }

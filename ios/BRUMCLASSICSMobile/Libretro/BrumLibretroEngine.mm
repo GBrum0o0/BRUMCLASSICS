@@ -509,14 +509,43 @@ static uint32_t BrumRAConsoleIDForSystem(NSString *systemID) {
 }
 
 static void BrumCoreLog(int level, const char *format, ...) {
-    if (!format || level < 2) return;
+    if (!format) return;
     char message[2048];
     va_list arguments; va_start(arguments, format);
     vsnprintf(message, sizeof(message), format, arguments);
     va_end(arguments);
+    bool isTexturePackEvent = strstr(message, "BRUM_PSP_TEXTURE_PACK ") != NULL;
+    if (level < 2 && !isTexturePackEvent) return;
     NSLog(@"BRUM Core [%d] %s", level, message);
     BrumLibretroViewController *host = BrumCurrentHost;
-    if (host) [host->_diagnostics recordMessage:[NSString stringWithUTF8String:message] ?: @"Mensagem do núcleo com codificação inválida." level:level];
+    NSString *nsMessage = [NSString stringWithUTF8String:message] ?: @"Mensagem do núcleo com codificação inválida.";
+    if (host) [host->_diagnostics recordMessage:nsMessage level:level];
+    if (isTexturePackEvent) {
+        NSMutableDictionary<NSString *, NSString *> *info = [NSMutableDictionary dictionary];
+        info[@"detail"] = nsMessage;
+        const char *statusPtr = strstr(message, "status=");
+        if (statusPtr) {
+            statusPtr += 7;
+            const char *endPtr = strpbrk(statusPtr, " \r\n");
+            size_t len = endPtr ? (size_t)(endPtr - statusPtr) : strlen(statusPtr);
+            if (len > 0 && len < 64) {
+                info[@"status"] = [[NSString alloc] initWithBytes:statusPtr length:len encoding:NSUTF8StringEncoding] ?: @"observed";
+            }
+        }
+        const char *gamePtr = strstr(message, "game=");
+        if (gamePtr) {
+            gamePtr += 5;
+            const char *endPtr = strpbrk(gamePtr, " \r\n");
+            size_t len = endPtr ? (size_t)(endPtr - gamePtr) : strlen(gamePtr);
+            if (len > 0 && len < 32) {
+                info[@"discId"] = [[NSString alloc] initWithBytes:gamePtr length:len encoding:NSUTF8StringEncoding] ?: @"";
+            }
+        }
+        NSDictionary *payload = [info copy];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:@"BrumPspTexturePackRuntimeEvent" object:nil userInfo:payload];
+        });
+    }
 }
 
 static uintptr_t BrumCurrentFramebuffer(void) {
@@ -1386,6 +1415,9 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
             NSString *val = _initialCoreVariables[key];
             if (key.length && val.length) {
                 _variables[key] = val;
+                if ([key hasPrefix:@"ppsspp_"]) {
+                    [_diagnostics recordMessage:[NSString stringWithFormat:@"Variável PSP %@=%@", key, val] level:1];
+                }
             }
         }
     }

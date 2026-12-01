@@ -1,6 +1,7 @@
 import GameController
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct GamingModeView: View {
     @EnvironmentObject private var store: AppStore
@@ -1402,6 +1403,7 @@ private struct GamingROMDetailView: View {
     @State private var activeMurbTarget: MurbRemoteLaunchTarget?
     @State private var syncingNativeSave = false
     @State private var showPspSaveSync = false
+    @State private var showPspTexturePack = false
     @State private var showSaveConflictDialog = false
     @State private var saveConflictDetail = ""
     @State private var actionMessage = ""
@@ -1561,6 +1563,8 @@ private struct GamingROMDetailView: View {
                         Button("SAVE SYNC PSP · CONFIGURAR") { showPspSaveSync = true }
                             .buttonStyle(.bordered).tint(BrumTheme.primary)
                             .disabled(store.connection != .online)
+                        Button("TEXTURAS HD PSP · PACOTE E STATUS") { showPspTexturePack = true }
+                            .buttonStyle(.bordered).tint(BrumTheme.primary)
                     }
                     if installedCore != nil && system != .playStationPortable {
                         Button {
@@ -1616,6 +1620,10 @@ private struct GamingROMDetailView: View {
         .sheet(isPresented: $showPspSaveSync) {
             PspSaveSyncView(rom: activeROM, gameID: linkedPCGame?.id ?? "")
                 .environmentObject(store).environmentObject(pocket)
+        }
+        .sheet(isPresented: $showPspTexturePack) {
+            PspTexturePackSheetView(rom: activeROM)
+                .preferredColorScheme(.dark)
         }
         .onAppear { GamingOrientation.request(.landscape) }
         .sheet(item: $pocket.pendingROMShare) { ticket in
@@ -2555,6 +2563,129 @@ struct LocalMultiplayerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fechar") { dismiss() } } }
             .onAppear { controllers = GCController.controllers().filter { !$0.isSnapshot } }
+        }
+    }
+}
+
+private struct PspTexturePackSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    let rom: ROMFolderGame
+
+    @State private var snapshot: PspTexturePackStatusSnapshot?
+    @State private var importingFolder = false
+    @State private var statusFeedback = ""
+
+    private func refreshStatus() {
+        snapshot = PspTexturePackManager.shared.status(for: rom.url)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Identificação da ROM (PARAM.SFO)") {
+                    if let snap = snapshot, !snap.discID.isEmpty {
+                        LabeledContent("Jogo", value: rom.title)
+                        LabeledContent("DISC_ID", value: snap.discID)
+                        if !snap.discVersion.isEmpty {
+                            LabeledContent("Revisão", value: "v\(snap.discVersion)")
+                        }
+                        LabeledContent("Estado", value: snap.label)
+                    } else {
+                        Text(snapshot?.label ?? "Lendo identificação PSP…")
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                if let snap = snapshot, let record = snap.record, snap.installed {
+                    Section("Pacote instalado") {
+                        LabeledContent("Origem", value: record.sourceName)
+                        LabeledContent("Texturas PNG", value: "\(record.textureCount)")
+                        LabeledContent("Tamanho", value: ByteCountFormatter.string(fromByteCount: record.totalBytes, countStyle: .file))
+                        if let proof = record.lastRuntimeProof {
+                            LabeledContent("Prova PPSSPP", value: proof.status)
+                            Text(proof.detail).font(.caption).foregroundStyle(BrumTheme.muted)
+                        }
+                        ForEach(record.warnings, id: \.self) { warning in
+                            Text(warning).font(.caption).foregroundStyle(.orange)
+                        }
+                        Button(snap.enabled ? "Desativar pacote (manter arquivos)" : "Ativar pacote de texturas") {
+                            do {
+                                snapshot = try PspTexturePackManager.shared.setEnabled(!snap.enabled, discID: snap.discID, discVersion: snap.discVersion)
+                                statusFeedback = snap.enabled ? "Pacote desativado." : "Pacote ativado."
+                            } catch {
+                                statusFeedback = error.localizedDescription
+                            }
+                        }
+                        Button("Remover pacote de texturas", role: .destructive) {
+                            do {
+                                snapshot = try PspTexturePackManager.shared.removePack(discID: snap.discID, discVersion: snap.discVersion)
+                                statusFeedback = "Pacote removido."
+                            } catch {
+                                statusFeedback = error.localizedDescription
+                            }
+                        }
+                    }
+                }
+
+                Section("Importar pacote obtido pelo usuário") {
+                    if let cat = snapshot?.catalogEntry {
+                        Text("Referência conhecida: \(cat.author) · \(cat.officialSource)")
+                            .font(.caption)
+                            .foregroundStyle(BrumTheme.muted)
+                        Text(cat.license)
+                            .font(.caption2)
+                            .foregroundStyle(BrumTheme.muted)
+                        Text(cat.notes)
+                            .font(.caption)
+                            .foregroundStyle(BrumTheme.muted)
+                    } else {
+                        Text("No iPhone (PPSSPP 7b4ddb42 sem JIT), importe uma pasta descompactada contendo PNG + textures.ini.")
+                            .font(.caption)
+                            .foregroundStyle(BrumTheme.muted)
+                    }
+                    Button("Selecionar pasta de texturas (PNG)") {
+                        importingFolder = true
+                    }
+                    .disabled(snapshot?.discID.isEmpty ?? true)
+                }
+
+                Section("Gráficos originais") {
+                    Button("Restaurar gráficos originais do PSP", role: .destructive) {
+                        var current = GraphicsResolutionPack.shared.loadSettings()
+                        current.systems["psp"] = GraphicsSystemOverride(profile: .original, multiplier: 1, scaleMode: .original, videoFilter: .none)
+                        GraphicsResolutionPack.shared.saveSettings(current)
+                        if let discID = snapshot?.discID, !discID.isEmpty, snapshot?.enabled == true {
+                            snapshot = try? PspTexturePackManager.shared.setEnabled(false, discID: discID, discVersion: snapshot?.discVersion ?? "")
+                        }
+                        statusFeedback = "PSP restaurado para 1x (480x272) sem substituição de texturas."
+                    }
+                }
+
+                if !statusFeedback.isEmpty {
+                    Section {
+                        Text(statusFeedback).font(.caption).foregroundStyle(BrumTheme.primary)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(BrumTheme.background)
+            .navigationTitle("Texturas HD · PSP")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fechar") { dismiss() } } }
+            .onAppear { refreshStatus() }
+            .fileImporter(isPresented: $importingFolder, allowedContentTypes: [.folder]) { result in
+                switch result {
+                case .success(let folder):
+                    do {
+                        snapshot = try PspTexturePackManager.shared.importPack(from: folder, for: rom.url)
+                        statusFeedback = "Pacote validado e ativado para \(snapshot?.discID ?? "PSP")."
+                    } catch {
+                        statusFeedback = error.localizedDescription
+                    }
+                case .failure(let error):
+                    statusFeedback = error.localizedDescription
+                }
+            }
         }
     }
 }

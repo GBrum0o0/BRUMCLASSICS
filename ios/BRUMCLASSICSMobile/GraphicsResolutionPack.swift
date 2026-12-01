@@ -64,12 +64,41 @@ public struct GraphicsSystemOverride: Codable, Equatable, Sendable {
     }
 }
 
+public struct PspGraphicsEnhancements: Codable, Equatable, Sendable {
+    public var anisotropicFiltering: String
+    public var textureScalingLevel: String
+    public var textureScalingType: String
+    public var textureDeposterize: String
+    public var textureFiltering: String
+
+    public init(
+        anisotropicFiltering: String = "auto",
+        textureScalingLevel: String = "auto",
+        textureScalingType: String = "hybrid_bicubic",
+        textureDeposterize: String = "auto",
+        textureFiltering: String = "auto"
+    ) {
+        self.anisotropicFiltering = Self.validAF.contains(anisotropicFiltering) ? anisotropicFiltering : "auto"
+        self.textureScalingLevel = Self.validScaleLevels.contains(textureScalingLevel) ? textureScalingLevel : "auto"
+        self.textureScalingType = Self.validScaleTypes.contains(textureScalingType) ? textureScalingType : "hybrid_bicubic"
+        self.textureDeposterize = Self.validTriState.contains(textureDeposterize) ? textureDeposterize : "auto"
+        self.textureFiltering = Self.validFiltering.contains(textureFiltering) ? textureFiltering : "auto"
+    }
+
+    public static let validAF: Set<String> = ["auto", "off", "1x", "2x", "4x", "8x", "16x"]
+    public static let validScaleLevels: Set<String> = ["auto", "1", "2", "3", "4", "5", "0"]
+    public static let validScaleTypes: Set<String> = ["hybrid_bicubic", "xbrz", "hybrid", "bicubic"]
+    public static let validTriState: Set<String> = ["auto", "enabled", "disabled"]
+    public static let validFiltering: Set<String> = ["auto", "nearest", "linear", "linear(FMV)"]
+}
+
 public struct GraphicsResolutionSettings: Codable, Equatable, Sendable {
     public var version: Int = 1
     public var profile: GraphicsProfile = .automatic
     public var globalMultiplier: Int = 2
     public var globalScaleMode: GraphicsScaleMode = .original
     public var globalVideoFilter: GraphicsVideoFilter = .none
+    public var pspEnhancements: PspGraphicsEnhancements = PspGraphicsEnhancements()
     public var systems: [String: GraphicsSystemOverride] = [:]
 
     public init(
@@ -77,13 +106,30 @@ public struct GraphicsResolutionSettings: Codable, Equatable, Sendable {
         globalMultiplier: Int = 2,
         globalScaleMode: GraphicsScaleMode = .original,
         globalVideoFilter: GraphicsVideoFilter = .none,
+        pspEnhancements: PspGraphicsEnhancements = PspGraphicsEnhancements(),
         systems: [String: GraphicsSystemOverride] = [:]
     ) {
         self.profile = profile
         self.globalMultiplier = max(1, min(4, globalMultiplier))
         self.globalScaleMode = globalScaleMode
         self.globalVideoFilter = globalVideoFilter
+        self.pspEnhancements = pspEnhancements
         self.systems = systems
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, profile, globalMultiplier, globalScaleMode, globalVideoFilter, pspEnhancements, systems
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        profile = try c.decodeIfPresent(GraphicsProfile.self, forKey: .profile) ?? .automatic
+        globalMultiplier = max(1, min(4, try c.decodeIfPresent(Int.self, forKey: .globalMultiplier) ?? 2))
+        globalScaleMode = try c.decodeIfPresent(GraphicsScaleMode.self, forKey: .globalScaleMode) ?? .original
+        globalVideoFilter = try c.decodeIfPresent(GraphicsVideoFilter.self, forKey: .globalVideoFilter) ?? .none
+        pspEnhancements = try c.decodeIfPresent(PspGraphicsEnhancements.self, forKey: .pspEnhancements) ?? PspGraphicsEnhancements()
+        systems = try c.decodeIfPresent([String: GraphicsSystemOverride].self, forKey: .systems) ?? [:]
     }
 }
 
@@ -100,6 +146,7 @@ public struct ResolvedGraphicsConfig: Equatable, Sendable {
     public let videoFilterMode: String
     public let coreVariables: [String: String]
     public let hardwareTier: GraphicsHardwareTier
+    public let pspTexturePackActive: Bool
 }
 
 public final class GraphicsResolutionPack {
@@ -249,7 +296,8 @@ public final class GraphicsResolutionPack {
     public func resolve(
         systemID: String,
         settings: GraphicsResolutionSettings? = nil,
-        hardwareTier: GraphicsHardwareTier? = nil
+        hardwareTier: GraphicsHardwareTier? = nil,
+        pspTexturePackActive: Bool = false
     ) -> ResolvedGraphicsConfig {
         let activeSettings = settings ?? loadSettings()
         let canonical = Self.canonicalSystemID(systemID)
@@ -300,7 +348,15 @@ public final class GraphicsResolutionPack {
             }
         }
 
-        let coreVars = Self.coreVariables(systemID: canonical, multiplier: multiplier)
+        let effectivePackActive = canonical == "psp" && effectiveProfile != .original && pspTexturePackActive
+        let coreVars = Self.coreVariables(
+            systemID: canonical,
+            multiplier: multiplier,
+            profile: effectiveProfile,
+            tier: tier,
+            pspEnhancements: activeSettings.pspEnhancements,
+            pspTexturePackActive: effectivePackActive
+        )
         return ResolvedGraphicsConfig(
             profile: effectiveProfile,
             systemID: canonical,
@@ -313,15 +369,48 @@ public final class GraphicsResolutionPack {
             videoFilter: filter,
             videoFilterMode: filter.rawValue,
             coreVariables: coreVars,
-            hardwareTier: tier
+            hardwareTier: tier,
+            pspTexturePackActive: effectivePackActive
         )
     }
 
-    public static func coreVariables(systemID: String, multiplier: Int) -> [String: String] {
+    public static func coreVariables(
+        systemID: String,
+        multiplier: Int,
+        profile: GraphicsProfile = .automatic,
+        tier: GraphicsHardwareTier = .medium,
+        pspEnhancements: PspGraphicsEnhancements = PspGraphicsEnhancements(),
+        pspTexturePackActive: Bool = false
+    ) -> [String: String] {
         let m = max(1, min(4, multiplier))
         switch systemID {
         case "psp":
-            return ["ppsspp_internal_resolution": "\(480 * m)x\(272 * m)"]
+            var vars: [String: String] = ["ppsspp_internal_resolution": "\(480 * m)x\(272 * m)"]
+            if profile == .original {
+                vars["ppsspp_texture_replacement"] = "disabled"
+                vars["ppsspp_texture_anisotropic_filtering"] = "off"
+                vars["ppsspp_texture_scaling_level"] = "1"
+                vars["ppsspp_texture_deposterize"] = "disabled"
+                vars["ppsspp_texture_filtering"] = "auto"
+                return vars
+            }
+            vars["ppsspp_texture_filtering"] = pspEnhancements.textureFiltering
+            vars["ppsspp_texture_anisotropic_filtering"] = pspEnhancements.anisotropicFiltering == "auto"
+                ? (tier == .low ? "4x" : "8x")
+                : pspEnhancements.anisotropicFiltering
+            vars["ppsspp_texture_scaling_type"] = pspEnhancements.textureScalingType
+            vars["ppsspp_texture_replacement"] = pspTexturePackActive ? "enabled" : "disabled"
+            vars["ppsspp_texture_scaling_level"] = pspTexturePackActive
+                ? "1"
+                : (pspEnhancements.textureScalingLevel == "auto"
+                    ? (profile == .enhanced ? "2" : "1")
+                    : pspEnhancements.textureScalingLevel)
+            vars["ppsspp_texture_deposterize"] = pspTexturePackActive
+                ? "disabled"
+                : (pspEnhancements.textureDeposterize == "auto"
+                    ? (profile == .enhanced ? "enabled" : "disabled")
+                    : pspEnhancements.textureDeposterize)
+            return vars
         case "n3ds":
             return [
                 "citra_resolution_factor": "\(m)x Native",

@@ -190,7 +190,14 @@ private struct BrumLibretroController: UIViewControllerRepresentable {
             onReady: onReady,
             onExit: onExit
         )
-        let graphics = GraphicsResolutionPack.shared.resolve(systemID: launch.identity.systemID.rawValue)
+        let pspIdentity = launch.identity.systemID == .playStationPortable
+            ? PspDiscIdentityReader.inspect(romURL: launch.romURL)
+            : nil
+        let pspPackActive = pspIdentity.map { PspTexturePackManager.shared.hasActivePack(discID: $0.discID) } ?? false
+        let graphics = GraphicsResolutionPack.shared.resolve(
+            systemID: launch.identity.systemID.rawValue,
+            pspTexturePackActive: pspPackActive
+        )
         controller.initialCoreVariables = graphics.coreVariables
         controller.integerScalingEnabled = graphics.integerScalingEnabled
         controller.videoFilterMode = graphics.videoFilterMode
