@@ -21,12 +21,22 @@
       "tintColor": "#10B981",
       "category": "games",
       "screenshotURLs": [],
-      "version": "0.41.0",
-      "versionDate": "2026-11-30T15:57:30Z",
-      "versionDescription": "# BRUMCLASSICS+ iOS 0.41.0 — Conexão e Save Sync PSP\n\n- O indicador fica **vermelho quando desconectado**, **amarelo durante atividade de sincronização** e **verde conectado**. Pendências, conflitos e falhas anteriores de save permanecem no detalhe da sincronização, sem simular queda de conexão.\n- As mensagens automáticas identificam o jogo a que se referem. A primeira consulta PSP permite 30 segundos para a identificação completa da ROM no PC, mantendo o cancelamento protegido da operação automática.\n- **Atualize o Launcher PC para 2.1.49**: ele corrige a comparação de ROMs PSP grandes com o iPhone e a localização da pasta SAVEDATA usada pelo núcleo PC. Não é preciso criar um novo save para corrigir a identificação.\n\nO vínculo inicial da pasta continua necessário uma vez; depois o Save Sync opera ao abrir, encerrar e reconectar, com o app aberto e emuladores fechados. Versões divergentes exigem escolha manual. Não permite transferir saves entre ROMs realmente diferentes.\n\nA transferência e a recuperação em **Continue** entre aparelhos físicos ainda aguardam validação. Preserva a correção de caminhos internos do iOS da versão 0.40.0.",
-      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.41.0/BRUMCLASSICS-MOVEL-IOS-0.41.0.ipa",
-      "size": 16289832,
+      "version": "0.42.0",
+      "versionDate": "2026-12-01T03:44:35Z",
+      "versionDescription": "BRUM CLASSICS MÓVEL iOS 0.42.0 — build 75\n\n- Save Sync local retoma saves já vinculados ao abrir o app, voltar ao primeiro plano e reconectar ao PC, sem exigir reabrir cada ROM.\n- PSP: recupera a fila a partir dos vínculos canônicos salvos por computador; erros de rede, ausência de save e conflitos não são marcados como entrega concluída.\n- Conexão distingue indisponibilidade de rede de falhas da cópia offline e impede aplicar uma resposta antiga após trocar de PC.\n- PSP: encerramento cooperativo da fila de renderização e descarte nativo fora da interface após quiescência, mantendo contexto gráfico válido até o fim do núcleo.\n- PSP: preserva o orçamento de emulação/PCM quando callbacks de tela atrasam, em vez de descartar quadros que produzem áudio.\n\nUse com Launcher PC 2.1.50. O vínculo inicial continua necessário; saves divergentes pedem escolha manual. O app precisa estar aberto/ativo e conectado à rede do PC. Google Drive permanece fora desta atualização.\n\nValidação automatizada e compilação Apple registradas na entrega. Saída do PSP, fidelidade sonora e recuperar a partida em Continue no iPhone físico ainda exigem confirmação no aparelho; não foram simuladas como aprovadas.",
+      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.42.0/BRUMCLASSICS-MOVEL-IOS-0.42.0.ipa",
+      "size": 16336179,
       "versions": [
+        {
+          "version": "0.42.0",
+          "buildVersion": "75",
+          "date": "2026-12-01T03:44:35Z",
+          "localizedDescription": "BRUM CLASSICS MÓVEL iOS 0.42.0 — build 75\n\n- Save Sync local retoma saves já vinculados ao abrir o app, voltar ao primeiro plano e reconectar ao PC, sem exigir reabrir cada ROM.\n- PSP: recupera a fila a partir dos vínculos canônicos salvos por computador; erros de rede, ausência de save e conflitos não são marcados como entrega concluída.\n- Conexão distingue indisponibilidade de rede de falhas da cópia offline e impede aplicar uma resposta antiga após trocar de PC.\n- PSP: encerramento cooperativo da fila de renderização e descarte nativo fora da interface após quiescência, mantendo contexto gráfico válido até o fim do núcleo.\n- PSP: preserva o orçamento de emulação/PCM quando callbacks de tela atrasam, em vez de descartar quadros que produzem áudio.\n\nUse com Launcher PC 2.1.50. O vínculo inicial continua necessário; saves divergentes pedem escolha manual. O app precisa estar aberto/ativo e conectado à rede do PC. Google Drive permanece fora desta atualização.\n\nValidação automatizada e compilação Apple registradas na entrega. Saída do PSP, fidelidade sonora e recuperar a partida em Continue no iPhone físico ainda exigem confirmação no aparelho; não foram simuladas como aprovadas.",
+          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.42.0/BRUMCLASSICS-MOVEL-IOS-0.42.0.ipa",
+          "size": 16336179,
+          "sha256": "39fda62b0f1d3d2834eae87d4af8024d3040e8d07e0b584fe6398771a3d6a2c5",
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.41.0",
           "buildVersion": "74",
