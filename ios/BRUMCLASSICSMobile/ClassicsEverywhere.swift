@@ -803,6 +803,10 @@ enum DirectSaveSyncOutcome: Sendable {
         }.value
     }
 
+    func inspectPspDiscIdentity(for rom: ROMFolderGame) async -> PspDiscIdentity? {
+        try? await romFolder.inspectPspDiscIdentity(for: rom)
+    }
+
     func beginPspSaveTransfer() throws {
         guard !integratedSessionActive, !preparingIntegratedLaunch, !pspSaveTransferActive else { throw PocketError.message("Feche o jogo e aguarde a transferência atual.") }
         pspSaveTransferActive = true

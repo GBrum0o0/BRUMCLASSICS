@@ -437,10 +437,19 @@ public final class PspTexturePackManager: @unchecked Sendable {
         guard let identity = PspDiscIdentityReader.inspect(romURL: romURL) else {
             throw PspTexturePackError.invalidDiscID
         }
+        return try importPack(from: sourceURL, discID: identity.discID, discVersion: identity.discVersion)
+    }
+
+    @discardableResult
+    public func importPack(from sourceURL: URL, discID rawDiscID: String, discVersion: String = "") throws -> PspTexturePackStatusSnapshot {
+        let discID = PspDiscIdentityReader.normalizeDiscID(rawDiscID)
+        guard !discID.isEmpty else {
+            throw PspTexturePackError.invalidDiscID
+        }
         let scoped = sourceURL.startAccessingSecurityScopedResource()
         defer { if scoped { sourceURL.stopAccessingSecurityScopedResource() } }
 
-        let inspection = try inspectSourceFolder(sourceURL, expectedDiscID: identity.discID)
+        let inspection = try inspectSourceFolder(sourceURL, expectedDiscID: discID)
         guard inspection.compatible else {
             throw PspTexturePackError.incompatiblePack(inspection.reason)
         }
@@ -448,9 +457,9 @@ public final class PspTexturePackManager: @unchecked Sendable {
         let fm = FileManager.default
         let root = try texturesRootDirectory()
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let activeDir = try activeDirectory(for: identity.discID)
-        let disabledDir = try disabledDirectory(for: identity.discID)
-        let stageDir = root.appendingPathComponent(".staging-\(identity.discID)-\(UUID().uuidString)", isDirectory: true)
+        let activeDir = try activeDirectory(for: discID)
+        let disabledDir = try disabledDirectory(for: discID)
+        let stageDir = root.appendingPathComponent(".staging-\(discID)-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
 
         do {
@@ -470,8 +479,8 @@ public final class PspTexturePackManager: @unchecked Sendable {
         }
 
         let record = PspTexturePackRecord(
-            discID: identity.discID,
-            discVersion: identity.discVersion,
+            discID: discID,
+            discVersion: discVersion,
             sourceName: sourceURL.lastPathComponent,
             textureCount: inspection.textureCount,
             totalBytes: inspection.totalBytes,
@@ -482,7 +491,7 @@ public final class PspTexturePackManager: @unchecked Sendable {
             lastRuntimeProof: nil
         )
         try saveMetadata(record)
-        return status(forDiscID: identity.discID, discVersion: identity.discVersion)
+        return status(forDiscID: discID, discVersion: discVersion)
     }
 
     @discardableResult

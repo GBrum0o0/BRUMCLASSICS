@@ -283,8 +283,12 @@ public final class GraphicsResolutionPack {
 
     public func resetSettings(systemID: String? = nil) -> GraphicsResolutionSettings {
         if let systemID, !systemID.isEmpty {
+            let canonical = Self.canonicalSystemID(systemID)
             var current = loadSettings()
-            current.systems.removeValue(forKey: Self.canonicalSystemID(systemID))
+            current.systems.removeValue(forKey: canonical)
+            if canonical == "psp" {
+                current.pspEnhancements = PspGraphicsEnhancements()
+            }
             saveSettings(current)
             return current
         }

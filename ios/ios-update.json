@@ -1,12 +1,12 @@
 {
-  "version": "0.42.0",
-  "build": 75,
+  "version": "0.43.0",
+  "build": 76,
   "minimumIos": "16.0",
-  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.42.0",
+  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.43.0",
   "notes": [
-    "Save Sync local tenta enviar e receber saves já vinculados ao abrir o app, retornar ao primeiro plano e reconectar ao PC, sem precisar reabrir cada jogo.",
-    "Pendências de PSP são recuperadas das associações locais; ausência de save e conflitos não são tratados como transferência concluída. ROMs diferentes continuam sendo recusadas.",
-    "Encerramento cooperativo do PSP e preservação do orçamento de quadros e áudio quando a atualização de tela atrasa. A confirmação em iPhone físico ainda depende de teste no aparelho.",
-    "Atualize também o Launcher PC para 2.1.50, com preparo de recursos PSP mais enxuto e ajustes de apresentação gráfica. Google Drive não está habilitado nesta atualização."
+    "PSP: novas opções nativas de filtragem anisotrópica, upscaling de texturas (Hybrid + Bicubic / xBRZ / Hybrid / Bicubic) e deposterização compatíveis com o núcleo PPSSPP fixado (7b4ddb42).",
+    "PSP: suporte por jogo a pacotes de texturas HD em PNG + textures.ini importados pelo usuário, com leitura somente leitura do DISC_ID em PARAM.SFO, ativação/desativação, remoção, restauração dos gráficos originais e limite de segurança de 600 MB.",
+    "Telemetria nativa do PPSSPP para confirmar quando o pacote de texturas foi ativado e aplicado em execução. Confirmação visual e de desempenho no iPhone físico continua exigindo teste no aparelho.",
+    "Acompanha o Launcher PC 2.1.51 com FXAA/FXAA+CAS, presets PSP e gerenciador completo de pacotes HD no Windows."
   ]
 }

@@ -119,5 +119,11 @@ final class PspTexturePackTests: XCTestCase {
 
         let removed = try manager.removePack(discID: "ULUS10469")
         XCTAssertEqual(removed.kind, .unavailable)
+
+        let importedById = try manager.importPack(from: pngPack, discID: "ULUS10469", discVersion: "1.01")
+        XCTAssertEqual(importedById.kind, .active)
+        XCTAssertEqual(importedById.discID, "ULUS10469")
+        XCTAssertEqual(importedById.discVersion, "1.01")
+        _ = try manager.removePack(discID: "ULUS10469")
     }
 }

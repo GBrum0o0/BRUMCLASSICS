@@ -551,6 +551,32 @@ actor ROMFolderAccess {
         }
     }
 
+    func inspectPspDiscIdentity(for game: ROMFolderGame) throws -> PspDiscIdentity? {
+        if game.relativePath.hasPrefix(ROMFolderScanner.drivePrefix) {
+            let rel = String(game.relativePath.dropFirst(ROMFolderScanner.drivePrefix.count))
+            let driveRoot = driveDownloadsRoot.standardizedFileURL
+            let source = driveRoot.appendingPathComponent(rel).standardizedFileURL
+            let prefix = driveRoot.path.hasSuffix("/") ? driveRoot.path : driveRoot.path + "/"
+            guard source.path.hasPrefix(prefix), source.lastPathComponent == game.filename,
+                  FileManager.default.isReadableFile(atPath: source.path) else {
+                return nil
+            }
+            return PspDiscIdentityReader.inspect(romURL: source)
+        }
+        guard let bookmark = UserDefaults.standard.data(forKey: bookmarkKey) else { return nil }
+        var stale = false
+        let root = try URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale).standardizedFileURL
+        let accessing = root.startAccessingSecurityScopedResource()
+        defer { if accessing { root.stopAccessingSecurityScopedResource() } }
+        let source = root.appendingPathComponent(game.relativePath).standardizedFileURL
+        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard source.path.hasPrefix(prefix), source.lastPathComponent == game.filename else { return nil }
+        if stale, let refreshed = try? root.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) {
+            UserDefaults.standard.set(refreshed, forKey: bookmarkKey)
+        }
+        return try CoordinatedFileAccess.read(source) { PspDiscIdentityReader.inspect(romURL: $0) }
+    }
+
     private func validateRequiredFirmware(for game: ROMFolderGame) throws {
         let system = IntegratedEmulatorSupport.system(for: game)
         if system == .neoGeo && !hasFirmware(["aes.zip", "neogeo.zip"]) {

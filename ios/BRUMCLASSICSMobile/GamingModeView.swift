@@ -1623,6 +1623,7 @@ private struct GamingROMDetailView: View {
         }
         .sheet(isPresented: $showPspTexturePack) {
             PspTexturePackSheetView(rom: activeROM)
+                .environmentObject(pocket)
                 .preferredColorScheme(.dark)
         }
         .onAppear { GamingOrientation.request(.landscape) }
@@ -2568,6 +2569,7 @@ struct LocalMultiplayerSheet: View {
 }
 
 private struct PspTexturePackSheetView: View {
+    @EnvironmentObject private var pocket: PocketClassicsStore
     @Environment(\.dismiss) private var dismiss
     let rom: ROMFolderGame
 
@@ -2575,8 +2577,24 @@ private struct PspTexturePackSheetView: View {
     @State private var importingFolder = false
     @State private var statusFeedback = ""
 
-    private func refreshStatus() {
-        snapshot = PspTexturePackManager.shared.status(for: rom.url)
+    @MainActor
+    private func refreshStatus() async {
+        if let identity = await pocket.inspectPspDiscIdentity(for: rom) {
+            snapshot = PspTexturePackManager.shared.status(forDiscID: identity.discID, discVersion: identity.discVersion)
+        } else {
+            snapshot = PspTexturePackStatusSnapshot(
+                discID: "",
+                discVersion: "",
+                kind: .incompatible,
+                label: "Incompatível · DISC_ID não detectado em PARAM.SFO",
+                installed: false,
+                enabled: false,
+                active: false,
+                catalogEntry: nil,
+                record: nil,
+                incompatibleReason: "Arquivo não é ISO/CSO PSP acessível ou a pasta de ROMs precisa ser reautorizada."
+            )
+        }
     }
 
     var body: some View {
@@ -2672,12 +2690,16 @@ private struct PspTexturePackSheetView: View {
             .navigationTitle("Texturas HD · PSP")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fechar") { dismiss() } } }
-            .onAppear { refreshStatus() }
+            .task { await refreshStatus() }
             .fileImporter(isPresented: $importingFolder, allowedContentTypes: [.folder]) { result in
                 switch result {
                 case .success(let folder):
                     do {
-                        snapshot = try PspTexturePackManager.shared.importPack(from: folder, for: rom.url)
+                        guard let snap = snapshot, !snap.discID.isEmpty else {
+                            statusFeedback = "Identificação PARAM.SFO indisponível para esta ROM."
+                            return
+                        }
+                        snapshot = try PspTexturePackManager.shared.importPack(from: folder, discID: snap.discID, discVersion: snap.discVersion)
                         statusFeedback = "Pacote validado e ativado para \(snapshot?.discID ?? "PSP")."
                     } catch {
                         statusFeedback = error.localizedDescription
