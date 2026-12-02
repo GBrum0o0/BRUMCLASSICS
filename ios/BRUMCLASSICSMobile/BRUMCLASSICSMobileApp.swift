@@ -49,13 +49,14 @@ struct BRUMCLASSICSMobileApp: App {
                 .onChange(of: scenePhase) { phase in
                     if phase == .active {
                         Task {
+                            async let updateTask: Void = store.checkForPersonalUpdate()
                             await store.resume()
                             await pocket.restore()
                             await pocket.finishPlaySession(launcher: store)
                             await pocket.refreshROMFolder()
                             await pocket.restorePspSaveQueue(launcher: store, force: true)
                             await pocket.sync(launcher: store)
-                            await store.checkForPersonalUpdate()
+                            await updateTask
                         }
                     } else if phase == .inactive {
                         // This transition occurs before iOS suspends the process,

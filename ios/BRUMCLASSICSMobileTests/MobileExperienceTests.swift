@@ -356,4 +356,22 @@ final class MobileExperienceTests: XCTestCase {
             lastSyncFailed: false
         ), .unsynced)
     }
+
+    func testBridgeCandidateHostOrderingDeduplicatesAndKeepsActiveFirst() {
+        let ordered = BridgeClient.orderedCandidateHosts(
+            active: "192.168.0.128",
+            primary: "192.168.56.1",
+            alternates: ["192.168.0.128", "100.79.128.6", "", "172.23.128.1"]
+        )
+        XCTAssertEqual(ordered, ["192.168.0.128", "192.168.56.1", "100.79.128.6", "172.23.128.1"])
+    }
+
+    @MainActor
+    func testReadyEventSkipsDuplicateRefreshOnlyWhenOnlineAtMatchingRevision() {
+        XCTAssertTrue(AppStore.shouldSkipReadyRefresh(connection: .online, snapshotGamesEmpty: false, currentRevision: 7, remoteRevision: 7))
+        XCTAssertFalse(AppStore.shouldSkipReadyRefresh(connection: .online, snapshotGamesEmpty: false, currentRevision: 7, remoteRevision: 8))
+        XCTAssertFalse(AppStore.shouldSkipReadyRefresh(connection: .online, snapshotGamesEmpty: true, currentRevision: 7, remoteRevision: 7))
+        XCTAssertFalse(AppStore.shouldSkipReadyRefresh(connection: .connecting, snapshotGamesEmpty: false, currentRevision: 7, remoteRevision: 7))
+        XCTAssertFalse(AppStore.shouldSkipReadyRefresh(connection: .online, snapshotGamesEmpty: false, currentRevision: 7, remoteRevision: nil))
+    }
 }

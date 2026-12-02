@@ -2,7 +2,7 @@ import XCTest
 @testable import BRUMCLASSICSMobile
 
 final class GraphicsResolutionPackTests: XCTestCase {
-    func testCatalogCovers2DAnd3DConsolesAndResolvesMultipliersSafely() {
+    func testCatalogCovers2DAnd3DConsolesAndResolvesMultipliersSafely() throws {
         let suiteName = "brum.graphics.test.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -55,6 +55,7 @@ final class GraphicsResolutionPackTests: XCTestCase {
         XCTAssertEqual(pspEnhanced.coreVariables["ppsspp_texture_scaling_type"], "hybrid_bicubic")
         XCTAssertEqual(pspEnhanced.coreVariables["ppsspp_texture_deposterize"], "enabled")
         XCTAssertEqual(pspEnhanced.coreVariables["ppsspp_texture_replacement"], "disabled")
+        XCTAssertEqual(pspEnhanced.coreVariables["ppsspp_lower_resolution_for_effects"], "Balanced")
         XCTAssertNil(pspEnhanced.coreVariables["ppsspp_cropto16x9"])
         XCTAssertNil(pspEnhanced.coreVariables["ppsspp_spline_quality"])
 
@@ -69,5 +70,17 @@ final class GraphicsResolutionPackTests: XCTestCase {
         XCTAssertEqual(origPack.coreVariables["ppsspp_texture_replacement"], "disabled")
         XCTAssertEqual(origPack.coreVariables["ppsspp_texture_anisotropic_filtering"], "off")
         XCTAssertEqual(origPack.coreVariables["ppsspp_texture_scaling_level"], "1")
+
+        XCTAssertEqual(pspLow.coreVariables["ppsspp_lower_resolution_for_effects"], "disabled")
+        XCTAssertEqual(origPack.coreVariables["ppsspp_lower_resolution_for_effects"], "disabled")
+
+        var aggSettings = GraphicsResolutionSettings(profile: .enhanced)
+        aggSettings.pspEnhancements.lowerResolutionForEffects = "Aggressive"
+        let pspAgg = pack.resolve(systemID: "psp", settings: aggSettings, hardwareTier: .high)
+        XCTAssertEqual(pspAgg.coreVariables["ppsspp_lower_resolution_for_effects"], "Aggressive")
+
+        let legacyEnhJSON = #"{"anisotropicFiltering":"4x","textureScalingLevel":"1","textureScalingType":"xbrz","textureDeposterize":"auto","textureFiltering":"auto"}"#.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(PspGraphicsEnhancements.self, from: legacyEnhJSON)
+        XCTAssertEqual(decodedLegacy.lowerResolutionForEffects, "auto")
     }
 }

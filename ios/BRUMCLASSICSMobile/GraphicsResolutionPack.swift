@@ -70,19 +70,44 @@ public struct PspGraphicsEnhancements: Codable, Equatable, Sendable {
     public var textureScalingType: String
     public var textureDeposterize: String
     public var textureFiltering: String
+    public var lowerResolutionForEffects: String
 
     public init(
         anisotropicFiltering: String = "auto",
         textureScalingLevel: String = "auto",
         textureScalingType: String = "hybrid_bicubic",
         textureDeposterize: String = "auto",
-        textureFiltering: String = "auto"
+        textureFiltering: String = "auto",
+        lowerResolutionForEffects: String = "auto"
     ) {
         self.anisotropicFiltering = Self.validAF.contains(anisotropicFiltering) ? anisotropicFiltering : "auto"
         self.textureScalingLevel = Self.validScaleLevels.contains(textureScalingLevel) ? textureScalingLevel : "auto"
         self.textureScalingType = Self.validScaleTypes.contains(textureScalingType) ? textureScalingType : "hybrid_bicubic"
         self.textureDeposterize = Self.validTriState.contains(textureDeposterize) ? textureDeposterize : "auto"
         self.textureFiltering = Self.validFiltering.contains(textureFiltering) ? textureFiltering : "auto"
+        self.lowerResolutionForEffects = Self.validBloomHack.contains(lowerResolutionForEffects) ? lowerResolutionForEffects : "auto"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case anisotropicFiltering, textureScalingLevel, textureScalingType, textureDeposterize, textureFiltering, lowerResolutionForEffects
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let af = try c.decodeIfPresent(String.self, forKey: .anisotropicFiltering) ?? "auto"
+        let lvl = try c.decodeIfPresent(String.self, forKey: .textureScalingLevel) ?? "auto"
+        let typ = try c.decodeIfPresent(String.self, forKey: .textureScalingType) ?? "hybrid_bicubic"
+        let dep = try c.decodeIfPresent(String.self, forKey: .textureDeposterize) ?? "auto"
+        let flt = try c.decodeIfPresent(String.self, forKey: .textureFiltering) ?? "auto"
+        let bloom = try c.decodeIfPresent(String.self, forKey: .lowerResolutionForEffects) ?? "auto"
+        self.init(
+            anisotropicFiltering: af,
+            textureScalingLevel: lvl,
+            textureScalingType: typ,
+            textureDeposterize: dep,
+            textureFiltering: flt,
+            lowerResolutionForEffects: bloom
+        )
     }
 
     public static let validAF: Set<String> = ["auto", "off", "1x", "2x", "4x", "8x", "16x"]
@@ -90,6 +115,7 @@ public struct PspGraphicsEnhancements: Codable, Equatable, Sendable {
     public static let validScaleTypes: Set<String> = ["hybrid_bicubic", "xbrz", "hybrid", "bicubic"]
     public static let validTriState: Set<String> = ["auto", "enabled", "disabled"]
     public static let validFiltering: Set<String> = ["auto", "nearest", "linear", "linear(FMV)"]
+    public static let validBloomHack: Set<String> = ["auto", "disabled", "Safe", "Balanced", "Aggressive"]
 }
 
 public struct GraphicsResolutionSettings: Codable, Equatable, Sendable {
@@ -396,6 +422,7 @@ public final class GraphicsResolutionPack {
                 vars["ppsspp_texture_scaling_level"] = "1"
                 vars["ppsspp_texture_deposterize"] = "disabled"
                 vars["ppsspp_texture_filtering"] = "auto"
+                vars["ppsspp_lower_resolution_for_effects"] = "disabled"
                 return vars
             }
             vars["ppsspp_texture_filtering"] = pspEnhancements.textureFiltering
@@ -414,6 +441,9 @@ public final class GraphicsResolutionPack {
                 : (pspEnhancements.textureDeposterize == "auto"
                     ? (profile == .enhanced ? "enabled" : "disabled")
                     : pspEnhancements.textureDeposterize)
+            vars["ppsspp_lower_resolution_for_effects"] = pspEnhancements.lowerResolutionForEffects == "auto"
+                ? (m > 1 ? "Balanced" : "disabled")
+                : pspEnhancements.lowerResolutionForEffects
             return vars
         case "n3ds":
             return [

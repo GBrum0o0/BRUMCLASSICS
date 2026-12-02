@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import SwiftUI
 import UIKit
 
@@ -37,6 +38,13 @@ final class AppStore: ObservableObject {
     private var eventTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
+    private var postSyncTask: Task<Void, Never>?
+    private var pathMonitor: NWPathMonitor?
+    private var lastPathStatus: NWPath.Status?
+    private var lastSnapshotETag: String?
+    private var wsReconnectDelaySeconds: Double = 0.5
+    private var isRestoring = false
+    private var lastRestoreOrResumeUptime: TimeInterval = 0
     private var pokedexSyncObserver: NSObjectProtocol?
     private var artworkSignature = ""
     private var flushing = false
@@ -95,6 +103,16 @@ final class AppStore: ObservableObject {
         // has been synchronized. Pending/conflicting saves keep their detail.
         guard isPaired, connection == .online else { return .unsynced }
         return isSyncing || activePokedexSyncCount > 0 ? .syncing : .synced
+    }
+
+    nonisolated static func shouldSkipReadyRefresh(
+        connection: ConnectionState,
+        snapshotGamesEmpty: Bool,
+        currentRevision: Int,
+        remoteRevision: Int?
+    ) -> Bool {
+        guard connection == .online, !snapshotGamesEmpty, let remoteRevision else { return false }
+        return remoteRevision == currentRevision
     }
 
     func nativeSaveCatalog(for identity: CanonicalGameIdentity) async throws -> NativeSaveCandidatesResponse {
@@ -218,6 +236,9 @@ final class AppStore: ObservableObject {
     }
 
     func restore() async {
+        isRestoring = true
+        lastRestoreOrResumeUptime = ProcessInfo.processInfo.systemUptime
+        defer { isRestoring = false }
         let storedSync = UserDefaults.standard.double(forKey: Self.lastSyncKey)
         if storedSync > 0 { lastSuccessfulSyncAt = Date(timeIntervalSince1970: storedSync) }
         if let cached = await offline.loadSnapshot() { snapshot = cached; applyLocalLaunches() }
@@ -226,12 +247,15 @@ final class AppStore: ObservableObject {
         await overlayPending()
         await bridge.configure(configuration, token: SecureStore.read(Self.tokenAccount))
         if isPaired {
-            await refresh()
+            startPathMonitor()
             startRealtime()
+            await refresh()
         } else {
             connection = .offline
         }
-        await checkForPersonalUpdate()
+        Task { [weak self] in
+            await self?.checkForPersonalUpdate()
+        }
     }
 
     var installedVersion: String {
@@ -265,6 +289,8 @@ final class AppStore: ObservableObject {
         connection = .connecting
         do {
             eventTask?.cancel(); eventTask = nil
+            postSyncTask?.cancel(); postSyncTask = nil
+            lastSnapshotETag = nil
             await bridge.closeEvents()
             let (configuration, token) = try await bridge.pair(payload)
             try SecureStore.write(token, account: Self.tokenAccount)
@@ -272,8 +298,9 @@ final class AppStore: ObservableObject {
             UserDefaults.standard.set(try JSONEncoder().encode(configuration), forKey: Self.configurationKey)
             connection = .online
             lastSyncFailed = false
-            await refresh()
+            startPathMonitor()
             startRealtime()
+            await refresh()
             message = connection == .online ? "iPhone conectado e biblioteca sincronizada." : "iPhone pareado. Consulte o diagnóstico em Perfil para concluir a sincronização."
         } catch {
             lastSyncFailed = true
@@ -284,7 +311,9 @@ final class AppStore: ObservableObject {
 
     func disconnect() async {
         try? await bridge.unpair()
-        eventTask?.cancel(); eventTask = nil; artworkTask?.cancel(); artworkTask = nil; artworkSignature = ""
+        stopPathMonitor()
+        eventTask?.cancel(); eventTask = nil; artworkTask?.cancel(); artworkTask = nil; postSyncTask?.cancel(); postSyncTask = nil; artworkSignature = ""
+        lastSnapshotETag = nil
         await bridge.closeEvents()
         SecureStore.remove(Self.tokenAccount)
         UserDefaults.standard.removeObject(forKey: Self.configurationKey)
@@ -314,35 +343,37 @@ final class AppStore: ObservableObject {
             }
             if self.connection != .online { self.connection = .connecting }
             do {
-                await self.flushOutbox()
-                guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
-                let fresh = try await self.bridge.snapshot()
-                guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
-                // A valid authenticated response proves connectivity. Keeping an
-                // offline cache or failing to write it must not turn Wi-Fi red.
-                let keepCachedLibrary = fresh.games.isEmpty && !self.snapshot.games.isEmpty
-                let previousPerformance = self.snapshot.performance
-                if !keepCachedLibrary { self.snapshot = fresh }
-                self.applyLocalLaunches()
-                if previousPerformance?.sampledAt != fresh.performance?.sampledAt { self.performanceReceivedUptime = fresh.performance?.active == true ? ProcessInfo.processInfo.systemUptime : nil }
-                await self.overlayPending(expectedFingerprint: fingerprint)
-                guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
-                self.connection = .online
-                self.lastSyncFailed = keepCachedLibrary
-                if keepCachedLibrary { self.realtimeWarning = "Conectado ao PC. Uma biblioteca vazia foi ignorada para preservar a cópia offline." }
-                do { try await self.saveOfflineSnapshot() }
-                catch {
-                    guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
-                    self.lastSyncFailed = true
-                    self.realtimeWarning = "Conectado ao PC. Não foi possível atualizar a cópia offline neste iPhone; seus dados anteriores foram mantidos."
+                if self.pendingCount > 0 || !self.noteConflicts.isEmpty {
+                    await self.flushOutbox()
                 }
                 guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
-                self.lastSuccessfulSyncAt = Date()
-                UserDefaults.standard.set(self.lastSuccessfulSyncAt?.timeIntervalSince1970, forKey: Self.lastSyncKey)
-                self.prefetchAllArtwork()
-                _ = await self.syncPokedexWithLauncher(profileID: "primary")
+                let requestETag = self.snapshot.games.isEmpty ? nil : self.lastSnapshotETag
+                let fetchResult = try await self.bridge.fetchSnapshot(ifNoneMatch: requestETag)
                 guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
-                await self.refreshActiveRemoteGamepad()
+                switch fetchResult {
+                case .notModified(let etag):
+                    if let etag { self.lastSnapshotETag = etag }
+                    self.connection = .online
+                    self.lastSyncFailed = false
+                    self.lastSuccessfulSyncAt = Date()
+                    UserDefaults.standard.set(self.lastSuccessfulSyncAt?.timeIntervalSince1970, forKey: Self.lastSyncKey)
+                    self.schedulePostSyncWork(saveOffline: false, expectedFingerprint: fingerprint)
+                case .updated(let fresh, let etag):
+                    if let etag { self.lastSnapshotETag = etag }
+                    let keepCachedLibrary = fresh.games.isEmpty && !self.snapshot.games.isEmpty
+                    let previousPerformance = self.snapshot.performance
+                    if !keepCachedLibrary { self.snapshot = fresh }
+                    self.applyLocalLaunches()
+                    if previousPerformance?.sampledAt != fresh.performance?.sampledAt { self.performanceReceivedUptime = fresh.performance?.active == true ? ProcessInfo.processInfo.systemUptime : nil }
+                    await self.overlayPending(expectedFingerprint: fingerprint)
+                    guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
+                    self.connection = .online
+                    self.lastSyncFailed = keepCachedLibrary
+                    if keepCachedLibrary { self.realtimeWarning = "Conectado ao PC. Uma biblioteca vazia foi ignorada para preservar a cópia offline." }
+                    self.lastSuccessfulSyncAt = Date()
+                    UserDefaults.standard.set(self.lastSuccessfulSyncAt?.timeIntervalSince1970, forKey: Self.lastSyncKey)
+                    self.schedulePostSyncWork(saveOffline: true, expectedFingerprint: fingerprint)
+                }
             } catch {
                 guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
                 self.lastSyncFailed = true
@@ -351,6 +382,26 @@ final class AppStore: ObservableObject {
             }
         }
         await refreshTask?.value
+    }
+
+    private func schedulePostSyncWork(saveOffline: Bool, expectedFingerprint: String?) {
+        postSyncTask?.cancel()
+        postSyncTask = Task { [weak self] in
+            guard let self, self.appActive, self.isPaired, self.configuration?.fingerprint == expectedFingerprint else { return }
+            if saveOffline {
+                do { try await self.saveOfflineSnapshot() }
+                catch {
+                    guard self.appActive, self.isPaired, self.configuration?.fingerprint == expectedFingerprint else { return }
+                    self.lastSyncFailed = true
+                    self.realtimeWarning = "Conectado ao PC. Não foi possível atualizar a cópia offline neste iPhone; seus dados anteriores foram mantidos."
+                }
+                self.prefetchAllArtwork()
+            }
+            guard !Task.isCancelled, self.appActive, self.isPaired, self.configuration?.fingerprint == expectedFingerprint else { return }
+            async let pokedexDone: String = self.syncPokedexWithLauncher(profileID: "primary")
+            async let gamepadDone: Void = self.refreshActiveRemoteGamepad()
+            _ = await (pokedexDone, gamepadDone)
+        }
     }
 
     func refreshActiveRemoteGamepad() async {
@@ -374,17 +425,61 @@ final class AppStore: ObservableObject {
     }
 
     func resume() async {
+        let now = ProcessInfo.processInfo.systemUptime
+        let shouldCoalesce = isRestoring || (appActive && connection == .online && (now - lastRestoreOrResumeUptime) < 1.2)
         appActive = true
-        await refresh()
-        if isPaired { startRealtime() }
+        lastRestoreOrResumeUptime = now
+        if isPaired {
+            startPathMonitor()
+            startRealtime()
+            if !shouldCoalesce {
+                await refresh()
+            }
+        }
     }
 
     func suspend() {
         appActive = false
+        stopPathMonitor()
         eventTask?.cancel(); eventTask = nil
         artworkTask?.cancel(); artworkTask = nil; artworkSignature = ""
+        postSyncTask?.cancel(); postSyncTask = nil
         activeRemoteGamepadSession = nil
         if connection == .online { connection = .offline }
+    }
+
+    private func startPathMonitor() {
+        guard pathMonitor == nil, isPaired else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let status = path.status
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let previous = self.lastPathStatus
+                self.lastPathStatus = status
+                guard let previous,
+                      status == .satisfied,
+                      previous != .satisfied,
+                      self.appActive,
+                      self.isPaired,
+                      !self.isRestoring,
+                      self.connection != .online else { return }
+                self.wsReconnectDelaySeconds = 0.5
+                self.eventTask?.cancel()
+                self.eventTask = nil
+                await self.bridge.closeEvents()
+                self.startRealtime()
+                await self.refresh()
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.brumclassics.mobile.pathmonitor", qos: .utility))
+        pathMonitor = monitor
+    }
+
+    private func stopPathMonitor() {
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        lastPathStatus = nil
     }
 
     func image(for game: Game) async -> UIImage? {
@@ -604,17 +699,21 @@ final class AppStore: ObservableObject {
         guard eventTask == nil, appActive else { return }
         eventTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, self.isPaired else { return }
+                guard let self, self.isPaired, self.appActive else { return }
                 do {
                     try await self.bridge.openEvents { [weak self] raw in
                         guard !raw.isEmpty, let self else { return }
                         await self.eventArrived(raw)
                     }
                 } catch {
-                    if !Task.isCancelled {
+                    if !Task.isCancelled && self.appActive {
                         self.realtimeWarning = "Atualização ao vivo interrompida. Reconectando; a sincronização manual continua disponível."
-                        await self.refresh()
-                        try? await Task.sleep(for: .seconds(4))
+                        if self.connection != .online {
+                            await self.refresh()
+                        }
+                        let delay = self.wsReconnectDelaySeconds
+                        self.wsReconnectDelaySeconds = min(4.0, delay * 2.0)
+                        try? await Task.sleep(for: .seconds(delay))
                     }
                 }
             }
@@ -623,6 +722,7 @@ final class AppStore: ObservableObject {
 
     private func eventArrived(_ raw: String) async {
         guard let data = raw.data(using: .utf8), let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        wsReconnectDelaySeconds = 0.5
         realtimeWarning = nil
         if event["type"] as? String == "performance_changed" {
             if let payload = event["performance"], let data = try? JSONSerialization.data(withJSONObject: payload), let value = try? JSONDecoder().decode(PerformanceState.self, from: data) {
@@ -692,7 +792,16 @@ final class AppStore: ObservableObject {
             }
             return
         }
-        guard ["ready", "library_changed", "companion_changed", "install_changed", "notes_changed", "library_state_changed", "collections_changed", "activity_changed", "profile_changed", "notifications_changed"].contains(event["type"] as? String ?? "") else { return }
+        let eventType = event["type"] as? String ?? ""
+        if eventType == "ready" {
+            let remoteRevision = (event["revision"] as? NSNumber)?.intValue
+            if Self.shouldSkipReadyRefresh(connection: connection, snapshotGamesEmpty: snapshot.games.isEmpty, currentRevision: snapshot.revision, remoteRevision: remoteRevision) {
+                return
+            }
+            await refresh()
+            return
+        }
+        guard ["library_changed", "companion_changed", "install_changed", "notes_changed", "library_state_changed", "collections_changed", "activity_changed", "profile_changed", "notifications_changed"].contains(eventType) else { return }
         await refresh()
     }
 }

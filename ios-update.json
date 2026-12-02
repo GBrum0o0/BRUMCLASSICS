@@ -1,12 +1,11 @@
 {
-  "version": "0.43.0",
-  "build": 76,
+  "version": "0.44.0",
+  "build": 77,
   "minimumIos": "16.0",
-  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.43.0",
+  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.44.0",
   "notes": [
-    "PSP: novas opções nativas de filtragem anisotrópica, upscaling de texturas (Hybrid + Bicubic / xBRZ / Hybrid / Bicubic) e deposterização compatíveis com o núcleo PPSSPP fixado (7b4ddb42).",
-    "PSP: suporte por jogo a pacotes de texturas HD em PNG + textures.ini importados pelo usuário, com leitura somente leitura do DISC_ID em PARAM.SFO, ativação/desativação, remoção, restauração dos gráficos originais e limite de segurança de 600 MB.",
-    "Telemetria nativa do PPSSPP para confirmar quando o pacote de texturas foi ativado e aplicado em execução. Confirmação visual e de desempenho no iPhone físico continua exigindo teste no aparelho.",
-    "Acompanha o Launcher PC 2.1.51 com FXAA/FXAA+CAS, presets PSP e gerenciador completo de pacotes HD no Windows."
+    "PSP: nova opção anti-ghosting (ppsspp_lower_resolution_for_effects no PPSSPP 7b4ddb42) configurável e ativa em Balanceado por padrão acima de 1x para evitar efeito duplo em resoluções internas altas.",
+    "Conexão com o PC mais rápida: corrida paralela de /v1/health com TLS pinning, persistência do último host funcional, cache/ETag 304, pós-sincronização em segundo plano, NWPathMonitor e deduplicação de eventos.",
+    "Acompanha o Launcher PC 2.1.52 com melhorias anti-ghosting, bridge LAN mais rápida e persistência segura da conta Apple no Brum iOS Bridge."
   ]
 }

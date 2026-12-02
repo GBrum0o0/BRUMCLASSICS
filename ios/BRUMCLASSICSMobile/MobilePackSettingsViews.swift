@@ -147,6 +147,7 @@ struct GraphicsResolutionSettingsView: View {
                 if selectedSystem == "__global__" || selectedSystem == "psp" {
                     LabeledContent("AF PSP", value: preview.coreVariables["ppsspp_texture_anisotropic_filtering"] ?? "auto")
                     LabeledContent("Upscale textura PSP", value: preview.coreVariables["ppsspp_texture_scaling_level"] ?? "1")
+                    LabeledContent("Anti-ghosting PSP", value: preview.coreVariables["ppsspp_lower_resolution_for_effects"] ?? "disabled")
                 }
                 Button("Restaurar original", role: .destructive) {
                     settings = GraphicsResolutionPack.shared.resetSettings(systemID: selectedSystem == "__global__" ? nil : selectedSystem)
@@ -207,6 +208,19 @@ struct GraphicsResolutionSettingsView: View {
                         Text("Automática").tag("auto")
                         Text("Ativada").tag("enabled")
                         Text("Desativada").tag("disabled")
+                    }
+                    Picker("Anti-ghosting (efeitos)", selection: Binding(
+                        get: { settings.pspEnhancements.lowerResolutionForEffects },
+                        set: { val in
+                            settings.pspEnhancements.lowerResolutionForEffects = val
+                            GraphicsResolutionPack.shared.saveSettings(settings)
+                        }
+                    )) {
+                        Text("Automático (Balanceado >1x)").tag("auto")
+                        Text("Desativado").tag("disabled")
+                        Text("Seguro").tag("Safe")
+                        Text("Balanceado").tag("Balanced")
+                        Text("Agressivo").tag("Aggressive")
                     }
                     Text("No iPhone (PPSSPP 7b4ddb42 em OpenGL ES sem JIT), pacotes externos são importados por jogo na biblioteca e suportam exclusivamente texturas PNG + textures.ini.")
                         .font(.caption)

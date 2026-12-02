@@ -28,8 +28,13 @@ enum BridgeError: LocalizedError, Equatable {
     }
 }
 
-private final class PinnedSessionDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
-    var expectedFingerprint = ""
+private final class PinnedSessionDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _expectedFingerprint = ""
+    var expectedFingerprint: String {
+        get { lock.lock(); defer { lock.unlock() }; return _expectedFingerprint }
+        set { lock.lock(); defer { lock.unlock() }; _expectedFingerprint = newValue }
+    }
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         evaluate(challenge, completionHandler: completionHandler)
@@ -62,6 +67,14 @@ actor BridgeClient {
     struct Device: Codable { let id: String; let name: String }
     struct ServerEnvelope<T: Decodable>: Decodable { let ok: Bool?; let result: T?; let message: String?; let error: String? }
     struct EmptyResult: Codable {}
+    enum SnapshotFetchResult {
+        case updated(LibrarySnapshot, etag: String?)
+        case notModified(etag: String?)
+    }
+    private enum ProbeOutcome: Sendable {
+        case reachable(String)
+        case untrusted
+    }
     struct MurbRemoteSessionInfo: Codable, Equatable {
         let available: Bool?
         let host: String?
@@ -92,20 +105,59 @@ actor BridgeClient {
     struct MomentResponse: Decodable { let id: String; let gameId: String; let gameTitle: String; let capturedAt: String; let imagePath: String }
 
     private let delegate = PinnedSessionDelegate()
-    private lazy var session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+    private lazy var session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.waitsForConnectivity = false
+        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.timeoutIntervalForRequest = 8
+        cfg.timeoutIntervalForResource = 120
+        return URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+    }()
     private var configuration: PairingConfiguration?
     private var activeHost: String?
+    private var lastHostVerifiedUptime: TimeInterval = 0
+    private var hostResolutionTask: Task<String, Error>?
+    private var hostResolutionToken: UUID?
     private var token = ""
     private var socket: URLSessionWebSocketTask?
 
+    private static func activeHostDefaultsKey(fingerprint: String) -> String {
+        "brum.bridge.activeHost.\(fingerprint)"
+    }
+
+    nonisolated static func orderedCandidateHosts(active: String?, primary: String, alternates: [String]?) -> [String] {
+        ([active, primary] + (alternates ?? []).map(Optional.some))
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .reduce(into: []) { result, value in
+                if !result.contains(value) { result.append(value) }
+            }
+    }
+
     func configure(_ configuration: PairingConfiguration?, token: String?) {
         self.configuration = configuration
-        activeHost = configuration?.host
+        if let configuration {
+            let saved = UserDefaults.standard.string(forKey: Self.activeHostDefaultsKey(fingerprint: configuration.fingerprint))
+            let validSaved = saved.flatMap { candidate -> String? in
+                let allowed = Self.orderedCandidateHosts(active: nil, primary: configuration.host, alternates: configuration.alternateHosts)
+                return allowed.contains(candidate) ? candidate : nil
+            }
+            activeHost = validSaved ?? configuration.host
+        } else {
+            activeHost = nil
+        }
+        lastHostVerifiedUptime = 0
+        hostResolutionTask?.cancel()
+        hostResolutionTask = nil
+        hostResolutionToken = nil
         self.token = token ?? ""
         delegate.expectedFingerprint = configuration?.fingerprint ?? ""
     }
 
     func pair(_ payload: PairingPayload) async throws -> (PairingConfiguration, String) {
+        hostResolutionTask?.cancel()
+        hostResolutionTask = nil
+        hostResolutionToken = nil
         delegate.expectedFingerprint = payload.pin
         let body: [String: Any] = ["code": payload.code, "deviceName": UIDevice.current.name]
         let data = try JSONSerialization.data(withJSONObject: body)
@@ -113,11 +165,25 @@ actor BridgeClient {
         guard response.protocolVersion >= 10 else { throw BridgeError.invalidResponse("Atualize o launcher para usar conquistas manuais e o protocolo móvel atual.") }
         let config = PairingConfiguration(host: payload.host, alternateHosts: payload.alternateHosts, port: payload.port, fingerprint: payload.pin, deviceID: response.device.id, deviceName: response.device.name)
         configuration = config
+        activeHost = payload.host
+        UserDefaults.standard.set(payload.host, forKey: Self.activeHostDefaultsKey(fingerprint: payload.pin))
+        lastHostVerifiedUptime = ProcessInfo.processInfo.systemUptime
         token = response.token
         return (config, response.token)
     }
 
-    func snapshot() async throws -> LibrarySnapshot { try await request(path: "/v1/snapshot") }
+    func snapshot() async throws -> LibrarySnapshot { try await request(path: "/v1/snapshot", timeout: 8) }
+
+    func fetchSnapshot(ifNoneMatch: String? = nil) async throws -> SnapshotFetchResult {
+        let headers = ifNoneMatch.flatMap { $0.isEmpty ? nil : ["If-None-Match": $0] } ?? [:]
+        let (data, http) = try await dataRequestWithResponse(path: "/v1/snapshot", additionalHeaders: headers, acceptNotModified: true, timeout: 8)
+        let responseETag = http.value(forHTTPHeaderField: "ETag")
+        if http.statusCode == 304 {
+            return .notModified(etag: responseETag ?? ifNoneMatch)
+        }
+        let decoded = try decodeJSON(LibrarySnapshot.self, from: data)
+        return .updated(decoded, etag: responseETag)
+    }
 
     private func pspSaveQuery(_ canonicalGameID: String, gameID: String) -> String {
         var components = URLComponents()
@@ -210,7 +276,7 @@ actor BridgeClient {
                       receipt.sha256 == save.sha256, receipt.size == save.size else {
                     throw BridgeError.invalidResponse("O PC não confirmou o recebimento íntegro do save.")
                 }
-                activeHost = host
+                rememberActiveHost(host)
                 return
             } catch let error as BridgeError { throw error }
             catch let error as URLError where [.cannotConnectToHost, .timedOut, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost].contains(error.code) {
@@ -286,7 +352,7 @@ actor BridgeClient {
                 if http.statusCode == 409 {
                     if let conflictResponse = try? JSONDecoder().decode(DirectSaveSyncResponse.self, from: data),
                        conflictResponse.status == "conflict" {
-                        activeHost = host
+                        rememberActiveHost(host)
                         return conflictResponse
                     }
                     let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -305,7 +371,7 @@ actor BridgeClient {
                     let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                     throw BridgeError.server((object?["message"] as? String) ?? "O PC não confirmou a sincronização direta do save.")
                 }
-                activeHost = host
+                rememberActiveHost(host)
                 return receipt
             } catch let error as BridgeError { throw error }
             catch let error as URLError where [.cannotConnectToHost, .timedOut, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost].contains(error.code) {
@@ -357,7 +423,7 @@ actor BridgeClient {
                 let destination = directory.appendingPathComponent(file.name)
                 do { try FileManager.default.moveItem(at: temporary, to: destination) }
                 catch { try? FileManager.default.removeItem(at: directory); throw error }
-                activeHost = host
+                rememberActiveHost(host)
                 return destination
             } catch let error as BridgeError { throw error }
             catch let error as URLError where [.cannotConnectToHost, .timedOut, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost].contains(error.code) {
@@ -476,28 +542,35 @@ actor BridgeClient {
     }
 
     func openEvents(onEvent: @escaping @Sendable (String) async -> Void) async throws {
-        guard let request = try makeRequest(path: "/v1/ws", authenticated: true, webSocket: true) else { throw BridgeError.notPaired }
+        let host = try await resolveReachableHost(force: false)
+        guard let request = try makeRequest(path: "/v1/ws", authenticated: true, overrideHost: host, webSocket: true, timeout: 8) else { throw BridgeError.notPaired }
         let task = session.webSocketTask(with: request)
         socket = task
-        try await withTaskCancellationHandler {
-            task.resume()
-            while !Task.isCancelled {
-                let message = try await task.receive()
-                switch message {
-                case .string(let value): await onEvent(value)
-                case .data(let value): await onEvent(String(data: value, encoding: .utf8) ?? "")
-                @unknown default: break
+        do {
+            try await withTaskCancellationHandler {
+                task.resume()
+                while !Task.isCancelled {
+                    let message = try await task.receive()
+                    switch message {
+                    case .string(let value): await onEvent(value)
+                    case .data(let value): await onEvent(String(data: value, encoding: .utf8) ?? "")
+                    @unknown default: break
+                    }
                 }
+            } onCancel: {
+                task.cancel(with: .goingAway, reason: nil)
             }
-        } onCancel: {
-            task.cancel(with: .goingAway, reason: nil)
+        } catch {
+            if !Task.isCancelled {
+                lastHostVerifiedUptime = 0
+            }
+            throw error
         }
     }
 
     func closeEvents() { socket?.cancel(with: .goingAway, reason: nil); socket = nil }
 
-    private func request<T: Decodable>(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, timeout: TimeInterval = 15) async throws -> T {
-        let data = try await dataRequest(path: path, method: method, body: body, authenticated: authenticated, overrideHost: overrideHost, overridePort: overridePort, timeout: timeout)
+    private func decodeJSON<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch let error as DecodingError {
             let context: DecodingError.Context
@@ -510,68 +583,190 @@ actor BridgeClient {
         }
     }
 
-    private func dataRequest(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, maximumBytes: Int = 24 * 1024 * 1024, timeout: TimeInterval = 15, profileID: String? = nil) async throws -> Data {
-        let candidates = try pairedHosts(overrideHost: overrideHost)
-        var lastNetworkError: Error?
-        var encounteredTimeout = false
-        let isRemoteLaunchPost = (method == "POST" && path == "/v1/remote")
-        for candidate in candidates {
-          guard var request = try makeRequest(path: path, authenticated: authenticated, overrideHost: candidate, overridePort: overridePort, timeout: timeout) else { throw BridgeError.notPaired }
-          request.httpMethod = method; request.httpBody = body
-          if let profileID { request.setValue(profileID, forHTTPHeaderField: "X-BrumClassics-Profile-Id") }
-          if body != nil { request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type") }
-          do {
-            let (data, response) = try await session.data(for: request)
-            guard data.count <= maximumBytes else { throw BridgeError.invalidResponse("A resposta excede o limite de segurança.") }
-            guard let http = response as? HTTPURLResponse else { throw BridgeError.invalidResponse("Resposta de rede inválida.") }
-            if http.statusCode == 401 { throw BridgeError.unauthorized }
-            if http.statusCode == 404 && path.hasPrefix("/v1/classics/saves/psp?") {
-                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                throw BridgeError.server(object?["message"] as? String ?? "Atualize o Launcher PC para uma versão com Save Sync PSP. Nenhum save foi alterado.")
-            }
-            if http.statusCode == 409 {
-                if path.hasPrefix("/v1/classics/saves/psp") {
-                    let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                    if object?["status"] as? String != "conflict" {
-                        throw BridgeError.server(object?["message"] as? String ?? "O perfil, a associação ou a sessão PSP mudou. Atualize as pastas antes de tentar novamente.")
+    private func request<T: Decodable>(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, timeout: TimeInterval = 8) async throws -> T {
+        let data = try await dataRequest(path: path, method: method, body: body, authenticated: authenticated, overrideHost: overrideHost, overridePort: overridePort, timeout: timeout)
+        return try decodeJSON(T.self, from: data)
+    }
+
+    private func rememberActiveHost(_ host: String) {
+        activeHost = host
+        lastHostVerifiedUptime = ProcessInfo.processInfo.systemUptime
+        if let fp = configuration?.fingerprint, !fp.isEmpty {
+            UserDefaults.standard.set(host, forKey: Self.activeHostDefaultsKey(fingerprint: fp))
+        }
+    }
+
+    private func probeHost(_ host: String, port: Int, timeout: TimeInterval = 2.5) async -> ProbeOutcome? {
+        guard !Task.isCancelled else { return nil }
+        guard let req = try? makeRequest(path: "/v1/health", authenticated: false, overrideHost: host, overridePort: port, timeout: timeout) else { return nil }
+        do {
+            let (_, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return .reachable(host)
+        } catch let error as URLError where error.code == .serverCertificateUntrusted || (error.code == .cancelled && !Task.isCancelled) {
+            return .untrusted
+        } catch {
+            return nil
+        }
+    }
+
+    private func resolveReachableHost(force: Bool = false) async throws -> String {
+        let candidates = try pairedHosts()
+        if candidates.count == 1 && !force {
+            return candidates[0]
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force, let activeHost, candidates.contains(activeHost), (now - lastHostVerifiedUptime) < 8 {
+            return activeHost
+        }
+        if !force, let existing = hostResolutionTask {
+            return try await existing.value
+        }
+        guard let port = configuration?.port else { throw BridgeError.notPaired }
+        let task = Task<String, Error> {
+            try await withThrowingTaskGroup(of: ProbeOutcome?.self) { group in
+                for (index, candidate) in candidates.enumerated() {
+                    group.addTask {
+                        if index > 0 {
+                            try? await Task.sleep(nanoseconds: 60_000_000)
+                        }
+                        if Task.isCancelled { return nil }
+                        return await self.probeHost(candidate, port: port, timeout: 2.5)
                     }
                 }
-                throw BridgeError.conflict
+                var sawUntrusted = false
+                for try await outcome in group {
+                    if case .reachable(let winner) = outcome {
+                        group.cancelAll()
+                        return winner
+                    }
+                    if case .untrusted = outcome {
+                        sawUntrusted = true
+                    }
+                }
+                throw sawUntrusted ? BridgeError.invalidCertificate : BridgeError.unreachable
             }
-            guard (200...299).contains(http.statusCode) else {
-                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                throw BridgeError.server((object?["message"] as? String) ?? pairingMessage(object?["error"] as? String) ?? "O launcher recusou a solicitação (\(http.statusCode)).")
-            }
-            if overrideHost == nil { activeHost = candidate }
-            return data
-          } catch let error as BridgeError { throw error }
-          catch let error as URLError where [.cannotConnectToHost, .timedOut, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost].contains(error.code) {
-            if error.code == .timedOut { encounteredTimeout = true }
-            if error.code == .timedOut && isRemoteLaunchPost {
-                throw BridgeError.unreachable
-            }
-            lastNetworkError = error
-            continue
-          } catch let error as URLError where error.code == .cancelled {
-            throw Self.cancellationError(taskCancelled: Task.isCancelled)
-          } catch let error as URLError where error.code == .serverCertificateUntrusted { throw BridgeError.invalidCertificate }
-          catch is CancellationError { throw CancellationError() }
-          catch { lastNetworkError = error; continue }
         }
-        if encounteredTimeout && path.hasPrefix("/v1/classics/saves/psp") { throw BridgeError.requestTimedOut }
-        if lastNetworkError != nil { throw BridgeError.unreachable }
-        throw BridgeError.notPaired
+        let token = UUID()
+        hostResolutionToken = token
+        hostResolutionTask = task
+        defer {
+            if hostResolutionToken == token {
+                hostResolutionTask = nil
+                hostResolutionToken = nil
+            }
+        }
+        let winner = try await task.value
+        guard hostResolutionToken == token, !Task.isCancelled else {
+            throw CancellationError()
+        }
+        rememberActiveHost(winner)
+        return winner
+    }
+
+    private func dataRequest(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, maximumBytes: Int = 24 * 1024 * 1024, timeout: TimeInterval = 8, profileID: String? = nil) async throws -> Data {
+        let (data, _) = try await dataRequestWithResponse(
+            path: path, method: method, body: body, authenticated: authenticated,
+            overrideHost: overrideHost, overridePort: overridePort,
+            maximumBytes: maximumBytes, timeout: timeout, profileID: profileID
+        )
+        return data
+    }
+
+    private func executeDataRequest(host: String, path: String, method: String, body: Data?, authenticated: Bool, overridePort: Int?, maximumBytes: Int, timeout: TimeInterval, profileID: String?, additionalHeaders: [String: String], acceptNotModified: Bool) async throws -> (Data, HTTPURLResponse) {
+        guard var request = try makeRequest(path: path, authenticated: authenticated, overrideHost: host, overridePort: overridePort, timeout: timeout) else { throw BridgeError.notPaired }
+        request.httpMethod = method; request.httpBody = body
+        if let profileID { request.setValue(profileID, forHTTPHeaderField: "X-BrumClassics-Profile-Id") }
+        for (k, v) in additionalHeaders { request.setValue(v, forHTTPHeaderField: k) }
+        if body != nil { request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type") }
+        let (data, response) = try await session.data(for: request)
+        guard data.count <= maximumBytes else { throw BridgeError.invalidResponse("A resposta excede o limite de segurança.") }
+        guard let http = response as? HTTPURLResponse else { throw BridgeError.invalidResponse("Resposta de rede inválida.") }
+        if http.statusCode == 401 { throw BridgeError.unauthorized }
+        if acceptNotModified && http.statusCode == 304 { return (data, http) }
+        if http.statusCode == 404 && path.hasPrefix("/v1/classics/saves/psp?") {
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            throw BridgeError.server(object?["message"] as? String ?? "Atualize o Launcher PC para uma versão com Save Sync PSP. Nenhum save foi alterado.")
+        }
+        if http.statusCode == 409 {
+            if path.hasPrefix("/v1/classics/saves/psp") {
+                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                if object?["status"] as? String != "conflict" {
+                    throw BridgeError.server(object?["message"] as? String ?? "O perfil, a associação ou a sessão PSP mudou. Atualize as pastas antes de tentar novamente.")
+                }
+            }
+            throw BridgeError.conflict
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            throw BridgeError.server((object?["message"] as? String) ?? pairingMessage(object?["error"] as? String) ?? "O launcher recusou a solicitação (\(http.statusCode)).")
+        }
+        return (data, http)
+    }
+
+    private func dataRequestWithResponse(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, maximumBytes: Int = 24 * 1024 * 1024, additionalHeaders: [String: String] = [:], acceptNotModified: Bool = false, timeout: TimeInterval = 8, profileID: String? = nil) async throws -> (Data, HTTPURLResponse) {
+        let isRemoteLaunchPost = (method == "POST" && path == "/v1/remote")
+        let networkFailureCodes: Set<URLError.Code> = [.cannotConnectToHost, .timedOut, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost]
+
+        if let overrideHost {
+            do {
+                return try await executeDataRequest(host: overrideHost, path: path, method: method, body: body, authenticated: authenticated, overridePort: overridePort, maximumBytes: maximumBytes, timeout: timeout, profileID: profileID, additionalHeaders: additionalHeaders, acceptNotModified: acceptNotModified)
+            } catch let error as BridgeError { throw error }
+            catch let error as URLError where networkFailureCodes.contains(error.code) {
+                if error.code == .timedOut && path.hasPrefix("/v1/classics/saves/psp") { throw BridgeError.requestTimedOut }
+                throw BridgeError.unreachable
+            } catch let error as URLError where error.code == .cancelled {
+                throw Self.cancellationError(taskCancelled: Task.isCancelled)
+            } catch let error as URLError where error.code == .serverCertificateUntrusted {
+                throw BridgeError.invalidCertificate
+            } catch is CancellationError { throw CancellationError() }
+            catch { throw BridgeError.unreachable }
+        }
+
+        let candidates = try pairedHosts()
+        let firstHost = try await resolveReachableHost(force: false)
+        do {
+            let result = try await executeDataRequest(host: firstHost, path: path, method: method, body: body, authenticated: authenticated, overridePort: nil, maximumBytes: maximumBytes, timeout: timeout, profileID: profileID, additionalHeaders: additionalHeaders, acceptNotModified: acceptNotModified)
+            rememberActiveHost(firstHost)
+            return result
+        } catch let error as BridgeError { throw error }
+        catch let error as URLError where networkFailureCodes.contains(error.code) {
+            lastHostVerifiedUptime = 0
+            if error.code == .timedOut && isRemoteLaunchPost { throw BridgeError.unreachable }
+            if candidates.count > 1 {
+                let fallback = try await resolveReachableHost(force: true)
+                if fallback != firstHost {
+                    do {
+                        let result = try await executeDataRequest(host: fallback, path: path, method: method, body: body, authenticated: authenticated, overridePort: nil, maximumBytes: maximumBytes, timeout: timeout, profileID: profileID, additionalHeaders: additionalHeaders, acceptNotModified: acceptNotModified)
+                        rememberActiveHost(fallback)
+                        return result
+                    } catch let retryErr as BridgeError { throw retryErr }
+                    catch let retryUrlErr as URLError where retryUrlErr.code == .timedOut && path.hasPrefix("/v1/classics/saves/psp") { throw BridgeError.requestTimedOut }
+                    catch let retryUrlErr as URLError where retryUrlErr.code == .serverCertificateUntrusted { throw BridgeError.invalidCertificate }
+                    catch let retryUrlErr as URLError where retryUrlErr.code == .cancelled { throw Self.cancellationError(taskCancelled: Task.isCancelled) }
+                    catch { throw BridgeError.unreachable }
+                }
+            }
+            if error.code == .timedOut && path.hasPrefix("/v1/classics/saves/psp") { throw BridgeError.requestTimedOut }
+            throw BridgeError.unreachable
+        } catch let error as URLError where error.code == .cancelled {
+            throw Self.cancellationError(taskCancelled: Task.isCancelled)
+        } catch let error as URLError where error.code == .serverCertificateUntrusted {
+            throw BridgeError.invalidCertificate
+        } catch is CancellationError { throw CancellationError() }
+        catch {
+            lastHostVerifiedUptime = 0
+            throw BridgeError.unreachable
+        }
     }
 
     private func pairedHosts(overrideHost: String? = nil) throws -> [String] {
         if let overrideHost { return [overrideHost] }
         guard let configuration else { throw BridgeError.notPaired }
-        return ([activeHost, configuration.host] + (configuration.alternateHosts ?? []).map(Optional.some)).compactMap { $0 }.reduce(into: []) { result, value in
-            if !result.contains(value) { result.append(value) }
-        }
+        return Self.orderedCandidateHosts(active: activeHost, primary: configuration.host, alternates: configuration.alternateHosts)
     }
 
-    private func makeRequest(path: String, authenticated: Bool, overrideHost: String? = nil, overridePort: Int? = nil, webSocket: Bool = false, timeout: TimeInterval = 15) throws -> URLRequest? {
+    private func makeRequest(path: String, authenticated: Bool, overrideHost: String? = nil, overridePort: Int? = nil, webSocket: Bool = false, timeout: TimeInterval = 8) throws -> URLRequest? {
         let host = overrideHost ?? activeHost ?? configuration?.host
         let port = overridePort ?? configuration?.port
         guard let host, let port else { return nil }
