@@ -331,7 +331,7 @@ enum DirectSaveSyncOutcome: Sendable {
     static let accountKey = "pocket-ra-credentials"
 
     init() {
-        NotificationCenter.default.publisher(for: BrumRetroAchievementsGameIdentifiedNotification)
+        NotificationCenter.default.publisher(for: .BrumRetroAchievementsGameIdentified)
             .receive(on: RunLoop.main)
             .sink { [weak self] note in
                 guard let info = note.userInfo else { return }
@@ -345,7 +345,7 @@ enum DirectSaveSyncOutcome: Sendable {
             }
             .store(in: &raCancellables)
 
-        NotificationCenter.default.publisher(for: BrumRetroAchievementsUnlockedNotification)
+        NotificationCenter.default.publisher(for: .BrumRetroAchievementsUnlocked)
             .receive(on: RunLoop.main)
             .sink { [weak self] note in
                 guard let info = note.userInfo else { return }

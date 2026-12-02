@@ -821,11 +821,11 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(decoded.unlocked, 2)
         let first = try XCTUnwrap(decoded.achievements.first { $0.id == "101" })
         XCTAssertTrue(first.unlocked)
-        XCTAssertTrue(first.hardcore)
+        XCTAssertEqual(first.hardcore, true)
         XCTAssertEqual(first.badgeUrl, "https://media.retroachievements.org/Badge/00101.png")
         let second = try XCTUnwrap(decoded.achievements.first { $0.id == "102" })
         XCTAssertTrue(second.unlocked)
-        XCTAssertFalse(second.hardcore)
+        XCTAssertEqual(second.hardcore, false)
         let third = try XCTUnwrap(decoded.achievements.first { $0.id == "103" })
         XCTAssertFalse(third.unlocked)
     }
