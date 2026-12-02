@@ -88,7 +88,7 @@ struct PocketProgress: Codable, Equatable {
                 points: (row["Points"] as? NSNumber)?.intValue ?? 0,
                 unlocked: isUnlocked,
                 hardcore: isHardcore,
-                unlockedAt: nil,
+                unlockedAt: "",
                 badgeUrl: badgeURL(row["BadgeName"] as? String),
                 manual: nil
             )
@@ -331,7 +331,7 @@ enum DirectSaveSyncOutcome: Sendable {
     static let accountKey = "pocket-ra-credentials"
 
     init() {
-        NotificationCenter.default.publisher(for: Notification.Name(BrumRetroAchievementsGameIdentifiedNotification))
+        NotificationCenter.default.publisher(for: BrumRetroAchievementsGameIdentifiedNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] note in
                 guard let info = note.userInfo else { return }
@@ -345,7 +345,7 @@ enum DirectSaveSyncOutcome: Sendable {
             }
             .store(in: &raCancellables)
 
-        NotificationCenter.default.publisher(for: Notification.Name(BrumRetroAchievementsUnlockedNotification))
+        NotificationCenter.default.publisher(for: BrumRetroAchievementsUnlockedNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] note in
                 guard let info = note.userInfo else { return }
