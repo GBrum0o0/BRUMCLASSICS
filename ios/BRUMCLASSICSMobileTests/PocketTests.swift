@@ -1,4 +1,5 @@
 import CryptoKit
+import UIKit
 import XCTest
 @testable import BRUMCLASSICSMobile
 
@@ -751,6 +752,132 @@ final class PocketTests: XCTestCase {
         XCTAssertTrue(coord.markSeen("ra:777:102"))
         XCTAssertFalse(coord.markSeen("ra:777:102"))
         XCTAssertTrue(coord.markSeen("ra:777:103"))
+        coord.resetForTesting()
+    }
+
+    func testRetroAchievementsConsoleIDsAndOfficialROMHash() throws {
+        XCTAssertEqual(BrumRetroAchievementsHashBridge.consoleID(forSystemID: "atari2600"), 25)
+        XCTAssertEqual(BrumRetroAchievementsHashBridge.consoleID(forSystemID: "a2600"), 25)
+        XCTAssertEqual(BrumRetroAchievementsHashBridge.consoleID(forSystemID: "gamecube"), 16)
+        XCTAssertEqual(BrumRetroAchievementsHashBridge.consoleID(forSystemID: "gba"), 5)
+        XCTAssertEqual(BrumRetroAchievementsHashBridge.consoleID(forSystemID: "psp"), 41)
+        XCTAssertEqual(BrumRetroAchievementsHashBridge.consoleID(forSystemID: "3ds"), 0)
+
+        var romBytes = Data(repeating: 0xAA, count: 1024)
+        romBytes.replaceSubrange(0xA0..<0xAC, with: Data("BRUMRAHASH01".utf8))
+        let expectedMD5 = Insecure.MD5.hash(data: romBytes).map { String(format: "%02x", $0) }.joined()
+
+        var dataErr: NSString?
+        let dataHash = BrumRetroAchievementsHashBridge.computeHash(for: romBytes, filename: "Sample.gba", systemID: "gba", errorMessage: &dataErr)
+        XCTAssertNil(dataErr)
+        XCTAssertEqual(dataHash, expectedMD5)
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("brum-ra-\(UUID().uuidString).gba")
+        try romBytes.write(to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        var fileErr: NSString?
+        let fileHash = BrumRetroAchievementsHashBridge.computeHash(forFileAtPath: tmp.path, systemID: "gba", errorMessage: &fileErr)
+        XCTAssertNil(fileErr)
+        XCTAssertEqual(fileHash, expectedMD5)
+
+        var err3DS: NSString?
+        XCTAssertNil(BrumRetroAchievementsHashBridge.computeHash(forFileAtPath: tmp.path, systemID: "3ds", errorMessage: &err3DS))
+        XCTAssertNotNil(err3DS)
+    }
+
+    func testRetroAchievementsResolveGameIDAndPatchUnlocksParsing() throws {
+        XCTAssertEqual(try PocketRAClient.parseGameIDResponse(Data(#"{"Success":true,"GameID":14402}"#.utf8)), 14402)
+        XCTAssertEqual(try PocketRAClient.parseGameIDResponse(Data(#"{"Success":true,"GameID":0}"#.utf8)), 0)
+        XCTAssertThrowsError(try PocketRAClient.parseGameIDResponse(Data(#"{"Success":false,"Error":"Invalid hash"}"#.utf8)))
+
+        let patchJSON = """
+        {
+          "Success": true,
+          "PatchData": {
+            "ID": 14402,
+            "Title": "Pokemon - FireRed Version",
+            "Achievements": [
+              {"ID": 101, "Title": "Primeiro Passo", "Description": "Escolha seu inicial", "Points": 5, "BadgeName": "00101", "Flags": 3},
+              {"ID": 102, "Title": "Campeao", "Description": "Venca a Liga", "Points": 25, "BadgeName": "00102", "Flags": 3},
+              {"ID": 103, "Title": "Pendente", "Description": "Ainda bloqueada", "Points": 10, "BadgeName": "00103", "Flags": 3},
+              {"ID": 104, "Title": "Nao Oficial", "Description": "Ignorada", "Points": 1, "BadgeName": "00104", "Flags": 5}
+            ]
+          }
+        }
+        """
+        let softUnlocks = #"{"Success":true,"UserUnlocks":[101,102]}"#
+        let hardUnlocks = #"{"Success":true,"UserUnlocks":[101]}"#
+        let decoded = try PocketProgress.decodePatchAndUnlocks(
+            patchData: Data(patchJSON.utf8),
+            softcoreUnlocksData: Data(softUnlocks.utf8),
+            hardcoreUnlocksData: Data(hardUnlocks.utf8),
+            username: "tester",
+            expectedID: 14402
+        )
+        XCTAssertEqual(decoded.gameID, 14402)
+        XCTAssertEqual(decoded.title, "Pokemon - FireRed Version")
+        XCTAssertEqual(decoded.achievements.count, 3)
+        XCTAssertEqual(decoded.unlocked, 2)
+        let first = try XCTUnwrap(decoded.achievements.first { $0.id == "101" })
+        XCTAssertTrue(first.unlocked)
+        XCTAssertTrue(first.hardcore)
+        XCTAssertEqual(first.badgeUrl, "https://media.retroachievements.org/Badge/00101.png")
+        let second = try XCTUnwrap(decoded.achievements.first { $0.id == "102" })
+        XCTAssertTrue(second.unlocked)
+        XCTAssertFalse(second.hardcore)
+        let third = try XCTUnwrap(decoded.achievements.first { $0.id == "103" })
+        XCTAssertFalse(third.unlocked)
+    }
+
+    @MainActor func testBrumAchievementCardViewCustomDesignLayoutAndPreview() {
+        let card = BrumAchievementCardView()
+        card.configure(with: BrumAchievementOverlayPayload(
+            eventID: "ra:100:1",
+            achievementID: "1",
+            eyebrow: "CONQUISTA DESBLOQUEADA",
+            title: "Primeiro Passo em Kanto",
+            description: "Escolha seu primeiro parceiro no laboratório do Prof. Oak.",
+            points: 25
+        ))
+        XCTAssertFalse(card.isUserInteractionEnabled)
+        XCTAssertEqual(card.accessibilityIdentifier, "ra:100:1")
+
+        let size = card.systemLayoutSizeFitting(
+            CGSize(width: 390, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        XCTAssertEqual(size.width, 390, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(size.height, 86)
+        card.frame = CGRect(origin: .zero, size: size)
+        card.layoutIfNeeded()
+        XCTAssertFalse(card.hasAmbiguousLayout)
+
+        card.configure(with: BrumAchievementOverlayPayload(
+            eventID: "pokedex:25:shiny",
+            eyebrow: "✦ NOVO POKÉMON SHINY DESCOBERTO!",
+            title: "025 — Pikachu",
+            description: "Pokémon FireRed Version · Viridian Forest",
+            pillText: "✦ SHINY",
+            pokedexNationalDexNumber: 25,
+            isShinyDiscovery: true
+        ))
+        let shinySize = card.systemLayoutSizeFitting(
+            CGSize(width: 390, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        XCTAssertGreaterThanOrEqual(shinySize.height, 86)
+        card.frame = CGRect(origin: .zero, size: shinySize)
+        card.layoutIfNeeded()
+        XCTAssertFalse(card.hasAmbiguousLayout)
+
+        let coord = BrumAchievementOverlayCoordinator.shared
+        coord.resetForTesting()
+        coord.enqueuePreview(BrumAchievementOverlayPayload(title: "Prévia 1", points: 10))
+        XCTAssertNotNil(coord.current)
+        XCTAssertTrue(coord.current?.eventID.hasPrefix("preview:") == true)
         coord.resetForTesting()
     }
 }

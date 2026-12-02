@@ -1556,7 +1556,7 @@ private struct GamingROMDetailView: View {
                         GamingInfoItem(label: "Fontes vinculadas", value: linkedSourcesSummary),
                         GamingInfoItem(label: "Arquivo", value: activeROM.filename),
                         GamingInfoItem(label: "Tamanho", value: ByteCountFormatter.string(fromByteCount: activeROM.fileSize, countStyle: .file)),
-                        GamingInfoItem(label: "RetroAchievements", value: Int(record?.retroAchievementID ?? "").map { "ID \($0)" } ?? "Não vinculado"),
+                        GamingInfoItem(label: "RetroAchievements", value: retroAchievementsStatusLabel),
                         GamingInfoItem(label: "Biblioteca PC", value: linkedPCGame?.title ?? "Não vinculado")
                     ])
                     if system == .playStationPortable {
@@ -1598,13 +1598,28 @@ private struct GamingROMDetailView: View {
                     GamingAchievements(title: "RetroAchievements", items: progress?.achievements ?? [],
                                        earned: progress?.unlocked, total: progress?.achievements.count,
                                        emptyMessage: localAchievementMessage)
-                    Button(Int(record?.retroAchievementID ?? "") == nil ? "Vincular jogo ao RetroAchievements" : "Ver vínculo e sincronização") {
+                    if pocket.credentials != nil && (pocket.credentials?.runtimeToken ?? "").isEmpty && system != .nintendo3DS {
+                        Text("Popups no jogo desativados: entre com sua senha em Perfil → RetroAchievements para ativar conquistas em tempo real.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    if Int(record?.retroAchievementID ?? "") == nil && system != .nintendo3DS {
+                        let identifying = pocket.identifyingROMIDs.contains(activeROM.id)
+                        Button(identifying ? "Identificando automaticamente…" : "Identificar automaticamente agora") {
+                            let romToIdentify = activeROM
+                            Task { await pocket.autoIdentifyRetroAchievements(for: romToIdentify, launcher: store, force: true) }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .tint(BrumTheme.primary)
+                        .disabled(identifying)
+                    }
+                    Button("Opções avançadas de RetroAchievements e vínculo") {
                         if let record {
                             associationTarget = record
                         } else {
                             Task { associationTarget = await pocket.ensureClassicRecord(for: activeROM) }
                         }
-                    }.font(.subheadline.weight(.semibold)).tint(BrumTheme.primary)
+                    }.font(.caption.weight(.semibold)).foregroundStyle(BrumTheme.muted)
                     if !actionMessage.isEmpty { Text(actionMessage).font(.caption).foregroundStyle(BrumTheme.muted) }
                     if !pocket.lastSaveSyncSummary.isEmpty && pocket.lastSaveSyncSummary != actionMessage {
                         Text(pocket.lastSaveSyncSummary).font(.caption).foregroundStyle(BrumTheme.muted)
@@ -1627,6 +1642,9 @@ private struct GamingROMDetailView: View {
                 .preferredColorScheme(.dark)
         }
         .onAppear { GamingOrientation.request(.landscape) }
+        .task(id: activeROM.id) {
+            await pocket.autoIdentifyRetroAchievements(for: activeROM, launcher: store)
+        }
         .sheet(item: $pocket.pendingROMShare) { ticket in
             DocumentExportView(url: ticket.url) { completed, error in
                 Task { await pocket.finishROMShare(ticket, completed: completed, error: error) }
@@ -1704,11 +1722,33 @@ private struct GamingROMDetailView: View {
         }
     }
 
+    private var retroAchievementsStatusLabel: String {
+        if pocket.identifyingROMIDs.contains(activeROM.id) {
+            return "Identificando automaticamente…"
+        }
+        if let rawID = record?.retroAchievementID, let id = Int(rawID), id > 0 {
+            return record?.retroAchievementAutoIdentified == true ? "ID \(id) (automático)" : "ID \(id)"
+        }
+        if system == .nintendo3DS {
+            return "Indisponível (3DS)"
+        }
+        if let note = pocket.identificationNotes[activeROM.id], !note.isEmpty {
+            return "Não reconhecido pelo hash"
+        }
+        return "Identificação automática pendente"
+    }
+
     private var localAchievementMessage: String {
-        if pocket.credentials == nil { return "Conecte sua conta nas configurações do Gaming Mode." }
-        if Int(record?.retroAchievementID ?? "") == nil { return "Vincule este jogo ao RetroAchievements para consultar o progresso." }
+        if system == .nintendo3DS { return "Nintendo 3DS não possui suporte oficial no RetroAchievements." }
+        if pocket.identifyingROMIDs.contains(activeROM.id) {
+            return "Identificando a ROM automaticamente pelo hash oficial RetroAchievements…"
+        }
+        if let note = pocket.identificationNotes[activeROM.id], !note.isEmpty, Int(record?.retroAchievementID ?? "") == nil {
+            return note
+        }
+        if pocket.credentials == nil { return "Entre na sua conta em Perfil → RetroAchievements para ver progresso e popups no jogo." }
         if progress != nil { return "O RetroAchievements não retornou conquistas para este título." }
-        return "O progresso aparece após sincronizar o jogo vinculado."
+        return "Progresso sincronizado automaticamente com sua conta RetroAchievements."
     }
 
     private func launchGamepadFromROM() {

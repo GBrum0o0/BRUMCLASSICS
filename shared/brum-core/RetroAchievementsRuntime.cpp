@@ -187,6 +187,7 @@ void RetroAchievementsRuntime::configureMemoryMap(const struct retro_memory_map 
         hasMemoryRegions_ = false;
     }
     memoryReady_ = false;
+    status_.memoryReady = false;
     if (consoleId == RC_CONSOLE_UNKNOWN || consoleId == RC_CONSOLE_NINTENDO_3DS) {
         return;
     }
@@ -200,13 +201,15 @@ void RetroAchievementsRuntime::configureMemoryMap(const struct retro_memory_map 
     tl_memoryInfoFn = nullptr;
     hasMemoryRegions_ = true;
     memoryReady_ = valid != 0;
+    status_.memoryReady = memoryReady_;
 }
 
 void RetroAchievementsRuntime::startGame(uint32_t consoleId,
                                          const std::string &filePath,
                                          const uint8_t *romData,
                                          size_t romSize,
-                                         const struct retro_memory_map *mmap) {
+                                         const struct retro_memory_map *mmap,
+                                         bool deferMemoryInit) {
     RetroAchievementsStatus snapshot;
     rc_client_t *c = nullptr;
     bool unsupported = (consoleId == RC_CONSOLE_UNKNOWN || consoleId == RC_CONSOLE_NINTENDO_3DS);
@@ -227,18 +230,27 @@ void RetroAchievementsRuntime::startGame(uint32_t consoleId,
         status_.disconnected = false;
 
         if (unsupported) {
+            memoryReady_ = false;
+            status_.memoryReady = false;
             status_.state = "unsupported";
             status_.message = (consoleId == RC_CONSOLE_NINTENDO_3DS)
                 ? "RetroAchievements não possui suporte oficial ativo para Nintendo 3DS neste runtime."
                 : "Sistema sem identificação oficial RetroAchievements.";
             snapshot = status_;
         } else if (!c || status_.username.empty() || status_.token.empty()) {
+            memoryReady_ = false;
+            status_.memoryReady = false;
             status_.state = "disabled";
             status_.message = "Entre com usuário e senha RetroAchievements em Configurações → CLASSICS para ativar conquistas.";
             snapshot = status_;
             unsupported = true;
         } else {
-            configureMemoryMap(mmap, consoleId);
+            if (deferMemoryInit) {
+                memoryReady_ = false;
+                status_.memoryReady = false;
+            } else {
+                configureMemoryMap(mmap, consoleId);
+            }
             status_.state = "identifying";
             status_.message = "Identificando hash oficial da mídia no RetroAchievements...";
             snapshot = status_;
@@ -289,6 +301,7 @@ void RetroAchievementsRuntime::unloadGame() {
         triggeredPending_.clear();
         awardedConfirmed_.clear();
         memoryReady_ = false;
+        status_.memoryReady = false;
         if (hasMemoryRegions_) {
             rc_libretro_memory_destroy(&regions_);
             hasMemoryRegions_ = false;
@@ -301,6 +314,11 @@ void RetroAchievementsRuntime::unloadGame() {
     }
     if (c) rc_client_unload_game(c);
     notifyStatus(snapshot);
+}
+
+bool RetroAchievementsRuntime::isMemoryReady() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return memoryReady_;
 }
 
 RetroAchievementsStatus RetroAchievementsRuntime::status() const {
@@ -465,6 +483,7 @@ void RetroAchievementsRuntime::handleLoadGameResult(int result, const char *erro
                 status_.gameTitle = game->title ? game->title : "";
                 status_.hash = game->hash ? game->hash : "";
                 status_.consoleId = game->console_id;
+                status_.memoryReady = memoryReady_;
                 updateSummaryLocked();
                 status_.state = "active";
                 status_.message = "Conectado · " + std::to_string(status_.unlockedCount) + "/" + std::to_string(status_.totalAchievements) + " conquistas";

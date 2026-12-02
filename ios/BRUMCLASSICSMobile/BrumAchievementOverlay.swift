@@ -1,6 +1,14 @@
 import SwiftUI
 import UIKit
 
+enum BrumOverlayClientMetadata {
+    static var userAgent: String {
+        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+            .flatMap { $0.isEmpty ? nil : $0 } ?? "0.46.0"
+        return "BRUMCLASSICSMobile/\(version)"
+    }
+}
+
 struct BrumAchievementOverlayPayload: Equatable, Sendable {
     let eventID: String
     let achievementID: String
@@ -223,6 +231,22 @@ final class BrumAchievementOverlayCoordinator: ObservableObject {
         enqueue(payload)
     }
 
+    func enqueuePreview(_ payload: BrumAchievementOverlayPayload) {
+        let previewPayload = BrumAchievementOverlayPayload(
+            eventID: "preview:\(UUID().uuidString)",
+            achievementID: payload.achievementID,
+            eyebrow: payload.eyebrow,
+            title: payload.title,
+            description: payload.description,
+            points: payload.points,
+            pillText: payload.pillText,
+            badgeURL: payload.badgeURL?.absoluteString,
+            pokedexNationalDexNumber: payload.pokedexNationalDexNumber,
+            isShinyDiscovery: payload.isShinyDiscovery
+        )
+        enqueuePreferringActiveEmulator(previewPayload)
+    }
+
     func resetForTesting() {
         activeTask?.cancel()
         activeTask = nil
@@ -249,198 +273,289 @@ final class BrumAchievementOverlayCoordinator: ObservableObject {
 
 /// Pure UIKit overlay host safe to attach over Objective-C++ OpenGL/CALayer surfaces without stealing focus or touch.
 final class BrumAchievementCardView: UIView {
-    private let accentBar = UIView()
+    private enum BadgePresentation {
+        case brandMark
+        case badgePhoto
+        case pokedexSprite
+    }
+
+    private let backgroundGradient = CAGradientLayer()
+    private let badgeRadialGradient = CAGradientLayer()
+    private let topHairline = UIView()
     private let badgeContainer = UIView()
     private let badgeImageView = UIImageView()
+    private let statusDot = UIView()
     private let eyebrowLabel = UILabel()
     private let titleLabel = UILabel()
     private let descriptionLabel = UILabel()
     private let pointsPill = UIView()
     private let pointsLabel = UILabel()
-    private let brandIcon = UIImageView()
-    private let brandLabel = UILabel()
     private var badgeLoadTask: URLSessionDataTask?
+    private var badgeWidthConstraint: NSLayoutConstraint?
+    private var badgeHeightConstraint: NSLayoutConstraint?
 
-    private static let charcoal = UIColor(red: 9 / 255.0, green: 13 / 255.0, blue: 14 / 255.0, alpha: 0.96)
-    private static let border = UIColor(red: 53 / 255.0, green: 65 / 255.0, blue: 63 / 255.0, alpha: 1.0)
+    private static let gradStart = UIColor(red: 7 / 255.0, green: 10 / 255.0, blue: 10 / 255.0, alpha: 0.97)
+    private static let gradEnd = UIColor(red: 14 / 255.0, green: 18 / 255.0, blue: 17 / 255.0, alpha: 0.95)
     private static let neonGreen = UIColor(red: 157 / 255.0, green: 255 / 255.0, blue: 59 / 255.0, alpha: 1.0)
-    private static let mutedText = UIColor(red: 173 / 255.0, green: 182 / 255.0, blue: 178 / 255.0, alpha: 1.0)
-    private static let pillBg = UIColor(red: 26 / 255.0, green: 36 / 255.0, blue: 34 / 255.0, alpha: 1.0)
+    private static let shinyGold = UIColor(red: 255 / 255.0, green: 214 / 255.0, blue: 64 / 255.0, alpha: 1.0)
+    private static let titleWhite = UIColor(red: 243 / 255.0, green: 245 / 255.0, blue: 244 / 255.0, alpha: 1.0)
+    private static let mutedText = UIColor(red: 133 / 255.0, green: 141 / 255.0, blue: 135 / 255.0, alpha: 1.0)
+    private static let pillTextColor = UIColor(red: 215 / 255.0, green: 223 / 255.0, blue: 212 / 255.0, alpha: 1.0)
+    private static let badgeRadialInner = UIColor(red: 38 / 255.0, green: 51 / 255.0, blue: 31 / 255.0, alpha: 1.0)
+    private static let badgeRadialOuter = UIColor(red: 10 / 255.0, green: 14 / 255.0, blue: 11 / 255.0, alpha: 1.0)
+    private static let shinyRadialInner = UIColor(red: 54 / 255.0, green: 44 / 255.0, blue: 20 / 255.0, alpha: 1.0)
+    private static let shinyRadialOuter = UIColor(red: 14 / 255.0, green: 12 / 255.0, blue: 8 / 255.0, alpha: 1.0)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
 
-        backgroundColor = Self.charcoal
-        layer.cornerRadius = 14
-        layer.borderWidth = 1.2
-        layer.borderColor = Self.border.cgColor
+        backgroundColor = .clear
+        layer.cornerRadius = 8
+        layer.borderWidth = 1.0
+        layer.borderColor = Self.neonGreen.withAlphaComponent(0.35).cgColor
         layer.masksToBounds = false
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.45
-        layer.shadowRadius = 14
-        layer.shadowOffset = CGSize(width: 0, height: 6)
+        layer.shadowOpacity = 0.62
+        layer.shadowRadius = 18
+        layer.shadowOffset = CGSize(width: 0, height: 8)
 
         let clip = UIView()
         clip.translatesAutoresizingMaskIntoConstraints = false
-        clip.layer.cornerRadius = 14
+        clip.layer.cornerRadius = 8
         clip.clipsToBounds = true
         clip.isUserInteractionEnabled = false
         addSubview(clip)
 
-        accentBar.translatesAutoresizingMaskIntoConstraints = false
-        accentBar.backgroundColor = Self.neonGreen
-        clip.addSubview(accentBar)
+        backgroundGradient.colors = [Self.gradStart.cgColor, Self.gradEnd.cgColor]
+        backgroundGradient.startPoint = CGPoint(x: 0.0, y: 0.0)
+        backgroundGradient.endPoint = CGPoint(x: 1.0, y: 0.45)
+        clip.layer.insertSublayer(backgroundGradient, at: 0)
+
+        topHairline.translatesAutoresizingMaskIntoConstraints = false
+        topHairline.backgroundColor = UIColor.white.withAlphaComponent(0.05)
+        topHairline.isUserInteractionEnabled = false
+        clip.addSubview(topHairline)
 
         badgeContainer.translatesAutoresizingMaskIntoConstraints = false
-        badgeContainer.backgroundColor = UIColor(red: 16 / 255.0, green: 23 / 255.0, blue: 24 / 255.0, alpha: 1.0)
-        badgeContainer.layer.cornerRadius = 10
-        badgeContainer.layer.borderWidth = 1
-        badgeContainer.layer.borderColor = Self.border.cgColor
+        badgeContainer.layer.cornerRadius = 4
+        badgeContainer.layer.borderWidth = 1.0
+        badgeContainer.layer.borderColor = Self.neonGreen.withAlphaComponent(0.38).cgColor
         badgeContainer.clipsToBounds = true
+        badgeRadialGradient.type = .radial
+        badgeRadialGradient.colors = [Self.badgeRadialInner.cgColor, Self.badgeRadialOuter.cgColor]
+        badgeRadialGradient.locations = [0.0, 0.72]
+        badgeRadialGradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+        badgeRadialGradient.endPoint = CGPoint(x: 1.0, y: 1.0)
+        badgeContainer.layer.insertSublayer(badgeRadialGradient, at: 0)
         clip.addSubview(badgeContainer)
 
         badgeImageView.translatesAutoresizingMaskIntoConstraints = false
-        badgeImageView.contentMode = .scaleAspectFit
-        badgeImageView.image = BrumCartridgeBrandMark.makeImage(size: CGSize(width: 44, height: 44))
         badgeContainer.addSubview(badgeImageView)
 
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        statusDot.backgroundColor = Self.neonGreen
+        statusDot.layer.cornerRadius = 3
+        statusDot.layer.shadowColor = Self.neonGreen.cgColor
+        statusDot.layer.shadowRadius = 5
+        statusDot.layer.shadowOpacity = 0.95
+        statusDot.layer.shadowOffset = .zero
+
         eyebrowLabel.translatesAutoresizingMaskIntoConstraints = false
-        eyebrowLabel.text = "CONQUISTA DESBLOQUEADA"
-        eyebrowLabel.font = .systemFont(ofSize: 10, weight: .heavy)
+        eyebrowLabel.font = .systemFont(ofSize: 9, weight: .heavy)
         eyebrowLabel.textColor = Self.neonGreen
-        eyebrowLabel.adjustsFontSizeToFitWidth = true
-        eyebrowLabel.minimumScaleFactor = 0.85
+        eyebrowLabel.lineBreakMode = .byTruncatingTail
+        eyebrowLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        eyebrowLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        pointsPill.translatesAutoresizingMaskIntoConstraints = false
+        pointsPill.backgroundColor = Self.neonGreen.withAlphaComponent(0.11)
+        pointsPill.layer.cornerRadius = 4
+        pointsPill.layer.borderWidth = 0.5
+        pointsPill.layer.borderColor = Self.neonGreen.withAlphaComponent(0.28).cgColor
+        pointsPill.setContentHuggingPriority(.required, for: .horizontal)
+        pointsPill.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        pointsLabel.translatesAutoresizingMaskIntoConstraints = false
+        pointsLabel.font = .systemFont(ofSize: 10, weight: .bold)
+        pointsLabel.textColor = Self.pillTextColor
+        pointsLabel.setContentHuggingPriority(.required, for: .horizontal)
+        pointsLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pointsPill.addSubview(pointsLabel)
+
+        let eyebrowRow = UIStackView(arrangedSubviews: [statusDot, eyebrowLabel, pointsPill])
+        eyebrowRow.translatesAutoresizingMaskIntoConstraints = false
+        eyebrowRow.axis = .horizontal
+        eyebrowRow.spacing = 7
+        eyebrowRow.alignment = .center
+        eyebrowRow.distribution = .fill
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = .systemFont(ofSize: 16, weight: .bold)
-        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
+        titleLabel.textColor = Self.titleWhite
         titleLabel.numberOfLines = 2
 
         descriptionLabel.translatesAutoresizingMaskIntoConstraints = false
-        descriptionLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        descriptionLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
         descriptionLabel.textColor = Self.mutedText
         descriptionLabel.numberOfLines = 2
 
-        let textStack = UIStackView(arrangedSubviews: [eyebrowLabel, titleLabel, descriptionLabel])
+        let textStack = UIStackView(arrangedSubviews: [eyebrowRow, titleLabel, descriptionLabel])
         textStack.translatesAutoresizingMaskIntoConstraints = false
         textStack.axis = .vertical
-        textStack.spacing = 2
-        textStack.alignment = .leading
+        textStack.spacing = 4
+        textStack.alignment = .fill
         clip.addSubview(textStack)
 
-        pointsPill.translatesAutoresizingMaskIntoConstraints = false
-        pointsPill.backgroundColor = Self.pillBg
-        pointsPill.layer.cornerRadius = 11
-        pointsLabel.translatesAutoresizingMaskIntoConstraints = false
-        pointsLabel.font = .systemFont(ofSize: 12, weight: .heavy)
-        pointsLabel.textColor = Self.neonGreen
-        pointsPill.addSubview(pointsLabel)
+        let bWidth = badgeImageView.widthAnchor.constraint(equalToConstant: 32)
+        let bHeight = badgeImageView.heightAnchor.constraint(equalToConstant: 32)
+        badgeWidthConstraint = bWidth
+        badgeHeightConstraint = bHeight
 
-        brandIcon.translatesAutoresizingMaskIntoConstraints = false
-        brandIcon.image = BrumCartridgeBrandMark.makeImage(size: CGSize(width: 16, height: 16))
-        brandIcon.contentMode = .scaleAspectFit
-
-        brandLabel.translatesAutoresizingMaskIntoConstraints = false
-        brandLabel.text = "BRUM CLASSICS"
-        brandLabel.font = .systemFont(ofSize: 10, weight: .heavy)
-        brandLabel.textColor = UIColor(white: 0.94, alpha: 1.0)
-
-        let brandRow = UIStackView(arrangedSubviews: [brandIcon, brandLabel])
-        brandRow.translatesAutoresizingMaskIntoConstraints = false
-        brandRow.axis = .horizontal
-        brandRow.spacing = 5
-        brandRow.alignment = .center
-
-        let rightStack = UIStackView(arrangedSubviews: [pointsPill, UIView(), brandRow])
-        rightStack.translatesAutoresizingMaskIntoConstraints = false
-        rightStack.axis = .vertical
-        rightStack.alignment = .trailing
-        rightStack.distribution = .fill
-        clip.addSubview(rightStack)
+        let preferredCompactHeight = heightAnchor.constraint(equalToConstant: 86)
+        preferredCompactHeight.priority = .defaultLow
 
         NSLayoutConstraint.activate([
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 86),
+            preferredCompactHeight,
+
             clip.topAnchor.constraint(equalTo: topAnchor),
             clip.bottomAnchor.constraint(equalTo: bottomAnchor),
             clip.leadingAnchor.constraint(equalTo: leadingAnchor),
             clip.trailingAnchor.constraint(equalTo: trailingAnchor),
 
-            accentBar.topAnchor.constraint(equalTo: clip.topAnchor),
-            accentBar.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
-            accentBar.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            accentBar.widthAnchor.constraint(equalToConstant: 4),
+            topHairline.topAnchor.constraint(equalTo: clip.topAnchor),
+            topHairline.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            topHairline.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            topHairline.heightAnchor.constraint(equalToConstant: 1),
 
-            badgeContainer.leadingAnchor.constraint(equalTo: accentBar.trailingAnchor, constant: 12),
+            badgeContainer.leadingAnchor.constraint(equalTo: clip.leadingAnchor, constant: 13),
             badgeContainer.centerYAnchor.constraint(equalTo: clip.centerYAnchor),
-            badgeContainer.widthAnchor.constraint(equalToConstant: 56),
-            badgeContainer.heightAnchor.constraint(equalToConstant: 56),
+            badgeContainer.topAnchor.constraint(greaterThanOrEqualTo: clip.topAnchor, constant: 12),
+            badgeContainer.bottomAnchor.constraint(lessThanOrEqualTo: clip.bottomAnchor, constant: -12),
+            badgeContainer.widthAnchor.constraint(equalToConstant: 60),
+            badgeContainer.heightAnchor.constraint(equalToConstant: 60),
 
             badgeImageView.centerXAnchor.constraint(equalTo: badgeContainer.centerXAnchor),
             badgeImageView.centerYAnchor.constraint(equalTo: badgeContainer.centerYAnchor),
-            badgeImageView.widthAnchor.constraint(equalToConstant: 48),
-            badgeImageView.heightAnchor.constraint(equalToConstant: 48),
+            bWidth,
+            bHeight,
 
-            textStack.leadingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: 12),
-            textStack.topAnchor.constraint(equalTo: clip.topAnchor, constant: 11),
-            textStack.bottomAnchor.constraint(lessThanOrEqualTo: clip.bottomAnchor, constant: -11),
+            statusDot.widthAnchor.constraint(equalToConstant: 6),
+            statusDot.heightAnchor.constraint(equalToConstant: 6),
 
-            rightStack.leadingAnchor.constraint(greaterThanOrEqualTo: textStack.trailingAnchor, constant: 10),
-            rightStack.trailingAnchor.constraint(equalTo: clip.trailingAnchor, constant: -12),
-            rightStack.topAnchor.constraint(equalTo: clip.topAnchor, constant: 10),
-            rightStack.bottomAnchor.constraint(equalTo: clip.bottomAnchor, constant: -10),
-            rightStack.widthAnchor.constraint(greaterThanOrEqualToConstant: 108),
+            pointsLabel.topAnchor.constraint(equalTo: pointsPill.topAnchor, constant: 2.5),
+            pointsLabel.bottomAnchor.constraint(equalTo: pointsPill.bottomAnchor, constant: -2.5),
+            pointsLabel.leadingAnchor.constraint(equalTo: pointsPill.leadingAnchor, constant: 7),
+            pointsLabel.trailingAnchor.constraint(equalTo: pointsPill.trailingAnchor, constant: -7),
 
-            pointsLabel.topAnchor.constraint(equalTo: pointsPill.topAnchor, constant: 4),
-            pointsLabel.bottomAnchor.constraint(equalTo: pointsPill.bottomAnchor, constant: -4),
-            pointsLabel.leadingAnchor.constraint(equalTo: pointsPill.leadingAnchor, constant: 9),
-            pointsLabel.trailingAnchor.constraint(equalTo: pointsPill.trailingAnchor, constant: -9),
-
-            brandIcon.widthAnchor.constraint(equalToConstant: 15),
-            brandIcon.heightAnchor.constraint(equalToConstant: 15),
+            textStack.leadingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: 14),
+            textStack.trailingAnchor.constraint(equalTo: clip.trailingAnchor, constant: -15),
+            textStack.centerYAnchor.constraint(equalTo: clip.centerYAnchor),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: clip.topAnchor, constant: 12),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: clip.bottomAnchor, constant: -12),
         ])
+
+        applyBadgePresentation(.brandMark, accent: Self.neonGreen)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let clip = badgeContainer.superview {
+            backgroundGradient.frame = clip.bounds
+        } else {
+            backgroundGradient.frame = bounds
+        }
+        badgeRadialGradient.frame = badgeContainer.bounds
+    }
+
+    private func applyBadgePresentation(_ mode: BadgePresentation, accent: UIColor) {
+        switch mode {
+        case .brandMark:
+            badgeWidthConstraint?.constant = 32
+            badgeHeightConstraint?.constant = 32
+            badgeImageView.contentMode = .scaleAspectFit
+            badgeImageView.layer.shadowColor = accent.cgColor
+            badgeImageView.layer.shadowRadius = 7
+            badgeImageView.layer.shadowOpacity = 0.5
+            badgeImageView.layer.shadowOffset = .zero
+        case .badgePhoto:
+            badgeWidthConstraint?.constant = 60
+            badgeHeightConstraint?.constant = 60
+            badgeImageView.contentMode = .scaleAspectFill
+            badgeImageView.layer.shadowOpacity = 0
+        case .pokedexSprite:
+            badgeWidthConstraint?.constant = 52
+            badgeHeightConstraint?.constant = 52
+            badgeImageView.contentMode = .scaleAspectFit
+            badgeImageView.layer.shadowOpacity = 0
+        }
+    }
+
     func configure(with payload: BrumAchievementOverlayPayload) {
-        let shinyGold = UIColor(red: 1.0, green: 0.84, blue: 0.25, alpha: 1.0)
-        let activeAccent = payload.isShinyDiscovery ? shinyGold : Self.neonGreen
-        accentBar.backgroundColor = activeAccent
-        eyebrowLabel.text = payload.eyebrow
-        eyebrowLabel.textColor = activeAccent
+        let activeAccent = payload.isShinyDiscovery ? Self.shinyGold : Self.neonGreen
+        layer.borderColor = activeAccent.withAlphaComponent(payload.isShinyDiscovery ? 0.65 : 0.35).cgColor
+        badgeContainer.layer.borderColor = activeAccent.withAlphaComponent(payload.isShinyDiscovery ? 0.70 : 0.38).cgColor
+        badgeRadialGradient.colors = payload.isShinyDiscovery
+            ? [Self.shinyRadialInner.cgColor, Self.shinyRadialOuter.cgColor]
+            : [Self.badgeRadialInner.cgColor, Self.badgeRadialOuter.cgColor]
+
+        statusDot.backgroundColor = activeAccent
+        statusDot.layer.shadowColor = activeAccent.cgColor
+        eyebrowLabel.attributedText = NSAttributedString(
+            string: payload.eyebrow.uppercased(),
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 9, weight: .heavy),
+                .foregroundColor: activeAccent,
+                .kern: 1.3
+            ]
+        )
+
         titleLabel.text = payload.title
         descriptionLabel.text = payload.description
         descriptionLabel.isHidden = payload.description.isEmpty
+
         if !payload.pillText.isEmpty {
             pointsLabel.text = payload.pillText
             pointsLabel.textColor = activeAccent
+            pointsPill.backgroundColor = activeAccent.withAlphaComponent(0.14)
+            pointsPill.layer.borderColor = activeAccent.withAlphaComponent(0.35).cgColor
             pointsPill.isHidden = false
         } else if payload.points > 0 {
             pointsLabel.text = "+\(payload.points) PTS"
-            pointsLabel.textColor = Self.neonGreen
+            pointsLabel.textColor = Self.pillTextColor
+            pointsPill.backgroundColor = Self.neonGreen.withAlphaComponent(0.11)
+            pointsPill.layer.borderColor = Self.neonGreen.withAlphaComponent(0.28).cgColor
             pointsPill.isHidden = false
         } else {
             pointsPill.isHidden = true
         }
+
         badgeLoadTask?.cancel()
         badgeLoadTask = nil
         if payload.pokedexNationalDexNumber > 0 {
             let mode: PokedexSpriteRenderMode = payload.isShinyDiscovery ? .shiny : .normal
-            badgeImageView.image = BrumCartridgeBrandMark.makeImage(size: CGSize(width: 44, height: 44))
+            applyBadgePresentation(.brandMark, accent: activeAccent)
+            badgeImageView.image = BrumCartridgeBrandMark.makeImage(size: CGSize(width: 32, height: 32), color: activeAccent)
             accessibilityIdentifier = payload.eventID
             let currentEvent = payload.eventID
             badgeLoadTask = PokedexPixelSprite.load(for: payload.pokedexNationalDexNumber, mode: mode) { [weak self] image in
                 guard let self, self.accessibilityIdentifier == currentEvent, let image else { return }
+                self.applyBadgePresentation(.pokedexSprite, accent: activeAccent)
                 self.badgeImageView.image = image
             }
             return
         }
-        badgeImageView.image = BrumCartridgeBrandMark.makeImage(size: CGSize(width: 44, height: 44))
+
+        applyBadgePresentation(.brandMark, accent: activeAccent)
+        badgeImageView.image = BrumCartridgeBrandMark.makeImage(size: CGSize(width: 32, height: 32), color: activeAccent)
 
         if let url = payload.badgeURL {
             var request = URLRequest(url: url, timeoutInterval: 8)
-            request.setValue("BRUMCLASSICSMobile/0.24.0", forHTTPHeaderField: "User-Agent")
+            request.setValue(BrumOverlayClientMetadata.userAgent, forHTTPHeaderField: "User-Agent")
             let currentEvent = payload.eventID
             badgeLoadTask = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
@@ -449,6 +564,7 @@ final class BrumAchievementCardView: UIView {
                 }
                 DispatchQueue.main.async {
                     guard let self, self.accessibilityIdentifier == currentEvent else { return }
+                    self.applyBadgePresentation(.badgePhoto, accent: activeAccent)
                     self.badgeImageView.image = image
                 }
             }
@@ -547,8 +663,9 @@ final class BrumAchievementCardView: UIView {
         let cardView = self.card ?? {
             let v = BrumAchievementCardView()
             v.translatesAutoresizingMaskIntoConstraints = false
+            v.layer.zPosition = 1000
             container.addSubview(v)
-            let maxWidth = v.widthAnchor.constraint(lessThanOrEqualToConstant: 440)
+            let maxWidth = v.widthAnchor.constraint(lessThanOrEqualToConstant: 420)
             let preferredWidth = v.widthAnchor.constraint(equalTo: container.safeAreaLayoutGuide.widthAnchor, constant: -24)
             preferredWidth.priority = .defaultHigh
             NSLayoutConstraint.activate([
@@ -564,15 +681,23 @@ final class BrumAchievementCardView: UIView {
         }()
 
         container.bringSubviewToFront(cardView)
+        cardView.layer.zPosition = 1000
         cardView.configure(with: next)
         cardView.isHidden = false
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         cardView.alpha = 0
-        cardView.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 0, y: -12)
+        cardView.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 24, y: -4).scaledBy(x: 0.98, y: 0.98)
 
-        UIView.animate(withDuration: reduceMotion ? 0.12 : 0.24, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            cardView.alpha = 1
-            cardView.transform = .identity
+        if reduceMotion {
+            UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                cardView.alpha = 1
+                cardView.transform = .identity
+            }
+        } else {
+            UIView.animate(withDuration: 0.36, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.4, options: [.allowUserInteraction]) {
+                cardView.alpha = 1
+                cardView.transform = .identity
+            }
         }
 
         dismissTimer?.invalidate()
@@ -587,12 +712,12 @@ final class BrumAchievementCardView: UIView {
             return
         }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        UIView.animate(withDuration: reduceMotion ? 0.12 : 0.20, animations: {
+        UIView.animate(withDuration: reduceMotion ? 0.12 : 0.26, delay: 0, options: [.curveEaseIn]) {
             cardView.alpha = 0
             if !reduceMotion {
-                cardView.transform = CGAffineTransform(translationX: 0, y: -8)
+                cardView.transform = CGAffineTransform(translationX: 20, y: -4).scaledBy(x: 0.985, y: 0.985)
             }
-        }) { [weak self] _ in
+        } completion: { [weak self] _ in
             cardView.isHidden = true
             cardView.transform = .identity
             guard let self else { return }
@@ -611,11 +736,21 @@ struct BrumAchievementOverlayContainer: View {
                 BrumAchievementSwiftCard(payload: payload)
                     .padding(.horizontal, 12)
                     .padding(.top, 10)
-                    .transition(UIAccessibility.isReduceMotionEnabled ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .transition(
+                        UIAccessibility.isReduceMotionEnabled
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: .trailing).combined(with: .opacity).combined(with: .scale(scale: 0.98)),
+                                removal: .move(edge: .trailing).combined(with: .opacity)
+                            )
+                    )
             }
             Spacer()
         }
-        .animation(.easeOut(duration: UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.22), value: coordinator.current?.eventID)
+        .animation(
+            UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.86),
+            value: coordinator.current?.eventID
+        )
         .allowsHitTesting(false)
     }
 }
@@ -624,104 +759,131 @@ private struct BrumAchievementSwiftCard: View {
     let payload: BrumAchievementOverlayPayload
     @State private var badgeImage: UIImage?
 
-    private static let charcoal = Color(red: 9 / 255.0, green: 13 / 255.0, blue: 14 / 255.0)
-    private static let border = Color(red: 53 / 255.0, green: 65 / 255.0, blue: 63 / 255.0)
+    private static let gradStart = Color(red: 7 / 255.0, green: 10 / 255.0, blue: 10 / 255.0)
+    private static let gradEnd = Color(red: 14 / 255.0, green: 18 / 255.0, blue: 17 / 255.0)
     private static let neonGreen = Color(red: 157 / 255.0, green: 255 / 255.0, blue: 59 / 255.0)
     private static let shinyGold = Color(red: 255 / 255.0, green: 214 / 255.0, blue: 64 / 255.0)
-    private static let muted = Color(red: 173 / 255.0, green: 182 / 255.0, blue: 178 / 255.0)
-    private static let pillBg = Color(red: 26 / 255.0, green: 36 / 255.0, blue: 34 / 255.0)
+    private static let titleWhite = Color(red: 243 / 255.0, green: 245 / 255.0, blue: 244 / 255.0)
+    private static let muted = Color(red: 133 / 255.0, green: 141 / 255.0, blue: 135 / 255.0)
+    private static let pillText = Color(red: 215 / 255.0, green: 223 / 255.0, blue: 212 / 255.0)
+    private static let badgeRadialInner = Color(red: 38 / 255.0, green: 51 / 255.0, blue: 31 / 255.0)
+    private static let badgeRadialOuter = Color(red: 10 / 255.0, green: 14 / 255.0, blue: 11 / 255.0)
+    private static let shinyRadialInner = Color(red: 54 / 255.0, green: 44 / 255.0, blue: 20 / 255.0)
+    private static let shinyRadialOuter = Color(red: 14 / 255.0, green: 12 / 255.0, blue: 8 / 255.0)
 
     private var activeAccent: Color {
         payload.isShinyDiscovery ? Self.shinyGold : Self.neonGreen
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            activeAccent.frame(width: 4)
-
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(Color(red: 16 / 255.0, green: 23 / 255.0, blue: 24 / 255.0))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(payload.isShinyDiscovery ? Self.shinyGold.opacity(0.75) : Self.border, lineWidth: 1))
-                    if payload.pokedexNationalDexNumber > 0 {
-                        let mode: PokedexSpriteRenderMode = payload.isShinyDiscovery ? .shiny : .normal
-                        PokedexSpeciesImage(nationalDexNumber: payload.pokedexNationalDexNumber, mode: mode)
-                            .padding(5)
-                    } else if let badgeImage {
-                        Image(uiImage: badgeImage)
-                            .resizable()
-                            .scaledToFit()
-                            .padding(3)
-                    } else {
-                        Image(uiImage: BrumCartridgeBrandMark.makeImage(size: CGSize(width: 42, height: 42)))
-                            .resizable()
-                            .scaledToFit()
-                            .padding(8)
-                    }
-                }
-                .frame(width: 56, height: 56)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(payload.eyebrow)
-                        .font(.system(size: 10, weight: .heavy))
-                        .foregroundStyle(activeAccent)
-                        .lineLimit(1)
-                    Text(payload.title)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                    if !payload.description.isEmpty {
-                        Text(payload.description)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Self.muted)
-                            .lineLimit(2)
-                    }
-                }
-
-                Spacer(minLength: 6)
-
-                VStack(alignment: .trailing) {
-                    if !payload.pillText.isEmpty {
-                        Text(payload.pillText)
-                            .font(.system(size: 12, weight: .heavy))
-                            .foregroundStyle(activeAccent)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Self.pillBg, in: Capsule())
-                    } else if payload.points > 0 {
-                        Text("+\(payload.points) PTS")
-                            .font(.system(size: 12, weight: .heavy))
-                            .foregroundStyle(Self.neonGreen)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Self.pillBg, in: Capsule())
-                    }
-                    Spacer(minLength: 4)
-                    HStack(spacing: 5) {
-                        Image(uiImage: BrumCartridgeBrandMark.makeImage(size: CGSize(width: 15, height: 15)))
-                            .resizable()
-                            .frame(width: 15, height: 15)
-                        Text("BRUM CLASSICS")
-                            .font(.system(size: 10, weight: .heavy))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                    }
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(
+                        RadialGradient(
+                            colors: payload.isShinyDiscovery
+                                ? [Self.shinyRadialInner, Self.shinyRadialOuter]
+                                : [Self.badgeRadialInner, Self.badgeRadialOuter],
+                            center: .center,
+                            startRadius: 2,
+                            endRadius: 36
+                        )
+                    )
+                if payload.pokedexNationalDexNumber > 0 {
+                    let mode: PokedexSpriteRenderMode = payload.isShinyDiscovery ? .shiny : .normal
+                    PokedexSpeciesImage(nationalDexNumber: payload.pokedexNationalDexNumber, mode: mode)
+                        .padding(4)
+                } else if let badgeImage {
+                    Image(uiImage: badgeImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 60, height: 60)
+                        .clipped()
+                } else {
+                    Image(uiImage: BrumCartridgeBrandMark.makeImage(
+                        size: CGSize(width: 32, height: 32),
+                        color: payload.isShinyDiscovery ? UIColor(red: 1.0, green: 0.84, blue: 0.25, alpha: 1.0) : UIColor(red: 157 / 255.0, green: 255 / 255.0, blue: 59 / 255.0, alpha: 1.0)
+                    ))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 32, height: 32)
+                    .shadow(color: activeAccent.opacity(0.45), radius: 7)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .frame(width: 60, height: 60)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(activeAccent.opacity(payload.isShinyDiscovery ? 0.70 : 0.38), lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(activeAccent)
+                        .frame(width: 6, height: 6)
+                        .shadow(color: activeAccent, radius: 5)
+                    Text(payload.eyebrow.uppercased())
+                        .font(.system(size: 9, weight: .heavy))
+                        .tracking(1.3)
+                        .foregroundStyle(activeAccent)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if !payload.pillText.isEmpty {
+                        Text(payload.pillText)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(activeAccent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(activeAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(activeAccent.opacity(0.35), lineWidth: 0.5))
+                    } else if payload.points > 0 {
+                        Text("+\(payload.points) PTS")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Self.pillText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Self.neonGreen.opacity(0.11), in: RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Self.neonGreen.opacity(0.28), lineWidth: 0.5))
+                    }
+                }
+                Text(payload.title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Self.titleWhite)
+                    .lineLimit(2)
+                if !payload.description.isEmpty {
+                    Text(payload.description)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Self.muted)
+                        .lineLimit(2)
+                }
+            }
         }
-        .frame(maxWidth: 440, minHeight: 84)
-        .background(Self.charcoal.opacity(0.96), in: RoundedRectangle(cornerRadius: 14))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Self.border, lineWidth: 1.2))
-        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 420, minHeight: 86, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: [Self.gradStart.opacity(0.97), Self.gradEnd.opacity(0.95)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 8)
+        )
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.white.opacity(0.05))
+                .frame(height: 1)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(activeAccent.opacity(payload.isShinyDiscovery ? 0.65 : 0.34), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.62), radius: 18, y: 8)
         .task(id: payload.eventID) {
             badgeImage = nil
             guard let url = payload.badgeURL else { return }
             var req = URLRequest(url: url, timeoutInterval: 8)
-            req.setValue("BRUMCLASSICSMobile/0.24.0", forHTTPHeaderField: "User-Agent")
+            req.setValue(BrumOverlayClientMetadata.userAgent, forHTTPHeaderField: "User-Agent")
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                let http = resp as? HTTPURLResponse,
                (200..<300).contains(http.statusCode),

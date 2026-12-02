@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -6,6 +7,8 @@ struct PocketClassic: Codable, Identifiable, Equatable {
     var title: String
     var filename: String
     var retroAchievementID = ""
+    var retroAchievementHash: String? = nil
+    var retroAchievementAutoIdentified: Bool? = nil
     var launcherGameID = ""
     var importedIntoRetroArch = false
     var lastPlayedAt: Date?
@@ -38,6 +41,57 @@ struct PocketProgress: Codable, Equatable {
             let soft = item["DateEarned"] as? String ?? ""
             let hard = item["DateEarnedHardcore"] as? String ?? ""
             return Game.Achievement(id: key, title: title, description: item["Description"] as? String ?? "", points: (item["Points"] as? NSNumber)?.intValue ?? 0, unlocked: !soft.isEmpty || !hard.isEmpty, hardcore: !hard.isEmpty, unlockedAt: hard.isEmpty ? soft : hard, badgeUrl: badgeURL(item["BadgeName"] as? String), manual: nil)
+        }.sorted { $0.title < $1.title }
+        return Self(username: username, gameID: expectedID, title: title, achievements: achievements, updatedAt: Date())
+    }
+
+    static func decodePatchAndUnlocks(patchData: Data,
+                                      softcoreUnlocksData: Data,
+                                      hardcoreUnlocksData: Data?,
+                                      username: String,
+                                      expectedID: Int) throws -> Self {
+        guard let patchRoot = try JSONSerialization.jsonObject(with: patchData) as? [String: Any],
+              (patchRoot["Success"] as? Bool) == true,
+              let patch = patchRoot["PatchData"] as? [String: Any],
+              (patch["ID"] as? NSNumber)?.intValue == expectedID else {
+            throw PocketError.message("O RetroAchievements não retornou o conjunto de conquistas para o jogo.")
+        }
+
+        func unlockSet(from data: Data?) -> Set<Int> {
+            guard let data,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (root["Success"] as? Bool) == true,
+                  let ids = root["UserUnlocks"] as? [NSNumber] else {
+                return []
+            }
+            return Set(ids.map(\.intValue))
+        }
+
+        let hardcoreUnlocked = unlockSet(from: hardcoreUnlocksData)
+        let allUnlocked = unlockSet(from: softcoreUnlocksData).union(hardcoreUnlocked)
+        let title = (patch["Title"] as? String) ?? "Jogo RetroAchievements"
+        let rows = (patch["Achievements"] as? [[String: Any]]) ?? []
+        let achievements = rows.compactMap { row -> Game.Achievement? in
+            if let flags = (row["Flags"] as? NSNumber)?.intValue, flags != 3 {
+                return nil
+            }
+            guard let idNum = (row["ID"] as? NSNumber)?.intValue,
+                  let achTitle = row["Title"] as? String else {
+                return nil
+            }
+            let isHardcore = hardcoreUnlocked.contains(idNum)
+            let isUnlocked = allUnlocked.contains(idNum)
+            return Game.Achievement(
+                id: String(idNum),
+                title: achTitle,
+                description: row["Description"] as? String ?? "",
+                points: (row["Points"] as? NSNumber)?.intValue ?? 0,
+                unlocked: isUnlocked,
+                hardcore: isHardcore,
+                unlockedAt: nil,
+                badgeUrl: badgeURL(row["BadgeName"] as? String),
+                manual: nil
+            )
         }.sorted { $0.title < $1.title }
         return Self(username: username, gameID: expectedID, title: title, achievements: achievements, updatedAt: Date())
     }
@@ -98,15 +152,66 @@ actor PocketFiles {
 
 actor PocketRAClient {
     private let session = URLSession(configuration: .ephemeral)
+    private var userAgent: String { BrumOverlayClientMetadata.userAgent }
+
+    static func parseGameIDResponse(_ data: Data) throws -> Int {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["Success"] as? Bool) == true else {
+            let reason = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["Error"] as? String
+            throw PocketError.message(reason ?? "RetroAchievements indisponível ao consultar o hash oficial.")
+        }
+        return max(0, (json["GameID"] as? NSNumber)?.intValue ?? 0)
+    }
+
+    private func postDoRequest(_ params: [(String, String)], timeout: TimeInterval = 20) async throws -> Data {
+        var body = URLComponents()
+        body.queryItems = params.map { URLQueryItem(name: $0.0, value: $0.1) }
+        var request = URLRequest(url: URL(string: "https://retroachievements.org/dorequest.php")!, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.httpBody = Data((body.percentEncodedQuery ?? "").utf8)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 12 * 1024 * 1024 else {
+            throw PocketError.message("RetroAchievements indisponível ou credencial inválida.")
+        }
+        return data
+    }
+
+    func resolveGameID(hash: String) async throws -> Int {
+        let cleanHash = hash.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard cleanHash.count == 32, cleanHash.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }) else {
+            throw PocketError.message("Hash RetroAchievements inválido para consulta.")
+        }
+        let data = try await postDoRequest([("r", "gameid"), ("m", cleanHash)], timeout: 15)
+        return try Self.parseGameIDResponse(data)
+    }
+
     func progress(gameID: Int, username: String, key: String) async throws -> PocketProgress {
-        guard gameID > 0, !username.isEmpty, !key.isEmpty else { throw PocketError.message("Informe usuário e Web API Key em Configurações do app → CLASSICS.") }
+        guard gameID > 0, !username.isEmpty, !key.isEmpty else { throw PocketError.message("Informe usuário e credenciais em Perfil → RetroAchievements.") }
         var url = URLComponents(string: "https://retroachievements.org/API/API_GetGameInfoAndUserProgress.php")!
         url.queryItems = [URLQueryItem(name: "y", value: key), URLQueryItem(name: "u", value: username), URLQueryItem(name: "g", value: String(gameID))]
         var request = URLRequest(url: url.url!, timeoutInterval: 20)
-        request.setValue("BRUMCLASSICSMobile/0.24.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 12 * 1024 * 1024 else { throw PocketError.message("RetroAchievements indisponível ou credencial inválida. Tente mais tarde; o progresso salvo foi mantido.") }
         return try PocketProgress.decode(data, username: username, expectedID: gameID)
+    }
+
+    func progressWithRuntimeToken(gameID: Int, username: String, token: String) async throws -> PocketProgress {
+        guard gameID > 0, !username.isEmpty, !token.isEmpty else {
+            throw PocketError.message("Entre com usuário e senha em Perfil → RetroAchievements.")
+        }
+        async let patchData = postDoRequest([("r", "patch"), ("u", username), ("t", token), ("g", String(gameID))])
+        async let softcoreData = postDoRequest([("r", "unlocks"), ("u", username), ("t", token), ("g", String(gameID)), ("h", "0")])
+        async let hardcoreData = postDoRequest([("r", "unlocks"), ("u", username), ("t", token), ("g", String(gameID)), ("h", "1")])
+        return try PocketProgress.decodePatchAndUnlocks(
+            patchData: try await patchData,
+            softcoreUnlocksData: try await softcoreData,
+            hardcoreUnlocksData: try? await hardcoreData,
+            username: username,
+            expectedID: gameID
+        )
     }
 
     func loginRuntime(username: String, password: String) async throws -> (username: String, token: String) {
@@ -123,7 +228,7 @@ actor PocketRAClient {
         var request = URLRequest(url: URL(string: "https://retroachievements.org/dorequest.php")!, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.setValue("BRUMCLASSICSMobile/0.24.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.httpBody = Data((body.percentEncodedQuery ?? "").utf8)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
@@ -194,6 +299,10 @@ enum DirectSaveSyncOutcome: Sendable {
     @Published private(set) var romFolderName = "Downloads"
     @Published private(set) var romFolderStatus = ""
     @Published var pendingROMShare: ROMShareTicket?
+    @Published private(set) var identifyingROMIDs: Set<String> = []
+    @Published private(set) var identificationNotes: [String: String] = [:]
+    private var unrecognizedROMKeys: [String: String] = [:]
+    private var raCancellables: Set<AnyCancellable> = []
     private let runtime = PocketRuntimeFiles()
     private let playSessions = PocketPlaySessionFiles()
     private var integratedSessionActive = false
@@ -220,6 +329,34 @@ enum DirectSaveSyncOutcome: Sendable {
     private var loaded = false
     private var lastSync = Date.distantPast
     static let accountKey = "pocket-ra-credentials"
+
+    init() {
+        NotificationCenter.default.publisher(for: Notification.Name(BrumRetroAchievementsGameIdentifiedNotification))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in
+                guard let info = note.userInfo else { return }
+                let filename = (info["filename"] as? String) ?? ""
+                let gameId = (info["gameId"] as? NSNumber)?.intValue ?? 0
+                let hash = (info["hash"] as? String) ?? ""
+                guard !filename.isEmpty, gameId > 0 else { return }
+                Task { @MainActor [weak self] in
+                    await self?.recordRuntimeIdentifiedGame(filename: filename, gameID: gameId, hash: hash)
+                }
+            }
+            .store(in: &raCancellables)
+
+        NotificationCenter.default.publisher(for: Notification.Name(BrumRetroAchievementsUnlockedNotification))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in
+                guard let info = note.userInfo else { return }
+                let filename = (info["filename"] as? String) ?? ""
+                let gameId = (info["gameId"] as? NSNumber)?.intValue ?? 0
+                Task { @MainActor [weak self] in
+                    await self?.refreshProgressAfterUnlock(filename: filename, gameID: gameId)
+                }
+            }
+            .store(in: &raCancellables)
+    }
     struct Credentials: Codable {
         let username: String
         let key: String
@@ -1189,17 +1326,187 @@ enum DirectSaveSyncOutcome: Sendable {
         catch { message = "Não foi possível salvar. Sua configuração anterior foi preservada." }
     }
     func file(_ game: PocketClassic) async throws -> URL { try await files.file(game) }
+
+    private func fetchProgress(gameID: Int, account: Credentials) async throws -> PocketProgress {
+        if !account.key.isEmpty {
+            return try await api.progress(gameID: gameID, username: account.username, key: account.key)
+        }
+        if let token = account.runtimeToken, !token.isEmpty {
+            return try await api.progressWithRuntimeToken(gameID: gameID, username: account.username, token: token)
+        }
+        throw PocketError.message("Entre com usuário e senha ou Web API Key em Perfil → RetroAchievements.")
+    }
+
+    private func refreshProgressForClassic(id: UUID) async {
+        guard loaded, let account = credentials,
+              let current = games.first(where: { $0.id == id }),
+              let gameID = Int(current.retroAchievementID), gameID > 0 else { return }
+        guard !account.key.isEmpty || !(account.runtimeToken ?? "").isEmpty else { return }
+        do {
+            let progress = try await fetchProgress(gameID: gameID, account: account)
+            guard let latest = games.first(where: { $0.id == id }), latest.retroAchievementID == current.retroAchievementID else { return }
+            var next = latest
+            next.progress = progress
+            let updated = games.map { $0.id == next.id ? next : $0 }
+            try await files.save(updated)
+            games = updated
+        } catch {
+            // Best-effort refresh; manual sync/detail retry remains available.
+        }
+    }
+
+    private func recordRuntimeIdentifiedGame(filename: String, gameID: Int, hash: String) async {
+        guard loaded, gameID > 0 else { return }
+        if !games.contains(where: { $0.filename.caseInsensitiveCompare(filename) == .orderedSame }),
+           let matchedROM = romFolderGames.first(where: { $0.filename.caseInsensitiveCompare(filename) == .orderedSame }) {
+            _ = await ensureClassicRecord(for: matchedROM)
+        }
+        guard let current = games.first(where: { $0.filename.caseInsensitiveCompare(filename) == .orderedSame }) else { return }
+        let targetID = String(gameID)
+        let cleanHash = hash.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let nextHash = cleanHash.isEmpty ? current.retroAchievementHash : cleanHash
+        if current.retroAchievementID != targetID || current.retroAchievementHash != nextHash || current.retroAchievementAutoIdentified != true {
+            var next = current
+            if next.retroAchievementID != targetID {
+                next.progress = nil
+            }
+            next.retroAchievementID = targetID
+            next.retroAchievementHash = nextHash
+            next.retroAchievementAutoIdentified = true
+            let updated = games.map { $0.id == next.id ? next : $0 }
+            try? await files.save(updated)
+            games = updated
+        }
+        for rom in romFolderGames where rom.filename.caseInsensitiveCompare(filename) == .orderedSame {
+            identificationNotes.removeValue(forKey: rom.id)
+            unrecognizedROMKeys = unrecognizedROMKeys.filter { !$0.key.hasPrefix("\(rom.id)|") }
+        }
+        await refreshProgressForClassic(id: current.id)
+    }
+
+    private func refreshProgressAfterUnlock(filename: String, gameID: Int) async {
+        guard loaded else { return }
+        let target: PocketClassic? = games.first(where: {
+            (!filename.isEmpty && $0.filename.caseInsensitiveCompare(filename) == .orderedSame) ||
+            (gameID > 0 && Int($0.retroAchievementID) == gameID)
+        })
+        if let target {
+            await refreshProgressForClassic(id: target.id)
+        }
+    }
+
+    func autoIdentifyRetroAchievements(for rom: ROMFolderGame, launcher: AppStore, force: Bool = false) async {
+        guard loaded, !identifyingROMIDs.contains(rom.id) else { return }
+        guard let system = IntegratedEmulatorSupport.system(for: rom) else { return }
+        if system == .nintendo3DS {
+            identificationNotes[rom.id] = "Nintendo 3DS não possui suporte oficial no RetroAchievements."
+            return
+        }
+        guard BrumRetroAchievementsHashBridge.consoleID(forSystemID: system.rawValue) != 0 else { return }
+        guard let record = await ensureClassicRecord(for: rom) else { return }
+
+        if !force, let existingID = Int(record.retroAchievementID), existingID > 0 {
+            identificationNotes.removeValue(forKey: rom.id)
+            if record.progress == nil {
+                await refreshProgressForClassic(id: record.id)
+            }
+            return
+        }
+
+        let cacheKey = "\(rom.id)|\(rom.fileSize)|\(system.rawValue)"
+        if !force, let cachedNote = unrecognizedROMKeys[cacheKey] {
+            identificationNotes[rom.id] = cachedNote
+            return
+        }
+
+        identifyingROMIDs.insert(rom.id)
+        defer { identifyingROMIDs.remove(rom.id) }
+        identificationNotes.removeValue(forKey: rom.id)
+
+        do {
+            let result = try await romFolder.computeRetroAchievementsHash(for: rom, systemID: system.rawValue)
+            guard let hash = result.hash, !hash.isEmpty else {
+                let ext = (rom.filename as NSString).pathExtension.lowercased()
+                let note: String
+                if ["cso", "chd", "rvz", "7z"].contains(ext) {
+                    note = "Formato .\(ext) não suportado para identificação automática por hash neste aparelho (use .iso/.cue/.gba/.sfc ou inicie o jogo)."
+                } else {
+                    note = result.error ?? "Não foi possível calcular o hash oficial desta ROM."
+                }
+                unrecognizedROMKeys[cacheKey] = note
+                identificationNotes[rom.id] = note
+                return
+            }
+
+            let gameID = try await api.resolveGameID(hash: hash)
+            guard let current = games.first(where: { $0.id == record.id }) else { return }
+            if gameID > 0 {
+                unrecognizedROMKeys.removeValue(forKey: cacheKey)
+                identificationNotes.removeValue(forKey: rom.id)
+                var next = current
+                let targetID = String(gameID)
+                if next.retroAchievementID != targetID {
+                    next.progress = nil
+                }
+                next.retroAchievementID = targetID
+                next.retroAchievementHash = hash
+                next.retroAchievementAutoIdentified = true
+                if let account = credentials,
+                   !account.key.isEmpty || !(account.runtimeToken ?? "").isEmpty,
+                   let progress = try? await fetchProgress(gameID: gameID, account: account) {
+                    next.progress = progress
+                }
+                let updated = games.map { $0.id == next.id ? next : $0 }
+                try? await files.save(updated)
+                games = updated
+                if !next.launcherGameID.isEmpty, launcher.connection == .online, let account = credentials {
+                    _ = await launcher.syncPocketAchievements(gameID: next.launcherGameID, raGameID: gameID, username: account.username)
+                }
+            } else {
+                var next = current
+                next.retroAchievementHash = hash
+                let updated = games.map { $0.id == next.id ? next : $0 }
+                try? await files.save(updated)
+                games = updated
+                let note = "Hash oficial (\(hash.prefix(8))…) não encontrado no catálogo RetroAchievements (pode ser hack, tradução ou versão alternativa)."
+                unrecognizedROMKeys[cacheKey] = note
+                identificationNotes[rom.id] = note
+            }
+        } catch {
+            identificationNotes[rom.id] = error.localizedDescription
+        }
+    }
+
     func sync(launcher: AppStore, force: Bool = false) async {
         // Runtime logs and the offline outbox do not require a RetroAchievements key.
         await syncAllPendingSaves(launcher: launcher)
         await syncHours(launcher: launcher)
-        guard loaded, !busy, let account = credentials, force || Date().timeIntervalSince(lastSync) >= 60 else { return }
+        guard loaded, !busy, let account = credentials,
+              !account.key.isEmpty || !(account.runtimeToken ?? "").isEmpty,
+              force || Date().timeIntervalSince(lastSync) >= 60 else { return }
         busy = true; lastSync = Date(); defer { busy = false }
+
+        if force {
+            var identifiedInSync = 0
+            for rom in romFolderGames {
+                if identifiedInSync >= 6 { break }
+                guard let system = IntegratedEmulatorSupport.system(for: rom),
+                      BrumRetroAchievementsHashBridge.consoleID(forSystemID: system.rawValue) != 0 else { continue }
+                let existing = games.first(where: { $0.filename.caseInsensitiveCompare(rom.filename) == .orderedSame })
+                if let existing, (Int(existing.retroAchievementID) ?? 0) > 0 { continue }
+                let cacheKey = "\(rom.id)|\(rom.fileSize)|\(system.rawValue)"
+                if unrecognizedROMKeys[cacheKey] != nil { continue }
+                identifiedInSync += 1
+                await autoIdentifyRetroAchievements(for: rom, launcher: launcher, force: false)
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+
         var errors: [String] = []; var refreshed = 0
         for item in games {
             guard let id = Int(item.retroAchievementID), id > 0 else { continue }
             do {
-                let progress = try await api.progress(gameID: id, username: account.username, key: account.key)
+                let progress = try await fetchProgress(gameID: id, account: account)
                 // Re-read the latest record after awaiting the API so an edited association is not overwritten.
                 guard let current = games.first(where: { $0.id == item.id }), current.retroAchievementID == item.retroAchievementID else { continue }
                 var next = current; next.progress = progress
@@ -1398,8 +1705,42 @@ struct PocketGameView: View {
                 }
                 Text(pocket.runtimeStatus).font(.caption).foregroundStyle(BrumTheme.muted)
                 BrumSectionLabel(text: "CONQUISTAS E VÍNCULO")
-                TextField("ID do jogo no RetroAchievements", text: $raID).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
-                Text("Use o número em retroachievements.org/game/… correspondente à ROM reconhecida pelo RetroArch. Uma capa ou um nome parecido não comprovam compatibilidade.").font(.caption).foregroundStyle(BrumTheme.muted)
+                if let integratedROM {
+                    let identifying = pocket.identifyingROMIDs.contains(integratedROM.id)
+                    if let parsedID = Int(game.retroAchievementID), parsedID > 0 {
+                        Text(game.retroAchievementAutoIdentified == true
+                             ? "RetroAchievements: ID \(parsedID) identificado automaticamente pela ROM."
+                             : "RetroAchievements: ID \(parsedID) vinculado.")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(BrumTheme.primary)
+                    } else if identifying {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small).tint(BrumTheme.primary)
+                            Text("Calculando hash oficial da ROM…").font(.caption).foregroundStyle(BrumTheme.muted)
+                        }
+                    } else if let note = pocket.identificationNotes[integratedROM.id], !note.isEmpty {
+                        Text(note).font(.caption).foregroundStyle(.orange)
+                    } else {
+                        Text("O ID é identificado automaticamente pelo hash oficial da ROM.").font(.caption).foregroundStyle(BrumTheme.muted)
+                    }
+                    Button(identifying ? "IDENTIFICANDO PELA ROM…" : "IDENTIFICAR AUTOMATICAMENTE PELA ROM") {
+                        Task {
+                            await pocket.autoIdentifyRetroAchievements(for: integratedROM, launcher: launcher, force: true)
+                            raID = pocket.games.first(where: { $0.id == id })?.retroAchievementID ?? raID
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(BrumTheme.primary)
+                    .disabled(identifying)
+                }
+                DisclosureGroup("Ajuste manual do ID (opcional)") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField("ID do jogo no RetroAchievements", text: $raID).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                        Text("Use apenas se quiser vincular manualmente um subconjunto ou versão específica em retroachievements.org/game/…")
+                            .font(.caption).foregroundStyle(BrumTheme.muted)
+                    }
+                    .padding(.top, 6)
+                }
                 Picker("Mesmo jogo no launcher", selection: $linkedID) {
                     Text("Sem vínculo com um jogo do PC").tag("")
                     ForEach(launcher.snapshot.games.filter(\.isClassic)) { Text($0.title).tag($0.id) }
@@ -1407,7 +1748,10 @@ struct PocketGameView: View {
                 Button("SALVAR VÍNCULO E SINCRONIZAR") {
                     guard raID.isEmpty || (Int(raID) ?? 0) > 0 else { pocket.message = "Informe um ID numérico válido."; return }
                     var next = game; next.retroAchievementID = raID; next.launcherGameID = linkedID
-                    if game.retroAchievementID != raID { next.progress = nil }
+                    if game.retroAchievementID != raID {
+                        next.progress = nil
+                        next.retroAchievementAutoIdentified = false
+                    }
                     Task { await pocket.update(next); await pocket.sync(launcher: launcher, force: true) }
                 }.disabled(pocket.busy)
                 if let progress = game.progress { PocketAchievementList(progress: progress) }
@@ -1415,6 +1759,9 @@ struct PocketGameView: View {
             }
         }.padding(20) }.background(BrumTheme.background.ignoresSafeArea()).navigationTitle("Jogar no iPhone")
         .onAppear { raID = game?.retroAchievementID ?? ""; linkedID = game?.launcherGameID ?? "" }
+        .onChange(of: game?.retroAchievementID ?? "") { newValue in
+            if !newValue.isEmpty, raID.isEmpty { raID = newValue }
+        }
         .fullScreenCover(item: $selectedROM) { IntegratedEmulatorView(rom: $0) }
     }
 }
@@ -1477,14 +1824,11 @@ struct PocketSetupView: View {
             }
             if showAccountSection {
                 Section("3 · RetroAchievements") {
-                    Text("A Web API Key consulta catálogo e progresso. Para desbloquear conquistas em tempo real dentro do BRUM Core, autentique abaixo — apenas o token de sessão é salvo no Keychain, nunca a senha.")
+                    Text("Entre com usuário e senha para ativar popups no BRUM Core (apenas o token de sessão é salvo no Keychain). O ID de cada ROM é identificado automaticamente pelo hash oficial.")
                     TextField("Usuário RetroAchievements", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Web API Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Link("Obter minha Web API Key", destination: URL(string: "https://retroachievements.org/settings")!)
-                    Button("Salvar Web API Key") { do { try pocket.configure(username: username, key: key); feedback = "Web API Key salva no Keychain." } catch { feedback = error.localizedDescription } }
                     SecureField("Senha RetroAchievements (não armazenada)", text: $runtimePassword).textInputAutocapitalization(.never).autocorrectionDisabled()
                     HStack {
-                        Button(authenticating ? "Autenticando..." : (runtimeTokenActive ? "Renovar token do runtime" : "Entrar para conquistas no jogo")) {
+                        Button(authenticating ? "Autenticando..." : (runtimeTokenActive ? "Renovar sessão no jogo" : "Entrar e ativar popups no jogo")) {
                             let pass = runtimePassword
                             runtimePassword = ""
                             authenticating = true
@@ -1493,7 +1837,7 @@ struct PocketSetupView: View {
                                 do {
                                     try await pocket.authenticateRuntime(username: username, password: pass)
                                     runtimeTokenActive = true
-                                    feedback = "Token de sessão RetroAchievements salvo com segurança no Keychain. Softcore ativo."
+                                    feedback = "Sessão RetroAchievements ativa. Popups no jogo liberados (Softcore)."
                                 } catch {
                                     feedback = error.localizedDescription
                                 }
@@ -1508,7 +1852,28 @@ struct PocketSetupView: View {
                             }.foregroundStyle(.red)
                         }
                     }
-                    Text("Status runtime: \(runtimeTokenActive ? "token ativo (Softcore)" : "não autenticado"). É necessário estar online para enviar e confirmar conquistas oficiais. Nintendo 3DS não possui suporte oficial RetroAchievements.")
+                    if !runtimeTokenActive && (!username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !(pocket.credentials?.key ?? "").isEmpty) {
+                        Text("Popups no jogo desativados: apenas Web API Key salva. Entre com sua senha acima para receber popups ao desbloquear conquistas.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("Status runtime: \(runtimeTokenActive ? "ativo (Softcore · popups habilitados)" : "não autenticado"). É necessário estar online para confirmar conquistas. Nintendo 3DS não possui suporte oficial RetroAchievements.")
+                            .font(.caption)
+                            .foregroundStyle(BrumTheme.muted)
+                    }
+                    SecureField("Web API Key (opcional)", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Link("Obter minha Web API Key", destination: URL(string: "https://retroachievements.org/settings")!)
+                    Button("Salvar Web API Key") { do { try pocket.configure(username: username, key: key); feedback = "Web API Key salva no Keychain." } catch { feedback = error.localizedDescription } }
+                    Button("Testar popup de conquista (design BRUM)") {
+                        BrumAchievementOverlayCoordinator.shared.enqueuePreview(
+                            BrumAchievementOverlayPayload(
+                                eyebrow: "CONQUISTA DESBLOQUEADA",
+                                title: "Mestre do BRUMCLASSICS+",
+                                description: "Prévia do overlay oficial de conquistas no iPhone.",
+                                points: 25
+                            )
+                        )
+                    }
                 }
                 Section("4 · Sincronização") {
                     Text("Em CLASSICS Everywhere, as ROMs de plataformas identificáveis abrem diretamente com o núcleo compatível. Atualizar vínculo continua disponível para formatos ambíguos e jogos já organizados em playlists. Para atualizar o PC, vincule o mesmo jogo e use a mesma conta; o launcher deve estar atualizado, aberto e na rede local. Não copiamos ROMs nem saves para o PC.")

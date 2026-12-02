@@ -3,6 +3,25 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+extern NSString *const BrumRetroAchievementsGameIdentifiedNotification;
+extern NSString *const BrumRetroAchievementsUnlockedNotification;
+
+@interface BrumRetroAchievementsHashBridge : NSObject
+
++ (uint32_t)consoleIDForSystemID:(NSString *)systemID
+    NS_SWIFT_NAME(consoleID(forSystemID:));
++ (nullable NSString *)computeHashForFileAtPath:(NSString *)filePath
+                                      systemID:(NSString *)systemID
+                                  errorMessage:(NSString * _Nullable * _Nullable)errorMessage
+    NS_SWIFT_NAME(computeHash(forFileAtPath:systemID:errorMessage:));
++ (nullable NSString *)computeHashForData:(NSData *)data
+                                 filename:(NSString *)filename
+                                 systemID:(NSString *)systemID
+                             errorMessage:(NSString * _Nullable * _Nullable)errorMessage
+    NS_SWIFT_NAME(computeHash(for:filename:systemID:errorMessage:));
+
+@end
+
 typedef void (^BrumEmulatorExitHandler)(void);
 typedef void (^BrumEmulatorReadyHandler)(void);
 

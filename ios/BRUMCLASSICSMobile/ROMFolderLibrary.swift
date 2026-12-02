@@ -551,7 +551,7 @@ actor ROMFolderAccess {
         }
     }
 
-    func inspectPspDiscIdentity(for game: ROMFolderGame) throws -> PspDiscIdentity? {
+    private func withReadableROM<T>(for game: ROMFolderGame, body: (URL) throws -> T) throws -> T {
         if game.relativePath.hasPrefix(ROMFolderScanner.drivePrefix) {
             let rel = String(game.relativePath.dropFirst(ROMFolderScanner.drivePrefix.count))
             let driveRoot = driveDownloadsRoot.standardizedFileURL
@@ -559,22 +559,49 @@ actor ROMFolderAccess {
             let prefix = driveRoot.path.hasSuffix("/") ? driveRoot.path : driveRoot.path + "/"
             guard source.path.hasPrefix(prefix), source.lastPathComponent == game.filename,
                   FileManager.default.isReadableFile(atPath: source.path) else {
-                return nil
+                throw PocketError.message("O arquivo baixado do Google Drive não foi encontrado neste aparelho.")
             }
-            return PspDiscIdentityReader.inspect(romURL: source)
+            return try body(source)
         }
-        guard let bookmark = UserDefaults.standard.data(forKey: bookmarkKey) else { return nil }
+        guard let bookmark = UserDefaults.standard.data(forKey: bookmarkKey) else {
+            throw PocketError.message("Selecione novamente a pasta de ROMs.")
+        }
         var stale = false
         let root = try URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale).standardizedFileURL
         let accessing = root.startAccessingSecurityScopedResource()
         defer { if accessing { root.stopAccessingSecurityScopedResource() } }
         let source = root.appendingPathComponent(game.relativePath).standardizedFileURL
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard source.path.hasPrefix(prefix), source.lastPathComponent == game.filename else { return nil }
+        guard source.path.hasPrefix(prefix), source.lastPathComponent == game.filename else {
+            throw PocketError.message("O caminho da ROM não pertence mais à pasta autorizada.")
+        }
         if stale, let refreshed = try? root.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) {
             UserDefaults.standard.set(refreshed, forKey: bookmarkKey)
         }
-        return try CoordinatedFileAccess.read(source) { PspDiscIdentityReader.inspect(romURL: $0) }
+        return try CoordinatedFileAccess.read(source, accessor: body)
+    }
+
+    func inspectPspDiscIdentity(for game: ROMFolderGame) throws -> PspDiscIdentity? {
+        do {
+            return try withReadableROM(for: game) { PspDiscIdentityReader.inspect(romURL: $0) }
+        } catch PocketError.message(_) {
+            return nil
+        }
+    }
+
+    func computeRetroAchievementsHash(for game: ROMFolderGame, systemID: String) throws -> (hash: String?, error: String?) {
+        guard BrumRetroAchievementsHashBridge.consoleID(forSystemID: systemID) != 0 else {
+            return (nil, "Este sistema não possui suporte ao RetroAchievements.")
+        }
+        do {
+            return try withReadableROM(for: game) { url in
+                var err: NSString?
+                let hash = BrumRetroAchievementsHashBridge.computeHash(forFileAtPath: url.path, systemID: systemID, errorMessage: &err)
+                return (hash, err as String?)
+            }
+        } catch {
+            return (nil, error.localizedDescription)
+        }
     }
 
     private func validateRequiredFirmware(for game: ROMFolderGame) throws {

@@ -11,6 +11,7 @@
 #include "../../../shared/brum-core/RetroAchievementsRuntime.hpp"
 #include "../../../shared/brum-core/PokemonFireRedAdapter.hpp"
 #include "../../../shared/brum-core/brum_resolution_shaders.hpp"
+#include "rc_hash.h"
 #include <memory>
 
 #import <AudioToolbox/AudioToolbox.h>
@@ -36,7 +37,17 @@
 #import <string.h>
 
 static NSString *const BrumLibretroErrorDomain = @"com.brumclassics.mobile.ios.libretro";
+NSString *const BrumRetroAchievementsGameIdentifiedNotification = @"BrumRetroAchievementsGameIdentifiedNotification";
+NSString *const BrumRetroAchievementsUnlockedNotification = @"BrumRetroAchievementsUnlockedNotification";
 static const void *BrumHardwareFrameBuffer = (const void *)(intptr_t)-1;
+
+static NSString *BrumMobileUserAgent(void) {
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    if (![version isKindOfClass:NSString.class] || !version.length) {
+        version = @"0.46.0";
+    }
+    return [NSString stringWithFormat:@"BRUMCLASSICSMobile/%@", version];
+}
 
 static NSString *BrumSHA256(NSData *data) {
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -362,6 +373,11 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
     std::shared_ptr<brum::RetroAchievementsRuntime> _raStoppingRuntime;
     os_unfair_lock _raLock;
     BOOL _raSessionStarted;
+    BOOL _raMemoryMapDirty;
+    BOOL _raConnectedToastShown;
+    BOOL _raMemoryWarned;
+    uint32_t _raIdentifiedGameID;
+    NSString *_raStatusSummary;
     BOOL _hasCachedSerializeSize;
     size_t _cachedSerializeSize;
     std::unique_ptr<brum::pokedex::FireRedCaptureTracker> _pokedexTracker;
@@ -472,6 +488,7 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
 - (BOOL)hasTouchScreen;
 - (std::vector<brum_retro_memory_descriptor>)snapshotMemoryDescriptors;
 - (void)startRetroAchievementsSessionWithMemoryDescriptors:(std::vector<brum_retro_memory_descriptor>)descriptors romData:(NSData *)romData;
+- (void)syncRetroAchievementsMemoryMapIfNeeded:(const std::shared_ptr<brum::RetroAchievementsRuntime> &)ra;
 @end
 
 static void *BrumLoadSymbol(void *handle, const char *name) {
@@ -482,9 +499,9 @@ static void *BrumLoadSymbol(void *handle, const char *name) {
 static uint32_t BrumRAConsoleIDForSystem(NSString *systemID) {
     if (!systemID.length) return 0;
     NSString *lower = systemID.lowercaseString;
-    if ([lower isEqualToString:@"md"]) return 1;
+    if ([lower isEqualToString:@"md"] || [lower isEqualToString:@"genesis"] || [lower isEqualToString:@"megadrive"]) return 1;
     if ([lower isEqualToString:@"n64"]) return 2;
-    if ([lower isEqualToString:@"sfc"]) return 3;
+    if ([lower isEqualToString:@"sfc"] || [lower isEqualToString:@"snes"]) return 3;
     if ([lower isEqualToString:@"gb"]) return 4;
     if ([lower isEqualToString:@"gba"]) return 5;
     if ([lower isEqualToString:@"gbc"]) return 6;
@@ -493,20 +510,103 @@ static uint32_t BrumRAConsoleIDForSystem(NSString *systemID) {
     if ([lower isEqualToString:@"segacd"]) return 9;
     if ([lower isEqualToString:@"32x"]) return 10;
     if ([lower isEqualToString:@"sms"]) return 11;
-    if ([lower isEqualToString:@"psx"]) return 12;
+    if ([lower isEqualToString:@"psx"] || [lower isEqualToString:@"ps1"]) return 12;
     if ([lower isEqualToString:@"lynx"]) return 13;
     if ([lower isEqualToString:@"gg"]) return 15;
+    if ([lower isEqualToString:@"gamecube"]) return 16;
     if ([lower isEqualToString:@"nds"]) return 18;
+    if ([lower isEqualToString:@"ps2"]) return 21;
+    if ([lower isEqualToString:@"atari2600"] || [lower isEqualToString:@"a2600"]) return 25;
     if ([lower isEqualToString:@"neogeo"] || [lower isEqualToString:@"arcade"]) return 27;
     if ([lower isEqualToString:@"saturn"]) return 39;
     if ([lower isEqualToString:@"dreamcast"]) return 40;
     if ([lower isEqualToString:@"psp"]) return 41;
-    if ([lower isEqualToString:@"a2600"]) return 25;
     if ([lower isEqualToString:@"ws"] || [lower isEqualToString:@"wsc"]) return 53;
     // Nintendo 3DS has no official RetroAchievements runtime memory support.
     if ([lower isEqualToString:@"3ds"]) return 0;
     return 0;
 }
+
+static void BrumRAHashCaptureError(const char *message, const struct rc_hash_iterator *iterator) {
+    if (!message || !iterator || !iterator->userdata) return;
+    std::string *outError = static_cast<std::string *>(iterator->userdata);
+    if (outError->empty()) {
+        *outError = message;
+    } else {
+        outError->append("; ").append(message);
+    }
+}
+
+@implementation BrumRetroAchievementsHashBridge
+
++ (uint32_t)consoleIDForSystemID:(NSString *)systemID {
+    return BrumRAConsoleIDForSystem(systemID);
+}
+
++ (nullable NSString *)computeHashForFileAtPath:(NSString *)filePath
+                                      systemID:(NSString *)systemID
+                                  errorMessage:(NSString * _Nullable * _Nullable)errorMessage {
+    const uint32_t consoleId = BrumRAConsoleIDForSystem(systemID);
+    if (consoleId == 0) {
+        if (errorMessage) *errorMessage = @"Este sistema não possui suporte ao RetroAchievements.";
+        return nil;
+    }
+    if (!filePath.length) {
+        if (errorMessage) *errorMessage = @"Caminho do arquivo inválido.";
+        return nil;
+    }
+    std::string capturedError;
+    rc_hash_iterator_t iterator{};
+    rc_hash_initialize_iterator(&iterator, filePath.fileSystemRepresentation, NULL, 0);
+    iterator.userdata = &capturedError;
+    iterator.callbacks.error_message = BrumRAHashCaptureError;
+    char hash[33] = {};
+    const int ok = rc_hash_generate(hash, consoleId, &iterator);
+    rc_hash_destroy_iterator(&iterator);
+    if (!ok || hash[0] == '\0') {
+        if (errorMessage) {
+            *errorMessage = capturedError.empty()
+                ? @"Formato não suportado para hash RetroAchievements ou arquivo ilegível."
+                : ([NSString stringWithUTF8String:capturedError.c_str()] ?: @"Falha ao calcular hash RetroAchievements.");
+        }
+        return nil;
+    }
+    return [NSString stringWithUTF8String:hash];
+}
+
++ (nullable NSString *)computeHashForData:(NSData *)data
+                                 filename:(NSString *)filename
+                                 systemID:(NSString *)systemID
+                             errorMessage:(NSString * _Nullable * _Nullable)errorMessage {
+    const uint32_t consoleId = BrumRAConsoleIDForSystem(systemID);
+    if (consoleId == 0) {
+        if (errorMessage) *errorMessage = @"Este sistema não possui suporte ao RetroAchievements.";
+        return nil;
+    }
+    if (!data.length) {
+        if (errorMessage) *errorMessage = @"Buffer de ROM vazio.";
+        return nil;
+    }
+    std::string capturedError;
+    rc_hash_iterator_t iterator{};
+    rc_hash_initialize_iterator(&iterator, filename.length ? filename.UTF8String : "rom.bin", (const uint8_t *)data.bytes, (size_t)data.length);
+    iterator.userdata = &capturedError;
+    iterator.callbacks.error_message = BrumRAHashCaptureError;
+    char hash[33] = {};
+    const int ok = rc_hash_generate(hash, consoleId, &iterator);
+    rc_hash_destroy_iterator(&iterator);
+    if (!ok || hash[0] == '\0') {
+        if (errorMessage) {
+            *errorMessage = capturedError.empty()
+                ? @"Formato não suportado para hash RetroAchievements."
+                : ([NSString stringWithUTF8String:capturedError.c_str()] ?: @"Falha ao calcular hash RetroAchievements.");
+        }
+        return nil;
+    }
+    return [NSString stringWithUTF8String:hash];
+}
+
+@end
 
 static void BrumCoreLog(int level, const char *format, ...) {
     if (!format) return;
@@ -693,6 +793,9 @@ static bool BrumEnvironment(unsigned command, void *data) {
             if (map && map->descriptors && map->num_descriptors > 0 && map->num_descriptors <= 4096) {
                 host->_memoryDescriptors.assign(map->descriptors, map->descriptors + map->num_descriptors);
             }
+            os_unfair_lock_lock(&host->_raLock);
+            host->_raMemoryMapDirty = YES;
+            os_unfair_lock_unlock(&host->_raLock);
             return true;
         }
         case BRUM_RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
@@ -2765,8 +2868,11 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     const BOOL wasPaused = _explicitlyPaused;
     [self pause];
     NSString *title = _gameTitle.length ? _gameTitle : _coreDisplayName;
+    NSString *menuMessage = _raStatusSummary.length
+        ? [NSString stringWithFormat:@"BRUM CORE · %@\n%@", _coreDisplayName, _raStatusSummary]
+        : [NSString stringWithFormat:@"BRUM CORE · %@", _coreDisplayName];
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:title
-                                                                   message:[NSString stringWithFormat:@"BRUM CORE · %@", _coreDisplayName]
+                                                                   message:menuMessage
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     NSString *padLabel = _manualControlsHidden ? @"Mostrar controles na tela" : @"Ocultar controles na tela";
     [menu addAction:[UIAlertAction actionWithTitle:padLabel style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
@@ -3105,7 +3211,10 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         os_unfair_lock_lock(&_raLock);
         ra = _raRuntime;
         os_unfair_lock_unlock(&_raLock);
-        if (ra) ra->doFrame();
+        if (ra) {
+            [self syncRetroAchievementsMemoryMapIfNeeded:ra];
+            ra->doFrame();
+        }
         if (_pokedexTracker) _pokedexTracker->doFrame();
         ++_sessionFrames;
         if (_performanceHUDEnabled) ++_measuredFrames;
@@ -3169,19 +3278,89 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     return _memoryDescriptors;
 }
 
+- (void)syncRetroAchievementsMemoryMapIfNeeded:(const std::shared_ptr<brum::RetroAchievementsRuntime> &)ra {
+    if (!ra || _stopped || !_gameLoaded) return;
+    const uint32_t consoleId = BrumRAConsoleIDForSystem(_emulatedSystemID);
+    if (consoleId == 0) return;
+
+    os_unfair_lock_lock(&_raLock);
+    const BOOL dirty = _raMemoryMapDirty;
+    _raMemoryMapDirty = NO;
+    os_unfair_lock_unlock(&_raLock);
+
+    const BOOL retryUninitialized = !ra->isMemoryReady() &&
+        (_sessionFrames == 0 || _sessionFrames == 15 || _sessionFrames == 60 || _sessionFrames == 120);
+    if (!dirty && !retryUninitialized) return;
+
+    std::vector<retro_memory_descriptor> mapped;
+    mapped.reserve(_memoryDescriptors.size());
+    for (const auto &d : _memoryDescriptors) {
+        retro_memory_descriptor item{};
+        item.flags = d.flags;
+        item.ptr = d.ptr;
+        item.offset = d.offset;
+        item.start = d.start;
+        item.select = d.select;
+        item.disconnect = d.disconnect;
+        item.len = d.len;
+        item.addrspace = d.addrspace;
+        mapped.push_back(item);
+    }
+    retro_memory_map map{mapped.empty() ? nullptr : mapped.data(), (unsigned)mapped.size()};
+    ra->configureMemoryMap(mapped.empty() ? nullptr : &map, consoleId);
+
+    if (_sessionFrames >= 60 && !ra->isMemoryReady() && !_raMemoryWarned) {
+        const auto st = ra->status();
+        if (st.state == "active") {
+            _raMemoryWarned = YES;
+            [_diagnostics recordMessage:@"RA: núcleo sem mapa de memória acessível" level:2];
+            _raStatusSummary = @"RetroAchievements: núcleo sem acesso à RAM deste jogo";
+        }
+    }
+}
+
 - (void)startRetroAchievementsSessionWithMemoryDescriptors:(std::vector<brum_retro_memory_descriptor>)descriptors romData:(NSData *)romData {
+    (void)descriptors;
     const uint32_t consoleId = BrumRAConsoleIDForSystem(_emulatedSystemID);
     NSString *username = [BrumRASessionCredentials storedUsername];
     NSString *token = [BrumRASessionCredentials storedRuntimeToken];
-    if (consoleId == 0 || !username.length || !token.length) return;
-
     __weak BrumLibretroViewController *weakSelf = self;
+    if (consoleId == 0) {
+        if ([_emulatedSystemID.lowercaseString isEqualToString:@"3ds"]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                BrumLibretroViewController *strongSelf = weakSelf;
+                if (!strongSelf || strongSelf->_stopped) return;
+                strongSelf->_raStatusSummary = @"RetroAchievements: indisponível para Nintendo 3DS";
+            });
+        }
+        return;
+    }
+    if (!username.length) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BrumLibretroViewController *strongSelf = weakSelf;
+            if (!strongSelf || strongSelf->_stopped) return;
+            strongSelf->_raStatusSummary = @"RetroAchievements: conta não configurada";
+        });
+        return;
+    }
+    if (!token.length) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BrumLibretroViewController *strongSelf = weakSelf;
+            if (!strongSelf || strongSelf->_stopped) return;
+            strongSelf->_raStatusSummary = @"RetroAchievements: entre com sua senha em Perfil → RetroAchievements";
+            [strongSelf->_diagnostics recordMessage:@"RA: Web API Key salva sem token de sessão; popups desativados até entrar com senha." level:2];
+            [strongSelf showStateStatus:@"RA: entre com sua senha em Perfil → RetroAchievements para popups" error:NO];
+        });
+        return;
+    }
+
+    NSString *userAgent = BrumMobileUserAgent();
     brum::RetroAchievementsCallbacks cb;
-    cb.userAgent = "BRUMCLASSICSMobile/0.37.0";
-    cb.httpPost = [](const std::string &urlStr,
-                     const std::string &postData,
-                     const std::string &contentType,
-                     brum::RetroAchievementsCallbacks::HttpDoneFn done) {
+    cb.userAgent = userAgent.UTF8String ?: "BRUMCLASSICSMobile/0.46.0";
+    cb.httpPost = [userAgent](const std::string &urlStr,
+                              const std::string &postData,
+                              const std::string &contentType,
+                              brum::RetroAchievementsCallbacks::HttpDoneFn done) {
         NSString *nsUrl = [NSString stringWithUTF8String:urlStr.c_str()];
         NSURL *url = nsUrl ? [NSURL URLWithString:nsUrl] : nil;
         if (!url) {
@@ -3191,7 +3370,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                        timeoutInterval:15.0];
-        [req setValue:@"BRUMCLASSICSMobile/0.37.0" forHTTPHeaderField:@"User-Agent"];
+        [req setValue:userAgent forHTTPHeaderField:@"User-Agent"];
         if (!postData.empty()) {
             req.HTTPMethod = @"POST";
             req.HTTPBody = [NSData dataWithBytes:postData.data() length:postData.size()];
@@ -3231,55 +3410,97 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         os_unfair_lock_unlock(&strongSelf->_raLock);
     };
     cb.onConfirmedUnlock = [weakSelf](const brum::ConfirmedAchievementUnlock &unlock) {
-        BrumLibretroViewController *strongSelf = weakSelf;
-        if (!strongSelf || !strongSelf->_achievementOverlay) return;
         NSString *evt = [NSString stringWithUTF8String:unlock.eventId.c_str()] ?: @"";
         NSString *ach = [NSString stringWithFormat:@"%u", unlock.achievementId];
         NSString *title = [NSString stringWithUTF8String:unlock.title.c_str()] ?: @"Conquista desbloqueada";
         NSString *desc = [NSString stringWithUTF8String:unlock.description.c_str()] ?: @"";
         NSString *badge = unlock.badgeUrl.empty() ? nil : [NSString stringWithUTF8String:unlock.badgeUrl.c_str()];
-        [strongSelf->_achievementOverlay enqueueUnlockWithEventID:evt
-                                                   achievementID:ach
-                                                           title:title
-                                                          detail:desc
-                                                          points:(NSInteger)unlock.points
-                                                        badgeURL:badge];
-    };
-    cb.onStatusChanged = [weakSelf](const brum::RetroAchievementsStatus &status) {
-        NSString *msg = status.message.empty() ? nil : [NSString stringWithUTF8String:status.message.c_str()];
-        if (!msg.length) return;
+        const NSInteger gameId = (NSInteger)unlock.gameId;
+        const NSInteger points = (NSInteger)unlock.points;
         dispatch_async(dispatch_get_main_queue(), ^{
             BrumLibretroViewController *strongSelf = weakSelf;
             if (!strongSelf || strongSelf->_stopped) return;
-            [strongSelf->_diagnostics recordMessage:[NSString stringWithFormat:@"RA: %@", msg] level:1];
+            if (strongSelf->_achievementOverlay) {
+                [strongSelf->_achievementOverlay enqueueUnlockWithEventID:evt
+                                                           achievementID:ach
+                                                                   title:title
+                                                                  detail:desc
+                                                                  points:points
+                                                                badgeURL:badge];
+            }
+            NSDictionary *info = @{
+                @"filename": strongSelf->_romURL.lastPathComponent ?: @"",
+                @"canonicalGameID": strongSelf->_canonicalGameID ?: @"",
+                @"gameId": @(gameId),
+                @"achievementId": ach,
+                @"title": title,
+                @"points": @(points)
+            };
+            [NSNotificationCenter.defaultCenter postNotificationName:BrumRetroAchievementsUnlockedNotification
+                                                              object:nil
+                                                            userInfo:info];
+        });
+    };
+    cb.onStatusChanged = [weakSelf](const brum::RetroAchievementsStatus &status) {
+        NSString *msg = status.message.empty() ? nil : [NSString stringWithUTF8String:status.message.c_str()];
+        NSString *state = status.state.empty() ? @"" : ([NSString stringWithUTF8String:status.state.c_str()] ?: @"");
+        NSString *gameTitle = status.gameTitle.empty() ? @"" : ([NSString stringWithUTF8String:status.gameTitle.c_str()] ?: @"");
+        NSString *hash = status.hash.empty() ? @"" : ([NSString stringWithUTF8String:status.hash.c_str()] ?: @"");
+        const uint32_t gameId = status.gameId;
+        const uint32_t unlockedCount = status.unlockedCount;
+        const uint32_t totalAchievements = status.totalAchievements;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BrumLibretroViewController *strongSelf = weakSelf;
+            if (!strongSelf || strongSelf->_stopped) return;
+            if (msg.length) {
+                [strongSelf->_diagnostics recordMessage:[NSString stringWithFormat:@"RA: %@", msg] level:([state isEqualToString:@"error"] ? 2 : 1)];
+                strongSelf->_raStatusSummary = [NSString stringWithFormat:@"RetroAchievements: %@", msg];
+            }
+            if ([state isEqualToString:@"active"] && gameId > 0) {
+                strongSelf->_retroAchievementsGameID = (NSInteger)gameId;
+                strongSelf->_raStatusSummary = [NSString stringWithFormat:@"RetroAchievements · ID %u · %u/%u conquistas",
+                                                gameId, unlockedCount, totalAchievements];
+                if (!strongSelf->_raConnectedToastShown) {
+                    strongSelf->_raConnectedToastShown = YES;
+                    [strongSelf showStateStatus:[NSString stringWithFormat:@"RETROACHIEVEMENTS · %u/%u CONQUISTAS",
+                                                 unlockedCount, totalAchievements] error:NO];
+                }
+                if (strongSelf->_raIdentifiedGameID != gameId) {
+                    strongSelf->_raIdentifiedGameID = gameId;
+                    NSDictionary *info = @{
+                        @"filename": strongSelf->_romURL.lastPathComponent ?: @"",
+                        @"canonicalGameID": strongSelf->_canonicalGameID ?: @"",
+                        @"systemID": strongSelf->_emulatedSystemID ?: @"",
+                        @"gameId": @((NSInteger)gameId),
+                        @"gameTitle": gameTitle,
+                        @"hash": hash,
+                        @"unlockedCount": @((NSInteger)unlockedCount),
+                        @"totalAchievements": @((NSInteger)totalAchievements)
+                    };
+                    [NSNotificationCenter.defaultCenter postNotificationName:BrumRetroAchievementsGameIdentifiedNotification
+                                                                      object:nil
+                                                                    userInfo:info];
+                }
+            } else if ([state isEqualToString:@"error"] && msg.length) {
+                if ([msg localizedCaseInsensitiveContainsString:@"login"] || [msg localizedCaseInsensitiveContainsString:@"token"]) {
+                    [strongSelf showStateStatus:@"RA: sessão expirada — entre em Perfil → RetroAchievements" error:YES];
+                }
+            }
         });
     };
 
     auto runtime = std::make_shared<brum::RetroAchievementsRuntime>(std::move(cb));
     runtime->loginWithToken(username.UTF8String, token.UTF8String);
 
-    std::vector<retro_memory_descriptor> mapped;
-    mapped.reserve(descriptors.size());
-    for (const auto &d : descriptors) {
-        retro_memory_descriptor item{};
-        item.flags = d.flags;
-        item.ptr = d.ptr;
-        item.offset = d.offset;
-        item.start = d.start;
-        item.select = d.select;
-        item.disconnect = d.disconnect;
-        item.len = d.len;
-        item.addrspace = d.addrspace;
-        mapped.push_back(item);
-    }
-    retro_memory_map map{mapped.empty() ? nullptr : mapped.data(), (unsigned)mapped.size()};
     const char *romPath = _romURL.path.fileSystemRepresentation ?: "";
-    runtime->startGame(consoleId, romPath, (const uint8_t *)romData.bytes, (size_t)romData.length, mapped.empty() ? nullptr : &map);
+    runtime->startGame(consoleId, romPath, (const uint8_t *)romData.bytes, (size_t)romData.length, nullptr, true);
 
     os_unfair_lock_lock(&_raLock);
     const BOOL stoppedNow = _stopped;
     if (!stoppedNow) {
         _raRuntime = std::move(runtime);
+        _raMemoryMapDirty = YES;
+        _raMemoryWarned = NO;
     }
     os_unfair_lock_unlock(&_raLock);
     if (stoppedNow && runtime) {

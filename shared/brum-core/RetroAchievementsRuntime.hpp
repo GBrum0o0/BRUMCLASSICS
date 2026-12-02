@@ -41,6 +41,7 @@ struct RetroAchievementsStatus {
     uint32_t gameId = 0;
     uint32_t unlockedCount = 0;
     uint32_t totalAchievements = 0;
+    bool memoryReady = false;
     bool hardcore = false;
     bool disconnected = false;
 };
@@ -87,7 +88,8 @@ public:
                    const std::string &filePath,
                    const uint8_t *romData = nullptr,
                    size_t romSize = 0,
-                   const struct retro_memory_map *mmap = nullptr);
+                   const struct retro_memory_map *mmap = nullptr,
+                   bool deferMemoryInit = false);
 
     // Evaluates active triggers for a single emulated frame (must also run during fast-forward).
     void doFrame();
@@ -95,6 +97,7 @@ public:
     void reset();
     void unloadGame();
 
+    bool isMemoryReady() const;
     RetroAchievementsStatus status() const;
 
     // Marks an external bridge/stream achievement key as seen so native & remote overlays never double-pop.

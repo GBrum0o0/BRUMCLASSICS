@@ -162,28 +162,29 @@ struct RetroAchievementsAccountView: View {
 
     var body: some View {
         Form {
-            Section("Conta RetroAchievements") {
-                Text(savedAccount.map { "Conta conectada · \($0)" } ?? "Nenhuma conta configurada")
+            Section("Login RetroAchievements (Popups no jogo)") {
+                if runtimeTokenActive, let savedAccount {
+                    Text("Sessão ativa · \(savedAccount) (Softcore · popups habilitados)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(BrumTheme.primary)
+                } else if let savedAccount {
+                    Text("Popups no jogo desativados (\(savedAccount)): apenas Web API Key salva. Entre com sua senha abaixo para ativar popups em tempo real.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else {
+                    Text("Entre para ativar popups de conquista e identificação automática")
+                        .font(.caption)
+                        .foregroundStyle(BrumTheme.muted)
+                }
                 TextField("Usuário RetroAchievements", text: $username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("gaming-mode-ra-username")
-                SecureField("Web API Key", text: $key)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .accessibilityIdentifier("gaming-mode-ra-key")
-                Link("Obter minha Web API Key", destination: URL(string: "https://retroachievements.org/settings")!)
-                Button("Salvar conta") { saveAPIKey() }
-                Text("A chave permite consultar catálogo e conquistas sem exigir nova configuração ao reorganizar o aplicativo.")
-                    .font(.caption).foregroundStyle(BrumTheme.muted)
-            }
-
-            Section("Sessão no BRUM Core (Softcore)") {
                 SecureField("Senha RetroAchievements (não armazenada)", text: $runtimePassword)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 HStack {
-                    Button(authenticating ? "Autenticando…" : (runtimeTokenActive ? "Renovar token do runtime" : "Entrar para conquistas no jogo")) {
+                    Button(authenticating ? "Autenticando…" : (runtimeTokenActive ? "Renovar sessão no jogo" : "Entrar e ativar conquistas no jogo")) {
                         let pass = runtimePassword
                         runtimePassword = ""
                         authenticating = true
@@ -191,8 +192,10 @@ struct RetroAchievementsAccountView: View {
                             defer { authenticating = false }
                             do {
                                 try await pocket.authenticateRuntime(username: username, password: pass)
+                                savedAccount = pocket.credentials?.username
                                 runtimeTokenActive = true
-                                feedback = "Token de sessão RetroAchievements salvo com segurança no Keychain."
+                                feedback = "Sessão RetroAchievements ativa! Popups no jogo habilitados (Softcore)."
+                                await pocket.sync(launcher: store, force: true)
                             } catch {
                                 feedback = error.localizedDescription
                             }
@@ -200,18 +203,35 @@ struct RetroAchievementsAccountView: View {
                     }
                     .disabled(authenticating)
                     if runtimeTokenActive {
-                        Button("Desconectar token", role: .destructive) {
+                        Button("Desconectar", role: .destructive) {
                             try? pocket.clearRuntimeToken()
                             runtimeTokenActive = false
                             feedback = "Token do runtime removido do Keychain."
                         }
                     }
                 }
-                Text("Status runtime: \(runtimeTokenActive ? "token ativo (Softcore)" : "não autenticado").")
-                    .font(.caption).foregroundStyle(BrumTheme.muted)
             }
 
-            Section("Sincronização da conta") {
+            Section("Web API Key (opcional · datas e catálogo extra)") {
+                SecureField("Web API Key", text: $key)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("gaming-mode-ra-key")
+                Button("Salvar Web API Key") { saveAPIKey() }
+                Link("Obter minha Web API Key", destination: URL(string: "https://retroachievements.org/settings")!)
+            }
+
+            Section("Sincronização e prévia do popup") {
+                Button("Testar popup de conquista (design BRUM)") {
+                    BrumAchievementOverlayCoordinator.shared.enqueuePreview(
+                        BrumAchievementOverlayPayload(
+                            eyebrow: "CONQUISTA DESBLOQUEADA",
+                            title: "Mestre do BRUMCLASSICS+",
+                            description: "Prévia do overlay oficial de conquistas no iPhone.",
+                            points: 25
+                        )
+                    )
+                }
                 Button("Atualizar horas e conquistas") {
                     Task { await pocket.sync(launcher: store, force: true) }
                 }
