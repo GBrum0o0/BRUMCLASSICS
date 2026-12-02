@@ -70,22 +70,24 @@ revisão fixada do núcleo; controle físico mantém analógico esquerdo e direi
 Alternar pad, pausar ou encerrar libera os eixos para evitar movimento preso.
 Ainda é necessário validar sensibilidade e ergonomia em aparelho.
 
-## Situação por sistema
+## Situação por sistema (promoção iOS `0.45.0` build `78`)
 
-| Sistema | Backend | Situação nesta etapa |
+A partir de `0.45.0` (build `78`), todos os 18 núcleos `arm64` listados abaixo estão ativos em `CoreRegistry.all` no pacote padrão iOS (`BRUMCLASSICS+`), com `CoreRegistry.experimental` vazio e apenas PS2 (`Play!`) mantido como candidato não empacotado no iOS por dependência de JIT. O build e a validação estrutural confirmam compilação `arm64`, licenciamento, assets e testes de interface/roteamento; jogabilidade real, áudio e FPS em aparelho físico sem JIT continuam dependentes de teste no iPhone do usuário.
+
+| Sistema | Backend | Situação no iOS `0.45.0` (build `78`) |
 |---|---|---|
-| GB/GBC/GBA, NES e demais núcleos anteriores | mGBA, Nestopia, Geolith, Gearsystem, PCE Fast, bsnes, WonderSwan | Mantidos na lista ativa e no empacotamento anterior; regressão em aparelho pendente |
-| DS | SkyEmu | Conectado ao Screen Manager; testes de geometria/toque passaram; teste de jogo no iPhone pendente |
-| N64 | Mupen64Plus-Next | Empacotado apenas no IPA experimental build 42 com GLES/HLE sem dynarec e controle analógico; teste em aparelho pendente |
-| PS1 | Beetle PSX | Empacotado apenas no IPA experimental com BIOS do usuário; teste em aparelho pendente |
-| Saturn | Beetle Saturn | Empacotado apenas no IPA experimental build 37; desempenho, BIOS do usuário e teste em aparelho pendentes |
-| Atari 2600 | Stella2014 | Empacotado apenas no IPA experimental; teste em aparelho pendente |
-| PSP / Dreamcast | PPSSPP / Flycast | Empacotados em IPA experimental arm64 com analógico e botões próprios; ainda sem comprovação de execução/áudio em aparelho |
-| 3DS | Azahar | Renderer de software/interpreter compilado arm64, sem chaves embutidas; empacotado no IPA experimental build 45. Execução, áudio, controles e desempenho em aparelho pendentes |
-| GameCube | Dolphin | Empacotado no IPA experimental build 44, com assets `Sys`, GLES 3.0 e interpretador sem JIT; execução e desempenho em aparelho pendentes |
-| PS2 | Play! | Descriptor preparado reaproveitando revisão Android; adapter/renderização e execução sem JIT iOS não validados |
-| Mega Drive, Sega CD/32X | BlastEm | Revisão GPL-3.0+ e mapeamento de BIOS/botões empacotados no IPA experimental build 42; jogos em aparelho pendentes |
-| Arcade genérico | MAME 2016 | Empacotado no IPA experimental build 44, com auditoria inicial de avisos e correções para geometria e limite do caminho; compatibilidade de ROM sets, execução, áudio e desempenho em iPhone pendentes |
+| GB/GBC/GBA, NES e demais núcleos anteriores | mGBA, Nestopia, Geolith, Gearsystem, PCE Fast, bsnes, WonderSwan, SkyEmu | Ativos em `CoreRegistry.all` e empacotados `arm64`. |
+| PSP | PPSSPP | Ativo em `CoreRegistry.all` sem JIT (`IR jit`) com assets `CoreAssets/PPSSPP`. |
+| N64 | Mupen64Plus-Next | Promovido para `CoreRegistry.all` (build `78`) com GLideN64/HLE, `cached_interpreter` sem dynarec (`WITH_DYNAREC=`) e stick analógico; validação física pendente. |
+| PS1 | Beetle PSX | Promovido para `CoreRegistry.all` (build `78`) com BIOS do usuário (`scph5500/5501/5502.bin`); validação física pendente. |
+| Saturn | Beetle Saturn | Promovido para `CoreRegistry.all` (build `78`) com BIOS do usuário (`sega_101.bin`/`mpr-17933.bin`); desempenho físico pendente. |
+| Atari 2600 | Stella 2014 | Promovido para `CoreRegistry.all` (build `78`); validação física pendente. |
+| Mega Drive, Sega CD/32X | BlastEm | Promovido para `CoreRegistry.all` (build `78`), revisão GPL-3.0+ sem JIT e BIOS do usuário para Sega CD/32X; jogos em aparelho pendentes. |
+| Dreamcast | Flycast | Promovido para `CoreRegistry.all` (build `78`) compilado com `-DTARGET_NO_REC=1` + `ios/patches/flycast-ios-no-rec.patch` (interpretador puro sem JIT); desempenho/áudio em aparelho pendentes. |
+| 3DS | Azahar (Software) | Promovido para `CoreRegistry.all` (build `78`) sem JIT e sem chaves embutidas (`Saves/3ds/Azahar/sysdata`); desempenho/toque em aparelho pendentes. |
+| GameCube | Dolphin | Promovido para `CoreRegistry.all` (build `78`) com `CachedInterpreter` (`dolphin_cpu_core=5`), `dolphin_dsp_jit=disabled`, GLES 3.0, assets `Sys` e paridade anti-ghosting (`>1x`); desempenho físico pendente. |
+| Arcade genérico | MAME 2016 | Promovido para `CoreRegistry.all` (build `78`) com avisos de terceiros; compatibilidade de ROM sets, áudio e FPS em aparelho pendentes. |
+| PS2 | Play! | Permanece em `CoreRegistry.candidates` (Android experimental apenas; fora do iOS por exigir JIT). |
 
 ## Registro de problemas e alternativas
 

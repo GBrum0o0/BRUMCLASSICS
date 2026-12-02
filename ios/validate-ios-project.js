@@ -41,7 +41,16 @@ const required = [
   '../shared/brum-core/pokedex_tests.cpp',
   'ios-update.json'
 ];
-required.push('prepare_ppsspp_assets.py', 'licenses/PPSSPP-FONTS.txt');
+required.push(
+  'prepare_ppsspp_assets.py',
+  'licenses/PPSSPP-FONTS.txt',
+  'build-heavy-experimental.sh',
+  'build-arcade-experimental.sh',
+  'patches/flycast-ios-no-rec.patch',
+  'patches/mupen64-ios-libpng.patch',
+  'patches/dolphin-generic-memtools.patch',
+  'patches/mame2016-ios-host-safety.patch'
+);
 
 for (const relative of required) {
   if (!fs.existsSync(path.join(root, relative))) throw new Error(`Arquivo obrigatório ausente: ${relative}`);
@@ -154,8 +163,28 @@ const publishedUpdateManifest = JSON.parse(fs.readFileSync(path.join(root, '..',
 const workflow = fs.readFileSync(path.join(root, '..', '.github', 'workflows', 'build-ios-personal.yml'), 'utf8');
 const pspStep = workflow.match(/      - name: Compilar núcleo integrado PPSSPP sem JIT[\s\S]*?(?=\n      - name:)/)?.[0];
 if (!pspStep || !pspStep.includes('bash build-heavy-experimental.sh ppsspp "$APP"') || pspStep.includes('if:')) throw new Error('PPSSPP precisa ser compilado no pacote normal.');
+const promotedSteps = [
+  ['Compilar núcleo integrado Mupen64Plus-Next sem JIT', ['12edd2c74a517ff86dfa8cfc71ad75e4c10486d5', 'mupen64plus_next_libretro_ios.dylib', 'Mupen64Plus-Next-LICENSE.txt']],
+  ['Compilar núcleo integrado Beetle PSX', ['5ec9909f2654fb2041315a13fac0b704c5065c0e', 'mednafen_psx_libretro_ios.dylib', 'Beetle-PSX-LICENSE.txt']],
+  ['Compilar núcleo integrado Beetle Saturn', ['65f05fa66f83e65e33be83aa433d883b4fd9509a', 'mednafen_saturn_libretro_ios.dylib', 'Beetle-Saturn-LICENSE.txt']],
+  ['Compilar núcleo integrado Stella 2014', ['7d1361e407e63f29e52892655069e5fb4096e691', 'stella2014_libretro_ios.dylib', 'Stella2014-LICENSE.txt']],
+  ['Compilar núcleo integrado BlastEm', ['1e0de94dc7e669c0925a22c0fccf6cdc837af0a0', 'blastem_libretro_ios.dylib', 'BlastEm-LICENSE.txt']],
+  ['Compilar núcleo integrado Flycast sem JIT', ['bash build-heavy-experimental.sh flycast "$APP"']],
+  ['Compilar núcleo integrado Dolphin sem JIT', ['bash build-heavy-experimental.sh dolphin "$APP"']],
+  ['Compilar núcleo integrado Azahar (Software) sem JIT', ['bash build-heavy-experimental.sh azahar "$APP"']],
+  ['Compilar núcleo integrado MAME 2016', ['bash build-arcade-experimental.sh "$APP"']]
+];
+for (const [stepName, markers] of promotedSteps) {
+  const escaped = stepName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const block = workflow.match(new RegExp(`      - name: ${escaped}[\\s\\S]*?(?=\\n      - name:)`))?.[0];
+  if (!block || block.includes('\n        if:')) throw new Error(`Etapa ${stepName} precisa estar ativa no pacote normal.`);
+  for (const marker of markers) {
+    if (!block.includes(marker)) throw new Error(`Etapa ${stepName} incompleta: ${marker}`);
+  }
+}
 const pspBuild = fs.readFileSync(path.join(root, 'build-heavy-experimental.sh'), 'utf8');
 if (!pspBuild.includes('COMMIT=7b4ddb426bbe9e287bb7f19b0cfaebb4ea0d41d8') || !pspBuild.includes('prepare_ppsspp_assets.py')) throw new Error('Build ou assets reproduzíveis do PPSSPP ausentes.');
+if (!pspBuild.includes('flycast-ios-no-rec.patch') || !pspBuild.includes('-DTARGET_NO_REC=1')) throw new Error('Build sem JIT do Flycast precisa de TARGET_NO_REC=1 e flycast-ios-no-rec.patch.');
 if (!workflow.includes('ios/build/BRUMCLASSICS-MOVEL-IOS-*.ipa')) throw new Error('Upload do IPA não pode ficar preso a uma versão antiga.');
 for (const marker of ['CORE_COMMIT="7a12d6d4b9acb14c0ae62c9166b6a2f3d08007f6"', 'mgba_libretro_ios.dylib', '-DCMAKE_SYSTEM_NAME=iOS', '--target mgba_libretro']) {
   if (!workflow.includes(marker)) throw new Error(`Build reproduzível do core mGBA incompleto: ${marker}`);

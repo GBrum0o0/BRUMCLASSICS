@@ -45,9 +45,11 @@ class PackageValidationTests(unittest.TestCase):
                 info["CFBundleDisplayName"] = display_name
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr(root + "Info.plist", plistlib.dumps(info))
-            if include_pokeapi_license and int(info["CFBundleVersion"]) >= 59:
+            build_int = int(info["CFBundleVersion"])
+            all_backends = experimental is False and build_int >= 78
+            if include_pokeapi_license and build_int >= 59:
                 archive.writestr(root + "PokeAPI-LICENSE.txt", "BSD-3-Clause PokeAPI license fixture " * 80)
-            if experimental is False and int(release_build) >= 55:
+            if (experimental is False and build_int >= 55) or (experimental is True and build_int >= 39):
                 if include_ppsspp:
                     entry = zipfile.ZipInfo(root + "Frameworks/ppsspp_libretro_ios.dylib")
                     entry.create_system = 3
@@ -58,31 +60,28 @@ class PackageValidationTests(unittest.TestCase):
                 if include_ppsspp_assets:
                     for asset in ("flash0/font/ltn0.pgf", "ppge_atlas.zim", "lang/en_US.ini"):
                         archive.writestr(root + "Frameworks/CoreAssets/PPSSPP/" + asset, "asset fixture")
-                if include_ppsspp_notices:
+                if include_ppsspp_notices and build_int >= 55:
                     archive.writestr(root + "Frameworks/PPSSPP-THIRD-PARTY.txt", "third party fixture")
-            if (experimental is False and int(release_build) >= 57) or (experimental is True and int(experimental_build) >= 57):
-                if include_rcheevos_license:
-                    archive.writestr(root + "Frameworks/rcheevos-LICENSE.txt", "MIT rcheevos license " * 80)
-            if experimental is True:
+            if build_int >= 57 and include_rcheevos_license:
+                archive.writestr(root + "Frameworks/rcheevos-LICENSE.txt", "MIT rcheevos license " * 80)
+            if experimental is True or all_backends:
                 candidates = [
-                    (include_n64, "mupen64plus_next_libretro_ios.dylib", "Mupen64Plus-Next-LICENSE.txt"),
                     (include_psx, "mednafen_psx_libretro_ios.dylib", "Beetle-PSX-LICENSE.txt"),
-                    (include_saturn, "mednafen_saturn_libretro_ios.dylib", "Beetle-Saturn-LICENSE.txt"),
                     (include_stella, "stella2014_libretro_ios.dylib", "Stella2014-LICENSE.txt"),
                 ]
-                if int(experimental_build) >= 39:
+                if (experimental is True and build_int >= 37) or all_backends:
                     candidates += [
-                        (include_ppsspp, "ppsspp_libretro_ios.dylib", "PPSSPP-LICENSE.txt"),
-                        (include_flycast, "flycast_libretro_ios.dylib", "Flycast-LICENSE.txt"),
+                        (include_n64, "mupen64plus_next_libretro_ios.dylib", "Mupen64Plus-Next-LICENSE.txt"),
+                        (include_saturn, "mednafen_saturn_libretro_ios.dylib", "Beetle-Saturn-LICENSE.txt"),
                     ]
-                    if include_ppsspp_assets:
-                        archive.writestr(root + "Frameworks/CoreAssets/PPSSPP/lang/en_US.ini", "language fixture")
-                if int(experimental_build) >= 40:
+                if (experimental is True and build_int >= 39) or all_backends:
+                    candidates.append((include_flycast, "flycast_libretro_ios.dylib", "Flycast-LICENSE.txt"))
+                if (experimental is True and build_int >= 40) or all_backends:
                     candidates.append((include_blastem, "blastem_libretro_ios.dylib", "BlastEm-LICENSE.txt"))
                     if include_blastem_vendor_licenses:
                         for notice in ["BlastEm-libchdr-LICENSE.txt", "BlastEm-LZMA-LICENSE.txt", "BlastEm-zlib-LICENSE.txt"]:
                             archive.writestr(root + "Frameworks/" + notice, "license fixture")
-                if int(experimental_build) >= 44:
+                if (experimental is True and build_int >= 44) or all_backends:
                     candidates += [
                         (include_mame, "mamearcade2016_libretro_ios.dylib", "MAME2016-LICENSE.md"),
                         (include_dolphin, "dolphin_libretro_ios.dylib", "Dolphin-LICENSE.txt"),
@@ -96,7 +95,7 @@ class PackageValidationTests(unittest.TestCase):
                                        "MAME2016-LZMA-NOTICE.txt", "Dolphin-COPYING.txt",
                                        "Dolphin-BSD-3-Clause.txt", "Dolphin-CC0-1.0.txt", "Dolphin-MIT.txt"):
                             archive.writestr(root + "Frameworks/" + notice, "license fixture")
-                if int(experimental_build) >= 45:
+                if (experimental is True and build_int >= 45) or all_backends:
                     candidates.append((include_azahar, "azahar_libretro_ios.dylib", "Azahar-LICENSE.txt"))
                 for enabled, filename, license_name in candidates:
                     if enabled:
@@ -169,6 +168,29 @@ class PackageValidationTests(unittest.TestCase):
                 validate_ipa(self.fixture(folder, release_build="59", include_pokeapi_license=False))
         with tempfile.TemporaryDirectory() as folder:
             validate_ipa(self.fixture(folder, release_build="59"))
+
+    def test_all_18_cores_normal_release_build_78_requires_cores_assets_and_notices(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = validate_ipa(self.fixture(folder, release_build="78"))
+            self.assertFalse(result["experimentalBackends"])
+            self.assertEqual(len(result["integratedCores"]), 18)
+            for option in [
+                "include_n64", "include_psx", "include_saturn", "include_stella",
+                "include_blastem", "include_flycast", "include_mame", "include_dolphin", "include_azahar",
+            ]:
+                with self.subTest(option=option), self.assertRaisesRegex(ValueError, "core is absent"):
+                    validate_ipa(self.fixture(folder, release_build="78", **{option: False}))
+            for option, message in (
+                ("include_blastem_vendor_licenses", "BlastEm-libchdr-LICENSE.txt is absent"),
+                ("include_dolphin_assets", "Dolphin core assets are absent"),
+                ("include_arcade_gc_notices", "MAME2016-THIRD-PARTY.md is absent"),
+                ("candidate_licenses", "license is absent"),
+                ("include_ppsspp_assets", "PPSSPP core asset"),
+            ):
+                with self.subTest(option=option), self.assertRaisesRegex(ValueError, message):
+                    validate_ipa(self.fixture(folder, release_build="78", **{option: False}))
+            with self.assertRaisesRegex(ValueError, "arm64"):
+                validate_ipa(self.fixture(folder, release_build="78", candidate_cpu=0x01000007))
 
     def test_valid_package(self):
         with tempfile.TemporaryDirectory() as folder:

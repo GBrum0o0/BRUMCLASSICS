@@ -1126,6 +1126,13 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
     _variables[@"citra_resolution_factor"] = @"1";
     _variables[@"citra_enable_touch_touchscreen"] = @"enabled";
     _variables[@"citra_enable_mouse_touchscreen"] = @"disabled";
+    _variables[@"mupen64plus-cpucore"] = @"cached_interpreter";
+    _variables[@"mupen64plus-rdp-plugin"] = @"gliden64";
+    _variables[@"mupen64plus-rsp-plugin"] = @"hle";
+    _variables[@"dolphin_cpu_core"] = @"5";
+    _variables[@"dolphin_dsp_hle"] = @"enabled";
+    _variables[@"dolphin_dsp_jit"] = @"disabled";
+    _variables[@"dolphin_renderer"] = @"Hardware";
     // Keep the pinned WonderSwan X/Y cursor mapping stable for its two
     // separate virtual directional clusters.
     _variables[@"wswan_rotate_keymap"] = @"disabled";
@@ -1409,28 +1416,50 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
     _hardwareContext = nil;
 }
 
+static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
+    if (!raw.length) return 0;
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"(\\d+)\\s*[xX]\\s*(\\d+)" options:0 error:nil];
+    NSTextCheckingResult *match = [regex firstMatchInString:raw options:0 range:NSMakeRange(0, raw.length)];
+    if (!match || match.numberOfRanges < 3) return 0;
+    NSInteger w = [[raw substringWithRange:[match rangeAtIndex:1]] integerValue];
+    NSInteger h = [[raw substringWithRange:[match rangeAtIndex:2]] integerValue];
+    return MAX(w, h);
+}
+
 - (void)applyInitialCoreVariablesAndSurfaceSize {
     if (_initialCoreVariables.count > 0) {
         for (NSString *key in _initialCoreVariables) {
             NSString *val = _initialCoreVariables[key];
             if (key.length && val.length) {
                 _variables[key] = val;
-                if ([key hasPrefix:@"ppsspp_"]) {
-                    [_diagnostics recordMessage:[NSString stringWithFormat:@"Variável PSP %@=%@", key, val] level:1];
+                if ([key hasPrefix:@"ppsspp_"] ||
+                    [key hasPrefix:@"mupen64plus-"] ||
+                    [key hasPrefix:@"reicast_"] ||
+                    [key hasPrefix:@"flycast_"] ||
+                    [key hasPrefix:@"dolphin_"] ||
+                    [key hasPrefix:@"citra_"] ||
+                    [key hasPrefix:@"beetle_psx_"]) {
+                    [_diagnostics recordMessage:[NSString stringWithFormat:@"Variável 3D %@=%@", key, val] level:1];
                 }
             }
         }
     }
-    NSString *pspRes = _variables[@"ppsspp_internal_resolution"];
-    if (pspRes.length) {
-        NSArray<NSString *> *parts = [pspRes componentsSeparatedByString:@"x"];
-        if (parts.count == 2) {
-            NSInteger w = MAX(parts[0].integerValue, parts[1].integerValue);
-            if (w > 1024 && _hardwareSurfaceSize < 2048) _hardwareSurfaceSize = 2048;
-        }
+    NSInteger maxRequiredDimension = 0;
+    for (NSString *key in @[@"ppsspp_internal_resolution", @"reicast_internal_resolution", @"flycast_internal_resolution", @"mupen64plus-43screensize", @"dolphin_efb_scale"]) {
+        maxRequiredDimension = MAX(maxRequiredDimension, BrumMaxDimensionFromResolutionString(_variables[key]));
     }
-    NSString *citraFactor = _variables[@"citra_resolution_factor"];
-    if (citraFactor.integerValue > 2 && _hardwareSurfaceSize < 2048) {
+    NSInteger dolphinScale = [_variables[@"dolphin_efb_scale"] integerValue];
+    if (dolphinScale > 1) maxRequiredDimension = MAX(maxRequiredDimension, 640 * dolphinScale);
+    NSInteger psxScale = MAX([_variables[@"beetle_psx_hw_internal_resolution"] integerValue],
+                             [_variables[@"beetle_psx_internal_resolution"] integerValue]);
+    if (psxScale > 1) maxRequiredDimension = MAX(maxRequiredDimension, 640 * psxScale);
+    NSInteger citraFactor = [_variables[@"citra_resolution_factor"] integerValue];
+    if (citraFactor > 2 && _hardwareSurfaceSize < 2048) {
+        _hardwareSurfaceSize = 2048;
+    }
+    if (maxRequiredDimension > 2048 && _hardwareSurfaceSize < 4096) {
+        _hardwareSurfaceSize = 4096;
+    } else if (maxRequiredDimension > 1024 && _hardwareSurfaceSize < 2048) {
         _hardwareSurfaceSize = 2048;
     }
 }

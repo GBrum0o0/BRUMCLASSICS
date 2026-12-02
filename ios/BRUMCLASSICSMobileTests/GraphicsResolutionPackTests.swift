@@ -82,5 +82,30 @@ final class GraphicsResolutionPackTests: XCTestCase {
         let legacyEnhJSON = #"{"anisotropicFiltering":"4x","textureScalingLevel":"1","textureScalingType":"xbrz","textureDeposterize":"auto","textureFiltering":"auto"}"#.data(using: .utf8)!
         let decodedLegacy = try JSONDecoder().decode(PspGraphicsEnhancements.self, from: legacyEnhJSON)
         XCTAssertEqual(decodedLegacy.lowerResolutionForEffects, "auto")
+
+        let ps1Enhanced = pack.resolve(systemID: "psx", settings: GraphicsResolutionSettings(profile: .enhanced), hardwareTier: .high)
+        XCTAssertEqual(ps1Enhanced.coreVariables["beetle_psx_internal_resolution"], "2x")
+
+        let n64Auto = pack.resolve(systemID: "n64", settings: GraphicsResolutionSettings(profile: .automatic), hardwareTier: .high)
+        XCTAssertEqual(n64Auto.internalMultiplier, 2)
+        XCTAssertEqual(n64Auto.coreVariables["mupen64plus-43screensize"], "640x480")
+
+        let dcAuto = pack.resolve(systemID: "dreamcast", settings: GraphicsResolutionSettings(profile: .automatic), hardwareTier: .high)
+        XCTAssertEqual(dcAuto.internalMultiplier, 2)
+        XCTAssertEqual(dcAuto.coreVariables["reicast_internal_resolution"], "1280x960")
+
+        let threeDSCustom = pack.resolve(systemID: "3ds", settings: GraphicsResolutionSettings(profile: .custom, globalMultiplier: 2), hardwareTier: .high)
+        XCTAssertEqual(threeDSCustom.coreVariables["citra_resolution_factor"], "2")
+
+        let gcEnhanced = pack.resolve(systemID: "gamecube", settings: GraphicsResolutionSettings(profile: .enhanced), hardwareTier: .high)
+        XCTAssertEqual(gcEnhanced.internalMultiplier, 2)
+        XCTAssertEqual(gcEnhanced.coreVariables["dolphin_efb_scale"], "2")
+        XCTAssertEqual(gcEnhanced.coreVariables["dolphin_efb_scaled_copy"], "enabled")
+        XCTAssertEqual(gcEnhanced.coreVariables["dolphin_disable_copy_filter"], "enabled")
+
+        let gcOrig = pack.resolve(systemID: "gamecube", settings: GraphicsResolutionSettings(profile: .original), hardwareTier: .high)
+        XCTAssertEqual(gcOrig.coreVariables["dolphin_efb_scale"], "1")
+        XCTAssertEqual(gcOrig.coreVariables["dolphin_efb_scaled_copy"], "disabled")
+        XCTAssertEqual(gcOrig.coreVariables["dolphin_disable_copy_filter"], "disabled")
     }
 }

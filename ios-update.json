@@ -1,11 +1,11 @@
 {
-  "version": "0.44.0",
-  "build": 77,
+  "version": "0.45.0",
+  "build": 78,
   "minimumIos": "16.0",
-  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.44.0",
+  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.45.0",
   "notes": [
-    "PSP: nova opção anti-ghosting (ppsspp_lower_resolution_for_effects no PPSSPP 7b4ddb42) configurável e ativa em Balanceado por padrão acima de 1x para evitar efeito duplo em resoluções internas altas.",
-    "Conexão com o PC mais rápida: corrida paralela de /v1/health com TLS pinning, persistência do último host funcional, cache/ETag 304, pós-sincronização em segundo plano, NWPathMonitor e deduplicação de eventos.",
-    "Acompanha o Launcher PC 2.1.52 com melhorias anti-ghosting, bridge LAN mais rápida e persistência segura da conta Apple no Brum iOS Bridge."
+    "BRUM Core iOS expandido para 18 núcleos arm64 (24 sistemas): agora inclui Nintendo 64 (Mupen64Plus-Next), PlayStation 1 (Beetle PSX), Sega Saturn (Beetle Saturn), Mega Drive / Sega CD / Sega 32X (BlastEm), Dreamcast (Flycast), Atari 2600 (Stella 2014), Arcade (MAME 2016), Nintendo 3DS (Azahar Software) e GameCube (Dolphin) diretamente na build padrão sem JIT.",
+    "Flycast compilado com TARGET_NO_REC=1 (interpretador puro sem necessidade de JIT), Dolphin com Cached Interpreter sem DSP JIT e correções anti-ghosting em escala interna (>1x), além de superfície OpenGL ES escalável até 4096 px.",
+    "BIOS/chaves legais de Sega CD, Sega 32X, PS1, Saturn, Dreamcast e Nintendo 3DS continuam sob responsabilidade do usuário e nunca são distribuídas no IPA."
   ]
 }

@@ -1027,7 +1027,7 @@ enum DirectSaveSyncOutcome: Sendable {
         }
         if IntegratedEmulatorSupport.system(for: rom) == .nintendo3DS,
            !IntegratedEmulatorSupport.supports(rom) {
-            message = "Arquivo 3DS reconhecido, mas o Azahar não está instalado nesta versão. Nenhuma importação para o RetroArch foi iniciada. Confira a build experimental do BRUM Core."
+            message = "Arquivo 3DS reconhecido, mas o núcleo Azahar não está presente nesta instalação. Reinstale o IPA completo do BRUMCLASSICS+. Nenhuma importação para o RetroArch foi iniciada."
             return
         }
         guard var record = games.first(where: { $0.filename.caseInsensitiveCompare(rom.filename) == .orderedSame }) else {

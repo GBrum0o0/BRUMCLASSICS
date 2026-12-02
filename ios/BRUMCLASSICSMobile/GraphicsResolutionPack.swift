@@ -210,9 +210,9 @@ public final class GraphicsResolutionPack {
         entry3D("3do", "3DO", "4:3", maxMultiplier: 2, heavy: false),
         entry3D("jaguar", "Atari Jaguar", "4:3", maxMultiplier: 1, heavy: false),
         entry3D("ps1", "PlayStation 1", "4:3", maxMultiplier: 4, heavy: false),
-        entry3D("n64", "Nintendo 64", "4:3", maxMultiplier: 4, heavy: false),
+        entry3D("n64", "Nintendo 64", "4:3", maxMultiplier: 4, heavy: true),
         entry3D("saturn", "Sega Saturn", "4:3", maxMultiplier: 3, heavy: true),
-        entry3D("dreamcast", "Dreamcast", "4:3", maxMultiplier: 4, heavy: false),
+        entry3D("dreamcast", "Dreamcast", "4:3", maxMultiplier: 4, heavy: true),
         entry3D("nds", "Nintendo DS", "4:3 (Dual)", handheld: true, maxMultiplier: 4, heavy: false),
         entry3D("psp", "PlayStation Portable (PSP)", "16:9", handheld: true, maxMultiplier: 3, heavy: true),
         entry3D("n3ds", "Nintendo 3DS", "5:3 / 4:3", handheld: true, maxMultiplier: 3, heavy: true),
@@ -447,7 +447,7 @@ public final class GraphicsResolutionPack {
             return vars
         case "n3ds":
             return [
-                "citra_resolution_factor": "\(m)x Native",
+                "citra_resolution_factor": "\(m)",
                 "citra2018_resolution_factor": "\(m)x Native"
             ]
         case "nds":
@@ -457,6 +457,7 @@ public final class GraphicsResolutionPack {
             ]
         case "ps1":
             return [
+                "beetle_psx_internal_resolution": m == 1 ? "1x(native)" : (m >= 4 ? "4x" : "2x"),
                 "beetle_psx_hw_internal_resolution": "\(m)x",
                 "swanstation_GPU_ResolutionScale": "\(m)x",
                 "pcsx_rearmed_neon_enhancement_enable": m >= 2 ? "enabled" : "disabled"
@@ -477,7 +478,11 @@ public final class GraphicsResolutionPack {
                 "kronos_resolution_mode": m == 1 ? "original" : "\(m)x"
             ]
         case "gamecube", "wii":
-            return ["dolphin_efb_scale": "\(m)x (\(640 * m)x\(528 * m))"]
+            return [
+                "dolphin_efb_scale": "\(m)",
+                "dolphin_efb_scaled_copy": m > 1 ? "enabled" : "disabled",
+                "dolphin_disable_copy_filter": m > 1 ? "enabled" : "disabled"
+            ]
         default:
             return [:]
         }

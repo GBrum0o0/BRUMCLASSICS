@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build pinned heavy cores in the same job as the IPA. PPSSPP is included in
-# the normal package; the other cores remain experimental. Package inclusion
-# is not gameplay/device acceptance. Never reuse an expiring CI artifact.
+# Build pinned heavy cores in the same job as the IPA (all compiled without JIT
+# for standard sideloaded iOS). Package inclusion is not gameplay/device
+# acceptance. Never reuse an expiring CI artifact.
 if [ "$#" -ne 2 ]; then
   echo "usage: $0 <ppsspp|flycast|dolphin|azahar> <app-directory>" >&2
   exit 2
@@ -79,9 +79,11 @@ case "$CORE" in
       '-DOPENGL_LIBRARIES=-framework OpenGLES'
     ;;
   flycast)
+    git -C "$SOURCE" apply --unidiff-zero "$SCRIPT_DIR/patches/flycast-ios-no-rec.patch"
     cmake -S "$SOURCE" -B "$BUILD" "${COMMON_FLAGS[@]}" \
       -DIOS=ON -DLIBRETRO=ON -DUSE_VULKAN=OFF \
-      -DCMAKE_C_FLAGS=-DIOS=1 -DCMAKE_CXX_FLAGS=-DIOS=1 \
+      '-DCMAKE_C_FLAGS=-DIOS=1 -DTARGET_NO_REC=1' \
+      '-DCMAKE_CXX_FLAGS=-DIOS=1 -DTARGET_NO_REC=1' \
       -DUSE_HOST_LIBZIP=OFF -DUSE_HOST_GLSLANG=OFF -DENABLE_CTEST=OFF
     ;;
   dolphin)

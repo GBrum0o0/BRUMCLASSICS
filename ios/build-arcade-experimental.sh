@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Build the exact GPLv2-or-later MAME revision proven by the isolated arm64
-# probe. This is only called for the unsigned experimental iPhone IPA.
+# probe for the unsigned iPhone IPA.
 if [ "$#" -ne 1 ]; then
   echo "usage: $0 <app-directory>" >&2
   exit 2

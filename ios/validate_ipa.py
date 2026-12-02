@@ -55,41 +55,46 @@ def validate_ipa(path, expected_version=None):
         if not isinstance(experimental, bool):
             raise ValueError("Invalid experimental backend flag")
         build_number = info.get("CFBundleVersion", "")
-        if experimental and (not isinstance(build_number, str) or not build_number.isdecimal() or int(build_number) < 36):
+        build_int = int(build_number) if isinstance(build_number, str) and build_number.isdecimal() else 0
+        if experimental and build_int < 36:
             raise ValueError("Invalid experimental build number")
-        expanded_experimental = experimental and int(build_number) >= 37
-        heavy_experimental = experimental and int(build_number) >= 39
-        psp_release = isinstance(build_number, str) and build_number.isdecimal() and int(build_number) >= 55
-        rcheevos_release = isinstance(build_number, str) and build_number.isdecimal() and int(build_number) >= 57
-        if psp_release:
+        all_backends_release = build_int >= 78
+        expanded_experimental = experimental and build_int >= 37
+        heavy_experimental = experimental and build_int >= 39
+        psp_release = build_int >= 55
+        rcheevos_release = build_int >= 57
+        if psp_release or heavy_experimental:
             integrated_cores["PPSSPP"] = root + "Frameworks/ppsspp_libretro_ios.dylib"
-        sega_experimental = experimental and int(build_number) >= 40
-        arcade_gc_experimental = experimental and int(build_number) >= 44
-        azahar_experimental = experimental and int(build_number) >= 45
-        sideload_diagnostic = experimental and int(build_number) >= 46
-        if experimental:
+        sega_experimental = experimental and build_int >= 40
+        arcade_gc_experimental = experimental and build_int >= 44
+        azahar_experimental = experimental and build_int >= 45
+        sideload_diagnostic = experimental and build_int >= 46
+        include_psx_stella = experimental or all_backends_release
+        include_n64_saturn = expanded_experimental or all_backends_release
+        include_flycast = heavy_experimental or all_backends_release
+        include_blastem = sega_experimental or all_backends_release
+        include_arcade_gc = arcade_gc_experimental or all_backends_release
+        include_azahar = azahar_experimental or all_backends_release
+        if include_psx_stella:
             integrated_cores.update({
                 "Beetle PSX": root + "Frameworks/mednafen_psx_libretro_ios.dylib",
                 "Stella2014": root + "Frameworks/stella2014_libretro_ios.dylib",
             })
-        if expanded_experimental:
+        if include_n64_saturn:
             integrated_cores.update({
                 "Mupen64Plus-Next": root + "Frameworks/mupen64plus_next_libretro_ios.dylib",
                 "Beetle Saturn": root + "Frameworks/mednafen_saturn_libretro_ios.dylib",
             })
-        if heavy_experimental:
-            integrated_cores.update({
-                "PPSSPP": root + "Frameworks/ppsspp_libretro_ios.dylib",
-                "Flycast": root + "Frameworks/flycast_libretro_ios.dylib",
-            })
-        if sega_experimental:
+        if include_flycast:
+            integrated_cores["Flycast"] = root + "Frameworks/flycast_libretro_ios.dylib"
+        if include_blastem:
             integrated_cores["BlastEm"] = root + "Frameworks/blastem_libretro_ios.dylib"
-        if arcade_gc_experimental:
+        if include_arcade_gc:
             integrated_cores.update({
                 "MAME 2016": root + "Frameworks/mamearcade2016_libretro_ios.dylib",
                 "Dolphin": root + "Frameworks/dolphin_libretro_ios.dylib",
             })
-        if azahar_experimental:
+        if include_azahar:
             integrated_cores["Azahar"] = root + "Frameworks/azahar_libretro_ios.dylib"
         if sideload_diagnostic and info.get("CFBundleDisplayName") != "BRUM Core Teste":
             raise ValueError("Experimental CFBundleDisplayName must be BRUM Core Teste")
@@ -116,27 +121,26 @@ def validate_ipa(path, expected_version=None):
             root + "Frameworks/Beetle-WonderSwan-LICENSE.txt",
             root + "Frameworks/bsnes-mercury-LICENSE.txt",
         ]
-        if isinstance(build_number, str) and build_number.isdecimal() and int(build_number) >= 59:
+        if build_int >= 59:
             required_licenses += [root + "PokeAPI-LICENSE.txt"]
-        if psp_release:
+        if psp_release or heavy_experimental:
             required_licenses += [root + "Frameworks/PPSSPP-LICENSE.txt"]
         if rcheevos_release:
             required_licenses += [root + "Frameworks/rcheevos-LICENSE.txt"]
-        if experimental:
+        if include_psx_stella:
             required_licenses += [root + "Frameworks/Beetle-PSX-LICENSE.txt",
                                   root + "Frameworks/Stella2014-LICENSE.txt"]
-        if expanded_experimental:
+        if include_n64_saturn:
             required_licenses += [root + "Frameworks/Mupen64Plus-Next-LICENSE.txt",
                                   root + "Frameworks/Beetle-Saturn-LICENSE.txt"]
-        if heavy_experimental:
-            required_licenses += [root + "Frameworks/PPSSPP-LICENSE.txt",
-                                  root + "Frameworks/Flycast-LICENSE.txt"]
-        if sega_experimental:
+        if include_flycast:
+            required_licenses += [root + "Frameworks/Flycast-LICENSE.txt"]
+        if include_blastem:
             required_licenses += [root + "Frameworks/BlastEm-LICENSE.txt"]
-        if arcade_gc_experimental:
+        if include_arcade_gc:
             required_licenses += [root + "Frameworks/MAME2016-LICENSE.md",
                                   root + "Frameworks/Dolphin-LICENSE.txt"]
-        if azahar_experimental:
+        if include_azahar:
             required_licenses += [root + "Frameworks/Azahar-LICENSE.txt"]
         for license_path in required_licenses:
             if license_path not in names or len(archive.read(license_path)) < 1_000:
@@ -152,12 +156,12 @@ def validate_ipa(path, expected_version=None):
             notice = root + "Frameworks/PPSSPP-THIRD-PARTY.txt"
             if notice not in names or not archive.read(notice):
                 raise ValueError("PPSSPP-THIRD-PARTY.txt is absent or empty")
-        if sega_experimental:
+        if include_blastem:
             for notice in ("BlastEm-libchdr-LICENSE.txt", "BlastEm-LZMA-LICENSE.txt", "BlastEm-zlib-LICENSE.txt"):
                 notice_path = root + "Frameworks/" + notice
                 if notice_path not in names or not archive.read(notice_path):
                     raise ValueError(f"{notice} is absent or empty")
-        if arcade_gc_experimental:
+        if include_arcade_gc:
             if not any(name.startswith(root + "Frameworks/CoreAssets/dolphin-emu/Sys/")
                        and not name.endswith("/") for name in names):
                 raise ValueError("Dolphin core assets are absent")

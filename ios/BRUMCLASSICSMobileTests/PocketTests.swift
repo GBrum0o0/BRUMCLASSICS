@@ -258,36 +258,26 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(CoreRegistry.core(for: .wonderSwanColor)?.id, "beetle-wswan")
         XCTAssertEqual(ROMContentInspector.detectSystem(header: Data([1]), filename: "Judgment Silversword.wsc")?.system, .wonderSwanColor)
         XCTAssertEqual(EmulatedSystemID.wonderSwan.retroAchievementsConsoleID, 53)
-        XCTAssertEqual(CoreRegistry.candidate(for: .nintendo64)?.id, "mupen64plus-next")
-        XCTAssertEqual(CoreRegistry.candidate(for: .playStation)?.id, "beetle-psx")
-        XCTAssertEqual(CoreRegistry.candidate(for: .saturn)?.id, "beetle-saturn")
-        XCTAssertEqual(CoreRegistry.candidate(for: .atari2600)?.id, "stella2014")
         XCTAssertEqual(CoreRegistry.core(for: .playStationPortable, includeExperimental: false)?.id, "ppsspp")
-        XCTAssertFalse(CoreRegistry.experimental.contains(CoreRegistry.ppsspp))
-        XCTAssertEqual(CoreRegistry.all.count, 9)
-        XCTAssertEqual(CoreRegistry.candidate(for: .dreamcast)?.id, "flycast")
-        XCTAssertEqual(CoreRegistry.candidate(for: .megaDrive)?.id, "blastem")
-        XCTAssertEqual(CoreRegistry.candidate(for: .segaCD)?.id, "blastem")
-        XCTAssertEqual(CoreRegistry.candidate(for: .sega32X)?.id, "blastem")
-        XCTAssertEqual(CoreRegistry.candidate(for: .arcade)?.id, "mame2016")
-        XCTAssertEqual(CoreRegistry.candidate(for: .nintendo3DS)?.id, "azahar")
-        XCTAssertEqual(CoreRegistry.candidate(for: .gameCube)?.id, "dolphin")
+        XCTAssertTrue(CoreRegistry.experimental.isEmpty)
+        XCTAssertEqual(CoreRegistry.all.count, 18)
+        XCTAssertEqual(CoreRegistry.candidates, [CoreRegistry.play])
         XCTAssertEqual(CoreRegistry.candidate(for: .playStation2)?.id, "play")
         for candidate in CoreRegistry.candidates {
             for system in candidate.supportedSystems { XCTAssertNil(CoreRegistry.core(for: system, includeExperimental: false)) }
         }
-        XCTAssertEqual(CoreRegistry.core(for: .playStation, includeExperimental: true)?.id, "beetle-psx")
-        XCTAssertEqual(CoreRegistry.core(for: .atari2600, includeExperimental: true)?.id, "stella2014")
-        XCTAssertEqual(CoreRegistry.core(for: .nintendo64, includeExperimental: true)?.id, "mupen64plus-next")
-        XCTAssertEqual(CoreRegistry.core(for: .saturn, includeExperimental: true)?.id, "beetle-saturn")
-        XCTAssertEqual(CoreRegistry.core(for: .playStationPortable, includeExperimental: true)?.id, "ppsspp")
-        XCTAssertEqual(CoreRegistry.core(for: .dreamcast, includeExperimental: true)?.id, "flycast")
-        XCTAssertEqual(CoreRegistry.core(for: .arcade, includeExperimental: true)?.id, "mame2016")
-        XCTAssertEqual(CoreRegistry.core(for: .megaDrive, includeExperimental: true)?.id, "blastem")
-        XCTAssertEqual(CoreRegistry.core(for: .segaCD, includeExperimental: true)?.id, "blastem")
-        XCTAssertEqual(CoreRegistry.core(for: .sega32X, includeExperimental: true)?.id, "blastem")
-        XCTAssertEqual(CoreRegistry.core(for: .nintendo3DS, includeExperimental: true)?.id, "azahar")
-        XCTAssertEqual(CoreRegistry.core(for: .gameCube, includeExperimental: true)?.id, "dolphin")
+        XCTAssertEqual(CoreRegistry.core(for: .playStation, includeExperimental: false)?.id, "beetle-psx")
+        XCTAssertEqual(CoreRegistry.core(for: .atari2600, includeExperimental: false)?.id, "stella2014")
+        XCTAssertEqual(CoreRegistry.core(for: .nintendo64, includeExperimental: false)?.id, "mupen64plus-next")
+        XCTAssertEqual(CoreRegistry.core(for: .saturn, includeExperimental: false)?.id, "beetle-saturn")
+        XCTAssertEqual(CoreRegistry.core(for: .playStationPortable, includeExperimental: false)?.id, "ppsspp")
+        XCTAssertEqual(CoreRegistry.core(for: .dreamcast, includeExperimental: false)?.id, "flycast")
+        XCTAssertEqual(CoreRegistry.core(for: .arcade, includeExperimental: false)?.id, "mame2016")
+        XCTAssertEqual(CoreRegistry.core(for: .megaDrive, includeExperimental: false)?.id, "blastem")
+        XCTAssertEqual(CoreRegistry.core(for: .segaCD, includeExperimental: false)?.id, "blastem")
+        XCTAssertEqual(CoreRegistry.core(for: .sega32X, includeExperimental: false)?.id, "blastem")
+        XCTAssertEqual(CoreRegistry.core(for: .nintendo3DS, includeExperimental: false)?.id, "azahar")
+        XCTAssertEqual(CoreRegistry.core(for: .gameCube, includeExperimental: false)?.id, "dolphin")
         XCTAssertEqual(EmulatedSystemID.nintendo64.retroAchievementsConsoleID, 2)
         XCTAssertEqual(EmulatedSystemID.playStation.retroAchievementsConsoleID, 12)
         XCTAssertEqual(EmulatedSystemID.playStationPortable.retroAchievementsConsoleID, 41)
@@ -453,32 +443,37 @@ final class PocketTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         // These bytes test installation/routing, not native library validity.
         for core in CoreRegistry.all { try Data([1]).write(to: directory.appendingPathComponent(core.libraryName)) }
-        for path in ["Pokemon.gba", "Tetris.gb", "Zelda.gbc", "Metal Slug.neo", "Sonic.sms", "Sonic.gg", "Mario.nes", "Bonk.pce", "Mario.sfc", "PSP/Game.cso", "PSP/Game.iso", "PSP/EBOOT.PBP"] {
+        for path in [
+            "Pokemon.gba", "Tetris.gb", "Zelda.gbc", "Metal Slug.neo", "Sonic.sms", "Sonic.gg",
+            "Mario.nes", "Bonk.pce", "Mario.sfc", "PSP/Game.cso", "PSP/Game.iso", "PSP/EBOOT.PBP",
+            "N64/Mario.z64", "MegaDrive/Sonic.md", "32X/Knuckles.32x", "Sega CD/Sonic.chd",
+            "PS1/Ridge Racer.cue", "Saturn/Nights.chd", "Arcade/mslug.zip", "Atari/Pitfall.a26",
+            "Dreamcast/Sonic.gdi", "3DS/Mario.3ds", "GameCube/Melee.rvz"
+        ] {
             let rom = ROMFolderGame(relativePath: path, filename: (path as NSString).lastPathComponent, title: "test", fileSize: 1)
             XCTAssertTrue(IntegratedEmulatorSupport.supports(rom, includeExperimental: false, frameworksDirectory: directory), path)
+            XCTAssertEqual(IntegratedEmulatorSupport.routeLabel(rom, includeExperimental: false, frameworksDirectory: directory), "JOGAR · BRUM CORE", path)
         }
-        for path in ["N64/Mario.z64", "MegaDrive/Sonic.md", "32X/Knuckles.32x", "PS1/Ridge Racer.cue", "Saturn/Nights.chd", "Arcade/mslug.zip", "Atari/Pitfall.a26", "Dreamcast/Sonic.gdi", "3DS/Mario.3ds", "GameCube/Melee.rvz"] {
-            let rom = ROMFolderGame(relativePath: path, filename: (path as NSString).lastPathComponent, title: "test", fileSize: 1)
-            XCTAssertFalse(IntegratedEmulatorSupport.supports(rom, includeExperimental: false, frameworksDirectory: directory), path)
-        }
+        let ps2 = ROMFolderGame(relativePath: "PS2/Shadow.iso", filename: "Shadow.iso", title: "test", fileSize: 1)
+        XCTAssertFalse(IntegratedEmulatorSupport.supports(ps2, includeExperimental: false, frameworksDirectory: directory))
         let gba = ROMFolderGame(relativePath: "Pokemon.gba", filename: "Pokemon.gba", title: "Pokemon", fileSize: 1)
-        XCTAssertEqual(IntegratedEmulatorSupport.routeLabel(gba, includeExperimental: false, frameworksDirectory: directory), "JOGAR · BRUM CORE")
         try FileManager.default.removeItem(at: directory.appendingPathComponent(CoreRegistry.mgba.libraryName))
         XCTAssertFalse(IntegratedEmulatorSupport.supports(gba, includeExperimental: false, frameworksDirectory: directory))
         XCTAssertEqual(CoreRegistry.installation(for: .gameBoyAdvance, frameworksDirectory: directory).state, .missingLibrary)
     }
 
-    func testCoreInstallationRejectsEmptyFilesDirectoriesAndDisabledCandidates() throws {
+    func testCoreInstallationRejectsEmptyFilesDirectoriesAndMissingLibraries() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = directory.appendingPathComponent(CoreRegistry.azahar.libraryName)
         try Data().write(to: library)
-        XCTAssertEqual(CoreRegistry.installation(for: .nintendo3DS, includeExperimental: true, frameworksDirectory: directory).state, .invalidLibrary)
+        XCTAssertEqual(CoreRegistry.installation(for: .nintendo3DS, includeExperimental: false, frameworksDirectory: directory).state, .invalidLibrary)
         try FileManager.default.removeItem(at: library)
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: false)
-        XCTAssertEqual(CoreRegistry.installation(for: .nintendo3DS, includeExperimental: true, frameworksDirectory: directory).state, .invalidLibrary)
-        XCTAssertEqual(CoreRegistry.installation(for: .nintendo3DS, includeExperimental: false, frameworksDirectory: directory).state, .experimentalDisabled)
+        XCTAssertEqual(CoreRegistry.installation(for: .nintendo3DS, includeExperimental: false, frameworksDirectory: directory).state, .invalidLibrary)
+        try FileManager.default.removeItem(at: library)
+        XCTAssertEqual(CoreRegistry.installation(for: .nintendo3DS, includeExperimental: false, frameworksDirectory: directory).state, .missingLibrary)
         XCTAssertEqual(CoreRegistry.installation(for: .playStation2, includeExperimental: true, frameworksDirectory: directory).state, .unavailable)
     }
     func testAmbiguousDiscRoutingRequiresFolderAndMatchingFormat() {
@@ -503,13 +498,14 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(system("GameCube/game.iso"), .gameCube)
         XCTAssertEqual(system("Arcade/pacman.zip"), .arcade)
         let threeDS = ROMFolderGame(relativePath: "3DS/jogo.3ds", filename: "jogo.3ds", title: "jogo", fileSize: 1)
-        XCTAssertEqual(CoreRegistry.core(for: .nintendo3DS, includeExperimental: true)?.id, "azahar")
+        XCTAssertEqual(CoreRegistry.core(for: .nintendo3DS, includeExperimental: false)?.id, "azahar")
         let frameworks = Bundle.main.privateFrameworksPath
             ?? (Bundle.main.bundlePath as NSString).appendingPathComponent("Frameworks")
         let azaharPath = (frameworks as NSString).appendingPathComponent("azahar_libretro_ios.dylib")
+        XCTAssertEqual(IntegratedEmulatorSupport.core(for: threeDS, includeExperimental: false)?.id == "azahar",
+                       FileManager.default.fileExists(atPath: azaharPath))
         XCTAssertEqual(IntegratedEmulatorSupport.core(for: threeDS, includeExperimental: true)?.id == "azahar",
                        FileManager.default.fileExists(atPath: azaharPath))
-        XCTAssertNil(IntegratedEmulatorSupport.core(for: threeDS, includeExperimental: false))
         XCTAssertFalse(RetroArchAppStoreLaunchRules.supports(filename: "jogo.3ds"))
         XCTAssertFalse(GamingModeCatalog.canOfferRetroArch(for: threeDS, imported: false))
         XCTAssertFalse(GamingModeCatalog.canOfferRetroArch(for: threeDS, imported: true))

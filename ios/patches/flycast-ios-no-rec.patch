@@ -1,0 +1,6 @@
+diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
+--- a/shell/libretro/libretro.cpp
++++ b/shell/libretro/libretro.cpp
+@@ -2208,1 +2208,1 @@
+-#if defined(IOS)
++#if defined(IOS) && FEAT_SHREC != DYNAREC_NONE

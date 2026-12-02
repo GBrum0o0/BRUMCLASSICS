@@ -225,8 +225,8 @@ enum CoreRegistry {
         libraryName: "flycast_libretro_ios.dylib", supportedSystems: [.dreamcast]
     )
 
-    // Compiled for iOS arm64 in the isolated arcade probe. Enabled only in
-    // experimental packages until ROM-set and on-device acceptance.
+    // Compiled for iOS arm64 and included in the standard build. Game
+    // compatibility and on-device performance remain per-system/per-device.
     static let mame2016 = CoreDescriptor(
         id: "mame2016", displayName: "MAME 2016",
         version: "ae07c2f88ff2482ba9f50ffc8c9e7e6fbfe97d0a", license: "GPL-2.0-or-later",
@@ -251,11 +251,14 @@ enum CoreRegistry {
         libraryName: "play_libretro_ios.dylib", supportedSystems: [.playStation2]
     )
 
-    // A descriptor alone does not enable a backend. Preserve the existing release
-    // while new engines pass independent builds and device acceptance tests.
-    static let all = [mgba, skyEmu, geolith, gearsystem, nestopia, beetlePCEFast, bsnesMercury, beetleWonderSwan, ppsspp]
-    static let candidates = [mupen64PlusNext, beetlePSX, beetleSaturn, stella2014, flycast, blastEm, mame2016, azahar, dolphin, play]
-    static let experimental = [mupen64PlusNext, beetlePSX, beetleSaturn, stella2014, flycast, blastEm, mame2016, azahar, dolphin]
+    // All 18 non-JIT iOS arm64 cores are enabled in the standard package; PS2
+    // (Play!) remains unshipped on iOS due to JIT requirements.
+    static let all = [
+        mgba, skyEmu, geolith, gearsystem, nestopia, beetlePCEFast, bsnesMercury, beetleWonderSwan, ppsspp,
+        mupen64PlusNext, beetlePSX, beetleSaturn, stella2014, blastEm, flycast, mame2016, azahar, dolphin
+    ]
+    static let candidates = [play]
+    static let experimental: [CoreDescriptor] = []
     static var isTestPackage: Bool {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "BRUM Core Teste"
     }

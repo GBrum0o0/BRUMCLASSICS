@@ -102,30 +102,44 @@ O código próprio do aplicativo móvel e do BRUM Core é GPL-3.0-or-later. O la
 - iOS utiliza interpretador e desativa os geradores de código que exigem JIT. Não exige ativação especial pelo Sideloadly; o custo de interpretação pode limitar a velocidade.
 - Integração e empacotamento são distintos de certificação de jogabilidade: partidas, áudio e saves ainda requerem validação em cada aparelho/jogo. Consulte `PSP-MOBILE.md`.
 
+### Núcleos promovidos no iOS `0.45.0` (build `78`)
+
+A partir de `0.45.0` (build `78`), os 9 núcleos `arm64` abaixo passam a integrar o `CoreRegistry.all` da build padrão iOS (`BRUMCLASSICS+`), sempre sem JIT (Sideloadly padrão), mantendo BIOS/chaves exclusivamente sob responsabilidade do usuário e sem reivindicar validação de velocidade em aparelho físico para títulos pesados:
+
+- **Mupen64Plus-Next** (`n64` — `mupen64plus_next_libretro_ios.dylib`): GPL-2.0-or-later, revisão `12edd2c74a517ff86dfa8cfc71ad75e4c10486d5` (GLideN64/HLE + `cached_interpreter`, `WITH_DYNAREC=`).
+- **Beetle PSX** (`psx` — `mednafen_psx_libretro_ios.dylib`): GPL-2.0-or-later, revisão `5ec9909f2654fb2041315a13fac0b704c5065c0e` (requer `scph5500/5501/5502.bin` do usuário para maior compatibilidade).
+- **Beetle Saturn** (`saturn` — `mednafen_saturn_libretro_ios.dylib`): GPL-2.0-or-later, revisão `65f05fa66f83e65e33be83aa433d883b4fd9509a` (requer BIOS Saturn do usuário: `sega_101.bin` / `mpr-17933.bin`).
+- **Stella 2014** (`atari2600` — `stella2014_libretro_ios.dylib`): GPL-2.0-or-later, revisão `7d1361e407e63f29e52892655069e5fb4096e691`.
+- **BlastEm** (`md`, `segacd`, `32x` — `blastem_libretro_ios.dylib`): GPL-3.0-or-later, revisão `1e0de94dc7e669c0925a22c0fccf6cdc837af0a0` (target `ios-arm64` sem JIT; Sega CD/32X exigem BIOS do usuário; inclui avisos `libchdr`, `LZMA` e `zlib`).
+- **Flycast** (`dreamcast` — `flycast_libretro_ios.dylib`): GPL-2.0-or-later, revisão `59ed35a7ea7c1940d4c8ac221a662d0e6d6dc9ea`, compilado com `-DTARGET_NO_REC=1` e `ios/patches/flycast-ios-no-rec.patch` (interpretador puro sem exigir JIT; BIOS opcional em `System/dc`).
+- **MAME 2016** (`arcade` — `mamearcade2016_libretro_ios.dylib`): GPL-2.0-or-later no núcleo principal, revisão `ae07c2f88ff2482ba9f50ffc8c9e7e6fbfe97d0a` (inclui resumo e avisos `softfloat`, `expat`, `FLAC`, `libuv`, `http-parser`, `LZMA`; compatibilidade depende do ROM set MAME 2016 / 0.174).
+- **Azahar (Software)** (`3ds` — `azahar_libretro_ios.dylib`): GPL-2.0-or-later, revisão `9e6f523a57fac9564ac0bf8286db3c3702d301ec`, renderer de software sem JIT; conteúdo criptografado requer chaves do usuário em `Saves/3ds/Azahar/sysdata/`.
+- **Dolphin** (`gamecube` — `dolphin_libretro_ios.dylib`): GPL-2.0-or-later, revisão `4d23cf151640eb810cb1b8e9d9fc922cf59c0b87` (`CachedInterpreter` sem DSP JIT, GLES 3.0, assets `Sys` e avisos `COPYING`/BSD/CC0/MIT empacotados).
+
 ## Matriz dos 20 grupos solicitados
 
-| # | Sistema | Android | iOS | Situação atual |
+| # | Sistema | Android | iOS (`0.45.0` build `78`) | Situação atual |
 |---:|---|---|---|---|
 | 1 | NES/Famicom | **BRUM Core · Nestopia UE** | **BRUM Core · Nestopia UE** | Integrado sob GPL-2.0-or-later/GPLv3+. |
 | 2 | SNES/Super Famicom | **BRUM Core · bsnes-mercury Performance** | **BRUM Core · bsnes-mercury Performance** | Integrado sob GPL-3.0; Snes9x não foi incorporado. |
-| 3 | Nintendo 64 | RetroArch | RetroArch | Mupen64Plus-Next ainda precisa de auditoria da revisão e testes; no iOS o desempenho é limitado sem JIT comum. |
+| 3 | Nintendo 64 | RetroArch | **BRUM Core · Mupen64Plus-Next** | Integrado no iOS sem JIT (`cached_interpreter` + GLideN64); validação de FPS em aparelho físico pendente. |
 | 4 | Nintendo DS | **BRUM Core · SkyEmu** | **BRUM Core · SkyEmu** | Integrado, permissivo e fixado por commit. |
 | 5 | Master System | **BRUM Core · Gearsystem** | **BRUM Core · Gearsystem** | Integrado sob GPL-3.0-or-later. |
 | 6 | Game Gear | **BRUM Core · Gearsystem** | **BRUM Core · Gearsystem** | Integrado sob GPL-3.0-or-later. |
-| 7 | Mega Drive/Genesis | RetroArch | RetroArch | Genesis Plus GX foi rejeitado pela restrição não comercial; alternativa GPL ainda precisa de build/testes móveis. |
+| 7 | Mega Drive/Genesis | RetroArch | **BRUM Core · BlastEm** | Integrado no iOS sob GPL-3.0+ sem JIT (sem usar Genesis Plus GX). |
 | 8 | PC Engine/TurboGrafx-16 | **BRUM Core · Beetle PCE Fast** | **BRUM Core · Beetle PCE Fast** | Cartuchos `.pce` integrados sob GPL-2.0-or-later/GPLv3+; PC Engine CD permanece no fallback. |
-| 9 | PlayStation 1 | RetroArch | RetroArch | Núcleo GPL compatível ainda precisa de revisão fixada, build e testes móveis. |
-| 10 | PSP | **BRUM Core · PPSSPP** | **BRUM Core · PPSSPP, interpretador** | Núcleo e recursos integrados; aguarda validação física de gameplay, áudio e saves. Sem promessa de velocidade no iPhone. |
-| 11 | Dreamcast | RetroArch | RetroArch | Flycast depende de aceleração gráfica/JIT e ainda precisa de auditoria de licença/revisão por plataforma. |
-| 12 | Sega Saturn | RetroArch | RetroArch | Núcleo compatível ainda precisa de revisão fixada, build e testes móveis. |
-| 13 | Sega CD e 32X | RetroArch | RetroArch | Genesis Plus GX e PicoDrive foram rejeitados por restrições não comerciais; alternativa GPL ainda não foi validada. |
+| 9 | PlayStation 1 | RetroArch | **BRUM Core · Beetle PSX** | Integrado no iOS sob GPL-2.0-or-later; BIOS sob responsabilidade do usuário. |
+| 10 | PSP | **BRUM Core · PPSSPP** | **BRUM Core · PPSSPP, interpretador** | Núcleo e recursos integrados; desempenho varia por jogo no iPhone sem JIT. |
+| 11 | Dreamcast | RetroArch | **BRUM Core · Flycast (sem JIT)** | Integrado no iOS com `-DTARGET_NO_REC=1`; desempenho sem JIT pendente em aparelho físico. |
+| 12 | Sega Saturn | RetroArch | **BRUM Core · Beetle Saturn** | Integrado no iOS sob GPL-2.0-or-later; BIOS do usuário e desempenho em aparelho pendentes. |
+| 13 | Sega CD e 32X | RetroArch | **BRUM Core · BlastEm** | Integrado no iOS sob GPL-3.0+; requer BIOS do usuário; desempenho em aparelho pendente. |
 | 14 | Neo Geo | **BRUM Core · Geolith** | **BRUM Core · Geolith** | AES/MVS `.neo` integrado; BIOS é responsabilidade do usuário. CD ainda permanece no fallback. |
-| 15 | Arcade (FBNeo/MAME) | RetroArch | RetroArch | FBNeo foi rejeitado pela restrição não comercial; MAME exige auditoria arquivo a arquivo e testes móveis antes de distribuição. |
-| 16 | Atari 2600/5200/7800/Lynx | RetroArch | RetroArch | O grupo exige vários núcleos, revisões compatíveis e uma validação conjunta ainda não concluída. |
+| 15 | Arcade (MAME) | RetroArch | **BRUM Core · MAME 2016** | Integrado no iOS sob GPL-2.0-or-later; ROM sets e jogos dependem de validação real. |
+| 16 | Atari 2600 (e demais Atari) | RetroArch | **BRUM Core · Stella 2014 (2600)** | Atari 2600 integrado no iOS; Atari 5200/7800/Lynx ainda no fallback. |
 | 17 | WonderSwan/Color | **BRUM Core · Beetle WonderSwan** | **BRUM Core · Beetle WonderSwan** | Integrado sob GPL-2.0-or-later/GPLv3+ para `.ws` e `.wsc`. |
-| 18 | PlayStation 2 | **BRUM Core · Play! experimental** | Indisponível no BRUM Core | Android usa o núcleo permissivo Play!; no iOS ele exige JIT. |
-| 19 | Nintendo 3DS | RetroArch | RetroArch/indisponível | Família Citra/Lime3DS exige recursos elevados e auditoria da revisão; iOS é especialmente limitado sem JIT comum. |
-| 20 | GameCube | RetroArch | RetroArch/indisponível | Dolphin exige integração gráfica/JIT; iOS depende de permissões especiais para desempenho prático. |
+| 18 | PlayStation 2 | **BRUM Core · Play! experimental** | Indisponível no BRUM Core | Android usa o núcleo permissivo Play!; no iOS exige JIT e permanece fora do IPA. |
+| 19 | Nintendo 3DS | RetroArch | **BRUM Core · Azahar (Software)** | Integrado no iOS sem JIT e sem chaves embutidas; velocidade prática em aparelho pendente. |
+| 20 | GameCube | RetroArch | **BRUM Core · Dolphin (sem JIT)** | Integrado no iOS (`CachedInterpreter`, GLES 3.0, assets `Sys`); desempenho em aparelho pendente. |
 
 O fallback apenas encaminha o jogo a uma instalação separada do RetroArch. Ele não é anunciado como suporte nativo do BRUM Core e nenhum núcleo de terceiros é baixado silenciosamente.
 
