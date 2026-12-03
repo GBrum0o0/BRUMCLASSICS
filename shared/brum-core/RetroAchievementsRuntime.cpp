@@ -258,6 +258,7 @@ void RetroAchievementsRuntime::startGame(uint32_t consoleId,
     }
     notifyStatus(snapshot);
     if (!unsupported && c) {
+        rc_client_set_allow_background_memory_reads(c, deferMemoryInit ? 0 : 1);
         const char *pathArg = filePath.empty() ? nullptr : filePath.c_str();
         rc_client_begin_identify_and_load_game(c, consoleId, pathArg, romData, romSize, loadGameCallbackBridge, this);
     }
@@ -267,7 +268,7 @@ void RetroAchievementsRuntime::doFrame() {
     rc_client_t *c = nullptr;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
-        if (!client_ || status_.state != "active" || !memoryReady_) return;
+        if (!client_ || !memoryReady_ || (status_.state != "active" && status_.state != "identifying")) return;
         c = client_;
     }
     rc_client_do_frame(c);
@@ -277,7 +278,7 @@ void RetroAchievementsRuntime::idle() {
     rc_client_t *c = nullptr;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
-        if (!client_ || status_.state != "active") return;
+        if (!client_ || !memoryReady_ || (status_.state != "active" && status_.state != "identifying")) return;
         c = client_;
     }
     rc_client_idle(c);
@@ -557,7 +558,8 @@ void RetroAchievementsRuntime::handleEvent(const rc_client_event_t *event) {
             {
                 std::lock_guard<std::recursive_mutex> lock(mutex_);
                 if (event->server_error && event->server_error->api &&
-                    std::strcmp(event->server_error->api, "awardachievement") == 0 &&
+                    (std::strcmp(event->server_error->api, "award_achievement") == 0 ||
+                     std::strcmp(event->server_error->api, "awardachievement") == 0) &&
                     event->server_error->related_id != 0) {
                     triggeredPending_.erase(event->server_error->related_id);
                     awardedConfirmed_.erase(event->server_error->related_id);

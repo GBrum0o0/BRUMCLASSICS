@@ -376,6 +376,8 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
     BOOL _raMemoryMapDirty;
     BOOL _raConnectedToastShown;
     BOOL _raMemoryWarned;
+    NSUInteger _raMemoryInitAttempts;
+    uint64_t _raLastMemoryAttemptFrame;
     uint32_t _raIdentifiedGameID;
     NSString *_raStatusSummary;
     BOOL _hasCachedSerializeSize;
@@ -3288,9 +3290,12 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     _raMemoryMapDirty = NO;
     os_unfair_lock_unlock(&_raLock);
 
-    const BOOL retryUninitialized = !ra->isMemoryReady() &&
-        (_sessionFrames == 0 || _sessionFrames == 15 || _sessionFrames == 60 || _sessionFrames == 120);
+    const BOOL retryUninitialized = !ra->isMemoryReady() && _raMemoryInitAttempts < 5 &&
+        (_raMemoryInitAttempts == 0 || (_sessionFrames >= _raLastMemoryAttemptFrame + 30));
     if (!dirty && !retryUninitialized) return;
+
+    ++_raMemoryInitAttempts;
+    _raLastMemoryAttemptFrame = _sessionFrames;
 
     std::vector<retro_memory_descriptor> mapped;
     mapped.reserve(_memoryDescriptors.size());
@@ -3309,9 +3314,9 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     retro_memory_map map{mapped.empty() ? nullptr : mapped.data(), (unsigned)mapped.size()};
     ra->configureMemoryMap(mapped.empty() ? nullptr : &map, consoleId);
 
-    if (_sessionFrames >= 60 && !ra->isMemoryReady() && !_raMemoryWarned) {
+    if (_raMemoryInitAttempts >= 5 && !ra->isMemoryReady() && !_raMemoryWarned) {
         const auto st = ra->status();
-        if (st.state == "active") {
+        if (st.state == "active" || st.state == "identifying") {
             _raMemoryWarned = YES;
             [_diagnostics recordMessage:@"RA: núcleo sem mapa de memória acessível" level:2];
             _raStatusSummary = @"RetroAchievements: núcleo sem acesso à RAM deste jogo";
@@ -3501,6 +3506,8 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         _raRuntime = std::move(runtime);
         _raMemoryMapDirty = YES;
         _raMemoryWarned = NO;
+        _raMemoryInitAttempts = 0;
+        _raLastMemoryAttemptFrame = 0;
     }
     os_unfair_lock_unlock(&_raLock);
     if (stoppedNow && runtime) {

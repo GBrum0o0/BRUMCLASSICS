@@ -367,9 +367,11 @@ enum DirectSaveSyncOutcome: Sendable {
         return try? JSONDecoder().decode(Credentials.self, from: data)
     }
     func configure(username: String, key: String) throws {
-        let existingToken = credentials?.runtimeToken
+        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sameUser = credentials?.username.caseInsensitiveCompare(cleanUser) == .orderedSame
+        let existingToken = sameUser ? credentials?.runtimeToken : nil
         let account = Credentials(
-            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: cleanUser,
             key: key.trimmingCharacters(in: .whitespacesAndNewlines),
             runtimeToken: existingToken
         )
@@ -382,7 +384,8 @@ enum DirectSaveSyncOutcome: Sendable {
     }
     func authenticateRuntime(username: String, password: String) async throws {
         let result = try await api.loginRuntime(username: username, password: password)
-        let existingKey = credentials?.key ?? ""
+        let sameUser = credentials?.username.caseInsensitiveCompare(result.username) == .orderedSame
+        let existingKey = sameUser ? (credentials?.key ?? "") : ""
         let account = Credentials(username: result.username, key: existingKey, runtimeToken: result.token)
         let json = try JSONEncoder().encode(account)
         try SecureStore.write(String(decoding: json, as: UTF8.self), account: Self.accountKey)
@@ -1439,10 +1442,19 @@ enum DirectSaveSyncOutcome: Sendable {
             }
 
             let gameID = try await api.resolveGameID(hash: hash)
-            guard let current = games.first(where: { $0.id == record.id }) else { return }
             if gameID > 0 {
                 unrecognizedROMKeys.removeValue(forKey: cacheKey)
                 identificationNotes.removeValue(forKey: rom.id)
+                let fetchedProgress: PocketProgress?
+                if let account = credentials,
+                   !account.key.isEmpty || !(account.runtimeToken ?? "").isEmpty {
+                    fetchedProgress = try? await fetchProgress(gameID: gameID, account: account)
+                } else {
+                    fetchedProgress = nil
+                }
+                guard let current = games.first(where: { $0.id == record.id }) else { return }
+                let existingID = Int(current.retroAchievementID) ?? 0
+                guard existingID <= 0 || existingID == gameID || force else { return }
                 var next = current
                 let targetID = String(gameID)
                 if next.retroAchievementID != targetID {
@@ -1451,10 +1463,8 @@ enum DirectSaveSyncOutcome: Sendable {
                 next.retroAchievementID = targetID
                 next.retroAchievementHash = hash
                 next.retroAchievementAutoIdentified = true
-                if let account = credentials,
-                   !account.key.isEmpty || !(account.runtimeToken ?? "").isEmpty,
-                   let progress = try? await fetchProgress(gameID: gameID, account: account) {
-                    next.progress = progress
+                if let fetchedProgress {
+                    next.progress = fetchedProgress
                 }
                 let updated = games.map { $0.id == next.id ? next : $0 }
                 try? await files.save(updated)
@@ -1463,6 +1473,7 @@ enum DirectSaveSyncOutcome: Sendable {
                     _ = await launcher.syncPocketAchievements(gameID: next.launcherGameID, raGameID: gameID, username: account.username)
                 }
             } else {
+                guard let current = games.first(where: { $0.id == record.id }) else { return }
                 var next = current
                 next.retroAchievementHash = hash
                 let updated = games.map { $0.id == next.id ? next : $0 }

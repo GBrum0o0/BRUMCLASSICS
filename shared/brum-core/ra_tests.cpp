@@ -243,6 +243,45 @@ int main() {
         expect(confirmed.size() == 1 && confirmed[0].achievementId == 601, "PSP unmapped SYSTEM_RAM evaluation must unlock cleanly");
     }
 
+    // 5. Deferred memory init (allow_background_memory_reads == 0) waits until configureMemoryMap succeeds before activating game
+    confirmed.clear();
+    awardCalls = 0;
+    failAwardWith401 = false;
+    {
+        brum::RetroAchievementsRuntime runtime(cb);
+        runtime.loginWithToken("brumqa", "tok_abc123");
+        sysRam[0x0010] = 0;
+        runtime.startGame(RC_CONSOLE_GAMEBOY, "", gbRom.data(), gbRom.size(), nullptr, true);
+        expect(!runtime.isMemoryReady(), "Deferred startGame must begin with memoryReady == false");
+        expect(runtime.status().state == "identifying",
+               "Game must stay identifying until memoryReady triggers doFrame activation",
+               runtime.status().state);
+
+        runtime.doFrame();
+        expect(runtime.status().state == "identifying",
+               "doFrame before configureMemoryMap must not validate addresses prematurely");
+
+        retro_memory_descriptor gbDesc{};
+        gbDesc.flags = RETRO_MEMDESC_SYSTEM_RAM;
+        gbDesc.ptr = sysRam.data();
+        gbDesc.start = 0xC000;
+        gbDesc.len = 0x4000;
+        retro_memory_map gbMap{&gbDesc, 1};
+        runtime.configureMemoryMap(&gbMap, RC_CONSOLE_GAMEBOY);
+        expect(runtime.isMemoryReady(), "configureMemoryMap must mark deferred runtime ready");
+
+        runtime.doFrame();
+        expect(runtime.status().state == "active" && runtime.status().gameId == 777,
+               "Deferred session must activate on main-thread doFrame after memoryReady",
+               runtime.status().state + ":" + runtime.status().message);
+        expect(confirmed.empty(), "Deferred session must not trigger before condition met");
+
+        sysRam[0x0010] = 7;
+        runtime.doFrame();
+        expect(awardCalls == 1 && confirmed.size() == 1 && confirmed[0].achievementId == 501 && confirmed[0].points == 10,
+               "Deferred session must confirm and emit unlock on matching memory condition");
+    }
+
     std::cout << "BRUM rcheevos runtime: " << g_checks << " checks passed\n";
     return 0;
 }

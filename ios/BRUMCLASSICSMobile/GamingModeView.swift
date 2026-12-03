@@ -1603,7 +1603,7 @@ private struct GamingROMDetailView: View {
                             .font(.caption)
                             .foregroundStyle(.orange)
                     }
-                    if Int(record?.retroAchievementID ?? "") == nil && system != .nintendo3DS {
+                    if (Int(record?.retroAchievementID ?? "") ?? 0) <= 0 && system != .nintendo3DS {
                         let identifying = pocket.identifyingROMIDs.contains(activeROM.id)
                         Button(identifying ? "Identificando automaticamente…" : "Identificar automaticamente agora") {
                             let romToIdentify = activeROM
@@ -1743,7 +1743,7 @@ private struct GamingROMDetailView: View {
         if pocket.identifyingROMIDs.contains(activeROM.id) {
             return "Identificando a ROM automaticamente pelo hash oficial RetroAchievements…"
         }
-        if let note = pocket.identificationNotes[activeROM.id], !note.isEmpty, Int(record?.retroAchievementID ?? "") == nil {
+        if let note = pocket.identificationNotes[activeROM.id], !note.isEmpty, (Int(record?.retroAchievementID ?? "") ?? 0) <= 0 {
             return note
         }
         if pocket.credentials == nil { return "Entre na sua conta em Perfil → RetroAchievements para ver progresso e popups no jogo." }
