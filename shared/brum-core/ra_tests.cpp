@@ -274,6 +274,8 @@ int main() {
         expect(runtime.status().state == "active" && runtime.status().gameId == 777,
                "Deferred session must activate on main-thread doFrame after memoryReady",
                runtime.status().state + ":" + runtime.status().message);
+        // First active frame with non-matching RAM transitions trigger from WAITING -> ACTIVE.
+        runtime.doFrame();
         expect(confirmed.empty(), "Deferred session must not trigger before condition met");
 
         sysRam[0x0010] = 7;
