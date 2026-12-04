@@ -86,7 +86,7 @@ struct GamingModeView: View {
                 Button { GamingOrientation.request(.portrait); selection = 0 } label: {
                     HStack(spacing: 10) {
                         BrumLogo(compact: true)
-                        Text("BRUM CLASSICS").font(.caption.bold()).tracking(1.2)
+                        Text("BRUMCLASSICS+").font(.caption.bold()).tracking(1.2)
                     }.foregroundStyle(BrumTheme.text)
                 }.buttonStyle(.plain).accessibilityIdentifier("gaming-mode-exit")
             }

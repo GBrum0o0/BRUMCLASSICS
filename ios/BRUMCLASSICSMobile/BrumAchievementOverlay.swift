@@ -81,7 +81,7 @@ struct BrumAchievementOverlayPayload: Equatable, Sendable {
         let formatted = (disc["formattedNumber"] as? String) ?? String(format: "%03d", dex)
         let species = (disc["speciesName"] as? String) ?? "Pokémon #\(formatted)"
         let headline = (disc["headline"] as? String) ?? "\(formatted) — \(species)"
-        let gameTitle = (disc["gameTitle"] as? String) ?? "Brum Classics"
+        let gameTitle = (disc["gameTitle"] as? String) ?? "BRUMCLASSICS+"
         let subtitle = (disc["subtitle"] as? String) ?? "Registrado na Pokédex Universal"
         let eventID = (disc["eventId"] as? String) ?? (event["eventId"] as? String) ?? "pokedex-discovery:primary:\(dex):\(isShiny ? "shiny" : "normal")"
         let eyebrow = isShiny ? "✦ NOVO POKÉMON SHINY DESCOBERTO!" : "NOVO POKÉMON DESCOBERTO!"

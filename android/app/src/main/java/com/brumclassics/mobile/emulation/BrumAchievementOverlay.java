@@ -121,7 +121,7 @@ public final class BrumAchievementOverlay {
             String formatted = disc.optString("formattedNumber", String.format(Locale.ROOT, "%03d", dex));
             String species = disc.optString("speciesName", "Pokémon #" + formatted);
             String headline = disc.optString("headline", formatted + " — " + species);
-            String gameTitle = disc.optString("gameTitle", "Brum Classics");
+            String gameTitle = disc.optString("gameTitle", "BRUMCLASSICS+");
             String subtitle = disc.optString("subtitle", "Registrado na Pokédex Universal");
             String eventId = disc.optString("eventId", payload.optString("eventId", "pokedex-discovery:primary:" + dex + ":" + (isShiny ? "shiny" : "normal")));
             String eyebrow = isShiny ? "✦ NOVO POKÉMON SHINY DESCOBERTO!" : "NOVO POKÉMON DESCOBERTO!";
@@ -338,7 +338,7 @@ public final class BrumAchievementOverlay {
         brandRow.addView(miniCartridge, new LinearLayout.LayoutParams(dp(15), dp(15)));
 
         TextView brandText = new TextView(context);
-        brandText.setText("BRUM CLASSICS");
+        brandText.setText("BRUMCLASSICS+");
         brandText.setTextColor(Color.rgb(240, 245, 243));
         brandText.setTypeface(Typeface.DEFAULT_BOLD);
         brandText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);

@@ -21,7 +21,7 @@ struct BrumLogo: View {
                 HStack(spacing: 3) { ForEach(0..<4, id: \.self) { _ in Rectangle().fill(BrumTheme.primary).frame(width: 3, height: 6) } }.offset(y: 18)
             }.frame(width: 34, height: 28)
             if !compact {
-                Text("BRUMCLASSICS")
+                Text("BRUMCLASSICS+")
                     .font(.system(size: 16, weight: .black, design: .rounded))
                     .tracking(1.1)
                     .foregroundStyle(BrumTheme.text)
@@ -30,7 +30,7 @@ struct BrumLogo: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("BRUMCLASSICS")
+        .accessibilityLabel("BRUMCLASSICS+")
     }
 }
 

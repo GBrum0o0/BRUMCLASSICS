@@ -1968,7 +1968,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         [_brumMenuButton setImage:[UIImage systemImageNamed:@"gamecontroller.fill"] forState:UIControlStateNormal];
         _brumMenuButton.tintColor = UIColor.whiteColor;
     }
-    _brumMenuButton.accessibilityLabel = @"Menu rápido BRUMCLASSICS";
+    _brumMenuButton.accessibilityLabel = @"Menu rápido BRUMCLASSICS+";
     _brumMenuButton.accessibilityHint = @"Abre controles, ajustes, slots, dimensão de tela, gráficos, avanço rápido e saída.";
     [_brumMenuButton addTarget:self action:@selector(showBrumQuickMenu) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_brumMenuButton];

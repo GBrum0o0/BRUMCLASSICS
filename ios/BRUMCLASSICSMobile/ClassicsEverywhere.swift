@@ -451,7 +451,7 @@ enum DirectSaveSyncOutcome: Sendable {
     func requestRetroArchLibrary() {
         retroArchLibraryStatus = "Consultando a biblioteca do RetroArch…"
         UIApplication.shared.open(RetroArchLibraryRules.queryURL()) { opened in
-            if !opened { Task { @MainActor in self.retroArchLibraryStatus = "Instale a edição compatível do RetroArch fornecida com o BRUMCLASSICS." } }
+            if !opened { Task { @MainActor in self.retroArchLibraryStatus = "Instale a edição do RetroArch compatível com o BRUMCLASSICS+." } }
         }
     }
     func receiveRetroArchLibrary(_ url: URL, launcher: AppStore) async {
@@ -1231,7 +1231,7 @@ enum DirectSaveSyncOutcome: Sendable {
         catch { message = error.localizedDescription }
     }
     func runtimeSummary(_ id: UUID) -> String {
-        guard let record = runtimeRecords.first(where: { $0.id == id }) else { return "Horas: habilite os logs e inicie o jogo pelo BRUMCLASSICS." }
+        guard let record = runtimeRecords.first(where: { $0.id == id }) else { return "Horas: habilite os logs e inicie o jogo pelo BRUMCLASSICS+." }
         let seconds = record.creditedSeconds
         let pending = max(0, seconds - max(0, record.acknowledgedSeconds))
         return "No iPhone: \(seconds / 3600)h \((seconds % 3600) / 60)min · " + (pending > 0 ? "\(pending / 60)min pendentes no PC" : record.acknowledgedSeconds < 0 ? "aguardando vínculo com o PC" : "sincronizado")
@@ -1563,7 +1563,7 @@ struct ClassicsEverywhereView: View {
             }
             if pocket.romFolderGames.contains(where: { !IntegratedEmulatorSupport.supports($0) && !pocket.isImportedIntoRetroArch($0) }) {
                 BrumSectionLabel(text: "PRIMEIRA IMPORTAÇÃO")
-                Text("O BRUMCLASSICS envia uma cópia temporária autorizada somente uma vez. Depois que o RetroArch receber o arquivo, o vínculo fica salvo e formatos reconhecidos abrem diretamente pelo cartão. Sua ROM original não é movida.")
+                Text("O BRUMCLASSICS+ envia uma cópia temporária autorizada somente uma vez. Depois que o RetroArch receber o arquivo, o vínculo fica salvo e formatos reconhecidos abrem diretamente pelo cartão. Sua ROM original não é movida.")
                     .font(.caption).foregroundStyle(BrumTheme.muted)
                 HStack {
                     Button("ABRIR RETROARCH") {
@@ -1695,13 +1695,13 @@ struct PocketGameView: View {
                 }
                 if let integratedROM {
                     Button("JOGAR NO BRUM CORE") { selectedROM = integratedROM }.buttonStyle(PrimaryButtonStyle())
-                    Text("Este arquivo abre dentro do BRUMCLASSICS, sem importação para outro aplicativo.").font(.caption).foregroundStyle(BrumTheme.muted)
+                    Text("Este arquivo abre dentro do BRUMCLASSICS+, sem importação para outro aplicativo.").font(.caption).foregroundStyle(BrumTheme.muted)
                 } else if let playable = pocket.retroArchGames.first(where: { $0.filename.caseInsensitiveCompare(game.filename) == .orderedSame }) {
                     Button("JOGAR") { Task { await pocket.launchRetroArch(playable, launcher: launcher) } }.buttonStyle(PrimaryButtonStyle())
                     Text("O jogo foi confirmado pela biblioteca real do RetroArch. Um toque abre diretamente este título.").font(.caption).foregroundStyle(BrumTheme.muted)
                 } else {
                     Button("ATUALIZAR BIBLIOTECA DO RETROARCH") { pocket.requestRetroArchLibrary() }.buttonStyle(PrimaryButtonStyle())
-                    Text("Há metadados deste jogo no BRUMCLASSICS, mas o RetroArch não confirmou o arquivo jogável no iPhone. Uma capa não contém o jogo. Disponibilize legalmente a ROM no RetroArch uma vez e atualize a biblioteca.").font(.caption).foregroundStyle(BrumTheme.muted)
+                    Text("Há metadados deste jogo no BRUMCLASSICS+, mas o RetroArch não confirmou o arquivo jogável no iPhone. Uma capa não contém o jogo. Disponibilize legalmente a ROM no RetroArch uma vez e atualize a biblioteca.").font(.caption).foregroundStyle(BrumTheme.muted)
                 }
                 BrumSectionLabel(text: "HORAS OFFLINE")
                 Text(pocket.runtimeSummary(id)).font(.subheadline)
@@ -1822,16 +1822,16 @@ struct PocketSetupView: View {
     var body: some View {
         Form {
             Section("1 · Emulação no iPhone") {
-                Text("GB/GBC/GBA, DS, NES, SNES, Master System, Game Gear, PC Engine, Neo Geo .neo e WonderSwan/Color abrem dentro do BRUMCLASSICS pelo BRUM Core. Não é necessário importar esses jogos no RetroArch.")
+                Text("GB/GBC/GBA, DS, NES, SNES, Master System, Game Gear, PC Engine, Neo Geo .neo e WonderSwan/Color abrem dentro do BRUMCLASSICS+ pelo BRUM Core. Não é necessário importar esses jogos no RetroArch.")
                 Link("Baixar RetroArch compatível · Libretro", destination: URL(string: "https://buildbot.libretro.com/nightly/apple/ios-arm64/RetroArch.ipa")!)
                 Button("Abrir RetroArch") { UIApplication.shared.open(URL(string: "retroarch://start")!) { opened in if !opened { Task { @MainActor in feedback = "RetroArch não encontrado. Instale o IPA compatível indicado acima." } } } }
-                Text("Use a edição compatível indicada acima. A versão estável 1.22.2 da App Store abre o emulador, mas ainda não oferece ao BRUMCLASSICS consulta da biblioteca e abertura de um jogo específico.")
+                Text("Use a edição compatível indicada acima. A versão estável 1.22.2 da App Store abre o emulador, mas ainda não oferece ao BRUMCLASSICS+ consulta da biblioteca e abertura de um jogo específico.")
                 Text("O RetroArch permanece necessário apenas para os sistemas que o BRUM Core ainda não suporta. A ROM precisa existir no iPhone; nomes e capas sincronizados não são arquivos jogáveis.")
             }
             Section("2 · Tela, volume e controles") {
                 Text("No RetroArch: Settings → Video → Scaling → Aspect Ratio: Core provided. Isso preserva a proporção original. Ajuste Integer Scale se preferir pixels inteiros.")
                 Text("Settings → Audio: ajuste Volume Gain. Settings → Input → On-Screen Overlay: habilite os botões na tela; controles Bluetooth usam o mapeamento do RetroArch.")
-                Text("Antes de alterar um retroarch.cfg existente, copie-o no app Arquivos. O BRUMCLASSICS não sobrescreve suas preferências ou saves.")
+                Text("Antes de alterar um retroarch.cfg existente, copie-o no app Arquivos. O BRUMCLASSICS+ não sobrescreve suas preferências ou saves.")
             }
             if showAccountSection {
                 Section("3 · RetroAchievements") {
@@ -1892,9 +1892,9 @@ struct PocketSetupView: View {
             }
             Section("5 · Horas offline do RetroArch") {
                 Text("Recomendado para tempo preciso: no RetroArch, use Settings → Playlists → Save runtime log (aggregate): ON. Em Settings → Directory → Runtime Logs, confira a pasta usada e feche o conteúdo após jogar.")
-                Text("Selecione essa pasta no app Arquivos abaixo. Use os logs agregados (.lrtl), não pastas de um núcleo. Sem essa autorização, o BRUMCLASSICS registra automaticamente o período entre abrir o RetroArch e voltar ao app; esse tempo é uma contingência e pode incluir pausas no emulador.")
+                Text("Selecione essa pasta no app Arquivos abaixo. Use os logs agregados (.lrtl), não pastas de um núcleo. Sem essa autorização, o BRUMCLASSICS+ registra automaticamente o período entre abrir o RetroArch e voltar ao app; esse tempo é uma contingência e pode incluir pausas no emulador.")
                 Button(pocket.runtimeConfigured ? "REAUTORIZAR PASTA DE LOGS" : "AUTORIZAR PASTA DE LOGS") { choosingRuntime = true }
-                Text("Antes da primeira sessão offline, vincule cada jogo ao mesmo CLASSICS do PC e inicie-o uma vez pelo BRUMCLASSICS com o launcher conectado. Isso registra o ponto de partida sem duplicar horas da conta. Horas antigas do emulador não são importadas automaticamente.")
+                Text("Antes da primeira sessão offline, vincule cada jogo ao mesmo CLASSICS do PC e inicie-o uma vez pelo BRUMCLASSICS+ com o launcher conectado. Isso registra o ponto de partida sem duplicar horas da conta. Horas antigas do emulador não são importadas automaticamente.")
                 Text("Ao voltar à rede, mantenha este app aberto e o launcher ligado. O envio é automático e tolera novas tentativas. O iOS não permite garantir sincronização com o app encerrado. Sem internet, conquistas oficiais não são garantidas; tempo local e conquistas são independentes.")
                 Text(pocket.runtimeStatus).font(.caption)
             }

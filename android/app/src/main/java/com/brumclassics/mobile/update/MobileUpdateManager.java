@@ -212,7 +212,7 @@ public final class MobileUpdateManager {
 
     private void requestInstallPermissionOrInstall() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.getPackageManager().canRequestPackageInstalls()) {
-            status("permission", "Autorize o BRUMCLASSICS a instalar esta atualização.", 100);
+            status("permission", "Autorize o BRUMCLASSICS+ a instalar esta atualização.", 100);
             Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.getPackageName()));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);

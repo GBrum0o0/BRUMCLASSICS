@@ -1113,7 +1113,7 @@ public final class MainActivity extends Activity {
         ImageView mark = new ImageView(this);
         mark.setImageResource(com.brumclassics.mobile.R.drawable.ic_launcher);
         loading.addView(mark, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView title = text("BRUMCLASSICS", 18, TEXT, true);
+        TextView title = text("BRUMCLASSICS+", 18, TEXT, true);
         title.setLetterSpacing(.07f);
         loading.addView(title, margins(-1, -2, -1, 6));
         TextView state = text("CARREGANDO BIBLIOTECA LOCAL", 7, MUTED, true);
@@ -1286,7 +1286,7 @@ public final class MainActivity extends Activity {
         Button back = gamingAction(details ? "‹ Biblioteca" : "‹ Sair", false,
                 v -> { if (details) showGamingMode(); else showHome(); });
         header.addView(back, new LinearLayout.LayoutParams(-2, dp(44)));
-        TextView brand = text("BRUM CLASSICS", 14, TEXT, true);
+        TextView brand = text("BRUMCLASSICS+", 14, TEXT, true);
         brand.setLetterSpacing(.11f);
         brand.setGravity(Gravity.CENTER_VERTICAL);
         brand.setPadding(dp(12), 0, 0, 0);
@@ -3103,7 +3103,7 @@ public final class MainActivity extends Activity {
             return;
         }
         myBrumControlError = "";
-        myBrumControlStatus = "Câmera autorizada! Aponte o leitor de QR Code nativo do celular para o QR do PC (abre murb:// direto no Brum Classics) ou cole o código MBC-... abaixo.";
+        myBrumControlStatus = "Câmera autorizada! Aponte o leitor de QR Code nativo do celular para o QR do PC (abre murb:// direto no BRUMCLASSICS+) ou cole o código MBC-... abaixo.";
         showGamingMode();
     }
 
@@ -3665,7 +3665,7 @@ public final class MainActivity extends Activity {
 
     private void showStreamingRoadmap() {
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("STREAMING BRUMCLASSICS")
+            .setTitle("STREAMING BRUMCLASSICS+")
             .setMessage("O BRUMCLASSICS inicia o jogo e entrega a sessão ao Moonlight. No computador, instale e pareie o Sunshine. Para jogar fora de casa, conecte computador e celular à mesma rede privada Tailscale. Nenhuma porta do launcher deve ser aberta na internet.")
             .setPositiveButton("ABRIR MOONLIGHT", (dialog, which) -> openMoonlightClient(null))
             .setNegativeButton("FECHAR", null).show();
@@ -3796,7 +3796,7 @@ public final class MainActivity extends Activity {
         page.addView(roms, margins(-1, 10, -1, 0, 47));
 
         page.addView(sectionHeading("2 · RETROARCH", "", null), margins(-1, 28, -1, 10));
-        page.addView(text("O BRUMCLASSICS envia a URI autorizada da ROM e o núcleo sugerido ao RetroArch. Para formatos ambíguos, abra o conteúdo pelo próprio emulador.", 9, MUTED, false));
+        page.addView(text("O BRUMCLASSICS+ envia a URI autorizada da ROM e o núcleo sugerido ao RetroArch. Para formatos ambíguos, abra o conteúdo pelo próprio emulador.", 9, MUTED, false));
         Button openRetro = button("ABRIR RETROARCH"); openRetro.setTextColor(ACCENT); openRetro.setBackground(background(SURFACE, 3, ACCENT, 1)); openRetro.setOnClickListener(v -> openRetroArchMenu());
         page.addView(openRetro, margins(-1, 10, -1, 0, 46));
 
@@ -3833,7 +3833,7 @@ public final class MainActivity extends Activity {
         page.addView(loginRuntime, margins(-1, 8, -1, 0, 46));
 
         page.addView(sectionHeading("4 · HORAS OFFLINE", "", null), margins(-1, 28, -1, 10));
-        page.addView(text("Recomendado: no RetroArch ative Save runtime log (aggregate) e selecione abaixo a pasta Runtime Logs. Sem ela, usamos o intervalo entre sair para o emulador e voltar ao BRUMCLASSICS.", 9, MUTED, false));
+        page.addView(text("Recomendado: no RetroArch ative Save runtime log (aggregate) e selecione abaixo a pasta Runtime Logs. Sem ela, usamos o intervalo entre sair para o emulador e voltar ao BRUMCLASSICS+.", 9, MUTED, false));
         page.addView(text(classicsRepository.runtimeFolderConfigured() ? "Autorizada: " + classicsRepository.runtimeFolderName() : "Cronômetro de contingência ativo.", 9, TEXT, true), margins(-1, 8, -1, 0));
         Button logs = button(classicsRepository.runtimeFolderConfigured() ? "REATORIZAR PASTA DE LOGS" : "AUTORIZAR PASTA DE LOGS"); logs.setTextColor(ACCENT); logs.setBackground(background(SURFACE, 3, ACCENT, 1)); logs.setOnClickListener(v -> chooseTree(REQUEST_RUNTIME_TREE));
         page.addView(logs, margins(-1, 10, -1, 0, 46)); page.addView(space(28)); setScreen("classic-settings", scroll);
@@ -5256,7 +5256,7 @@ public final class MainActivity extends Activity {
         ImageView mark = new ImageView(this);
         mark.setImageResource(com.brumclassics.mobile.R.drawable.ic_launcher);
         bar.addView(mark, new LinearLayout.LayoutParams(dp(31), dp(31)));
-        TextView brand = text("BRUMCLASSICS", 12, TEXT, true);
+        TextView brand = text("BRUMCLASSICS+", 12, TEXT, true);
         brand.setLetterSpacing(.08f);
         bar.addView(brand, margins(-2, 8, 0, 0));
         Space spacer = new Space(this);

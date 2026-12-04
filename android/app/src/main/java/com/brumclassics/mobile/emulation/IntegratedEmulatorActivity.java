@@ -321,7 +321,7 @@ public final class IntegratedEmulatorActivity extends Activity {
         logoBg.setColor(Color.argb(170, 14, 16, 20));
         logoBg.setStroke(dp(1), Color.argb(72, 255, 255, 255));
         brumMenuButton.setBackground(logoBg);
-        brumMenuButton.setContentDescription("Menu rápido BRUMCLASSICS");
+        brumMenuButton.setContentDescription("Menu rápido BRUMCLASSICS+");
         brumMenuButton.setOnClickListener(v -> showBrumQuickMenu());
         FrameLayout.LayoutParams menuParams = frame(46, 46, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         menuParams.topMargin = dp(8);
@@ -547,7 +547,7 @@ public final class IntegratedEmulatorActivity extends Activity {
         });
 
         AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle(launch != null && launch.title != null && !launch.title.isEmpty() ? launch.title : "BRUMCLASSICS")
+            .setTitle(launch != null && launch.title != null && !launch.title.isEmpty() ? launch.title : "BRUMCLASSICS+")
             .setItems(titles.toArray(new String[0]), (d, which) -> {
                 if (which >= 0 && which < actions.size()) {
                     actions.get(which).run();

@@ -96,7 +96,7 @@ struct RootView: View {
         }
         .background(BrumTheme.background.ignoresSafeArea())
         .sheet(item: $store.selectedGame) { GameDetailView(game: $0) }
-        .alert("BRUMCLASSICS", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("OK") { store.message = nil } } message: { Text(store.message ?? "") }
+        .alert("BRUMCLASSICS+", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("OK") { store.message = nil } } message: { Text(store.message ?? "") }
         .alert("CLASSICS", isPresented: Binding(get: { pocket.message != nil }, set: { if !$0 { pocket.message = nil } })) { Button("OK") { pocket.message = nil } } message: { Text(pocket.message ?? "") }
     }
 }
