@@ -554,13 +554,11 @@ final class PokedexUniversalStore {
 
         for sp in allSorted {
             let normalRec = byKey["\(sp.nationalDexNumber):normal"]
-            if normalRec != nil {
-                normalDiscovered += 1
-            }
             let inScope = (includeAll && Self.catalogGenerations.contains(sp.generation))
                 || (requestedGen.map { sp.generation == $0 } ?? (enabledSet.contains(sp.generation) || discoveredDexSet.contains(sp.nationalDexNumber)))
             if inScope {
                 if let normalRec {
+                    normalDiscovered += 1
                     pokemonTab.append(PokedexProjectedEntry(
                         nationalDexNumber: sp.nationalDexNumber,
                         formattedNumber: sp.formattedNumber,
@@ -620,11 +618,9 @@ final class PokedexUniversalStore {
             }
 
             let shinyRec = byKey["\(sp.nationalDexNumber):shiny"]
-            if shinyRec != nil {
-                shinyDiscovered += 1
-            }
             if inScope {
                 if let shinyRec {
+                    shinyDiscovered += 1
                     shiniesTab.append(PokedexProjectedEntry(
                         nationalDexNumber: sp.nationalDexNumber,
                         formattedNumber: sp.formattedNumber,

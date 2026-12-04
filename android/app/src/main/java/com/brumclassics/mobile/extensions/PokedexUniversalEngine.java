@@ -576,11 +576,9 @@ public final class PokedexUniversalEngine {
                     || (requestedGen > 0 ? sp.generation == requestedGen : (enabledGenerations.contains(sp.generation) || discoveredDex.contains(dex)));
 
             CaptureRecord normalRec = recordsByKey.get(dex + ":" + CATEGORY_NORMAL);
-            if (normalRec != null) {
-                normalDiscovered++;
-            }
             if (inPokemonScope) {
                 if (normalRec != null) {
+                    normalDiscovered++;
                     pokemonTab.add(new ProjectedEntry(
                             sp.nationalDexNumber,
                             sp.generation,
@@ -609,8 +607,8 @@ public final class PokedexUniversalEngine {
 
             CaptureRecord shinyRec = recordsByKey.get(dex + ":" + CATEGORY_SHINY);
             if (shinyRec != null) {
-                shinyDiscovered++;
                 if (requestedGen == 0 || sp.generation == requestedGen) {
+                    shinyDiscovered++;
                     shiniesTab.add(new ProjectedEntry(
                             sp.nationalDexNumber,
                             sp.generation,

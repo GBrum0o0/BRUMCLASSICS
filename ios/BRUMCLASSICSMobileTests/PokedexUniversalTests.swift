@@ -2,6 +2,21 @@ import XCTest
 @testable import BRUMCLASSICSMobile
 
 final class PokedexUniversalTests: XCTestCase {
+    func testRegionalCountersOnlyIncludeVisibleCaptures() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PokedexUniversalStore(registry: BrumExtensionRegistry(storageRoot: root))
+        for shiny in [false, true] {
+            _ = try store.recordCapture(nationalDexNumber: 1, isShiny: shiny, gameTitle: "Fixture")
+        }
+        for scope in ["all", "gen1", "gen2"] {
+            let view = try store.projectedView(scope: scope)
+            let expected = scope == "gen2" ? 0 : 1
+            XCTAssertEqual(view.summary.normalDiscovered, expected, scope)
+            XCTAssertEqual(view.summary.shinyDiscovered, expected, scope)
+        }
+    }
+
     func testCatalogFamilySyncAndDefaultRegions() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

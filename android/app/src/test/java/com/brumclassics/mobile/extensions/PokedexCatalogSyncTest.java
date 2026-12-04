@@ -41,6 +41,15 @@ public final class PokedexCatalogSyncTest {
         check(bulbasaur.discovered && "Seed Pokémon".equals(bulbasaur.genus) && bulbasaur.types.equals(Arrays.asList("Grass", "Poison"))
             && bulbasaur.heightMeters == 0.7 && bulbasaur.weightKg == 6.9 && bulbasaur.abilities.contains("Overgrow"), "enriched metadata survives transactions");
         check(engine.projectView().shiniesTab.isEmpty(), "normal does not unlock shiny; Android discovered-only shiny contract");
+        PokedexUniversalEngine regional = new PokedexUniversalEngine("primary", catalog);
+        regional.recordCapture(1, false, "Fixture", "fixture", "gba", "2026-12-04T10:00:00Z", "Fixture", "test");
+        regional.recordCapture(1, true, "Fixture", "fixture", "gba", "2026-12-04T10:00:00Z", "Fixture", "test");
+        for (String scope : Arrays.asList("all", "gen1", "gen2")) {
+            PokedexUniversalEngine.ProjectedView view = regional.projectView(scope);
+            int expected = "gen2".equals(scope) ? 0 : 1;
+            check(view.normalDiscovered == expected, "normal count scoped to " + scope);
+            check(view.shinyDiscovered == expected, "shiny count scoped to " + scope);
+        }
         for (String version : Arrays.asList("1.0.0", "1.1.0", "1.10.20")) check(PokedexUniversalEngine.isSupportedCatalogVersion(version), "compatible " + version);
         for (String version : Arrays.asList("1.", "1.1", "1.x.0", "1.01.0", "01.0.0", "1.1.0\n", "1.1.0-extra", "1.1.0.0", "99.0.0"))
             check(!PokedexUniversalEngine.isSupportedCatalogVersion(version), "reject " + version);
