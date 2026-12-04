@@ -389,7 +389,16 @@ final class PokedexUniversalTests: XCTestCase {
         // 1. Initial state must be closed Pokédex device
         XCTAssertFalse(coordinator.isDeviceOpen)
         XCTAssertEqual(coordinator.selectedTab, .pokemon)
+        XCTAssertEqual(coordinator.displayedEntries.count, 809)
+        coordinator.selectScope("gen1")
         XCTAssertEqual(coordinator.displayedEntries.count, 151)
+        coordinator.selectScope("gen7")
+        XCTAssertEqual(coordinator.displayedEntries.count, 88)
+        coordinator.searchQuery = "rowlet"
+        XCTAssertTrue(coordinator.displayedEntries.isEmpty, "Region filters must not reveal undiscovered species names")
+        coordinator.searchQuery = ""
+        coordinator.selectScope("all")
+        XCTAssertEqual(coordinator.displayedEntries.count, 809)
 
         // 2. Undiscovered species (#001 Bulbasaur) must NOT match search by hidden name "bulbasaur"
         coordinator.searchQuery = "bulbasaur"

@@ -243,7 +243,7 @@ final class PokedexUniversalCoordinator: ObservableObject {
     @Published private(set) var projectedView: PokedexProjectedView
     @Published var isDeviceOpen: Bool = false
     @Published var selectedTab: PokedexDisplayTab = .pokemon
-    @Published var selectedScope: String = "pilot"
+    @Published var selectedScope: String = "all"
     @Published var selectedDexNumber: Int = 1
     @Published var searchQuery: String = ""
     @Published var isExtensionEnabled: Bool = true
@@ -274,7 +274,7 @@ final class PokedexUniversalCoordinator: ObservableObject {
         self.store = store
         self.profileID = profileID
         self.isExtensionEnabled = BrumExtensionRegistry.shared.isEnabled(BrumExtensionManifest.pokedexUniversal.id, profileID: profileID)
-        self.projectedView = (try? store.projectedView(profileID: profileID, platform: "ios", scope: "pilot")) ?? Self.emptyProjectedView(profileID: profileID)
+        self.projectedView = (try? store.projectedView(profileID: profileID, platform: "ios", scope: "all")) ?? Self.emptyProjectedView(profileID: profileID)
         if let firstDiscovered = projectedView.tabs.pokemon.first(where: \.discovered) {
             self.selectedDexNumber = firstDiscovered.nationalDexNumber
         }
@@ -294,7 +294,7 @@ final class PokedexUniversalCoordinator: ObservableObject {
             enabledGenerations: [1],
             summary: PokedexViewSummary(
                 normalDiscovered: 0,
-                normalAvailableTotal: 151,
+                normalAvailableTotal: 809,
                 shinyDiscovered: 0,
                 totalCatalogSpecies: 809
             ),
@@ -1080,6 +1080,18 @@ struct PokedexGamingExtensionView: View {
 
                 // Expanded Electronic LCD List Screen + Compact Search
                 VStack(spacing: 6) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            kantoRegionButton(scope: "all", title: "Todas")
+                            ForEach(PokedexUniversalStore.catalogGenerations, id: \.self) { generation in
+                                kantoRegionButton(
+                                    scope: "gen\(generation)",
+                                    title: PokedexUniversalStore.catalogRegionNames[generation - 1]
+                                )
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("pokedex-regions")
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 11, weight: .bold))
@@ -1204,6 +1216,21 @@ struct PokedexGamingExtensionView: View {
             }
             .clipShape(KantoRoundedRect(corners: [.topRight, .bottomRight], radius: 18))
         }
+    }
+
+    private func kantoRegionButton(scope: String, title: String) -> some View {
+        let selected = coordinator.selectedScope == scope
+        return Button { coordinator.selectScope(scope) } label: {
+            Text(title.uppercased())
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(selected ? Color.white : Color(red: 0.55, green: 0.72, blue: 0.64))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(selected ? Color(red: 0.12, green: 0.23, blue: 0.20) : Color.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 4))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("pokedex-region-\(scope)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func kantoIvoryTabButton(tab: PokedexDisplayTab, title: String, identifier: String) -> some View {

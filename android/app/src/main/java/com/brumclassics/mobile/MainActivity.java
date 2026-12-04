@@ -145,7 +145,7 @@ public final class MainActivity extends Activity {
     private String gamingSection = "recent";
     private boolean pokedexDeviceOpen = false;
     private String pokedexActiveTab = "pokemon";
-    private String pokedexScope = "pilot";
+    private String pokedexScope = "all";
     private int pokedexSelectedDex = 1;
     private org.json.JSONObject activeRemoteGamepadSession = null;
 
@@ -2800,15 +2800,16 @@ public final class MainActivity extends Activity {
         tabRow.addView(shiniesTabBtn, weightedMargins(5, 0, 0, 0));
         rightPanel.addView(tabRow, new LinearLayout.LayoutParams(-1, dp(42)));
 
-        // Scope filter chips: Piloto (151) / G1–G7 (809) / G1..G7
+        // Catalog regions are independent from the list of verified capture adapters.
         android.widget.HorizontalScrollView scopeScroll = new android.widget.HorizontalScrollView(this);
         scopeScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout scopeRow = row();
-        String[][] scopeOpts = new String[][]{
-            {"pilot", "Piloto (151)"}, {"all", "G1–G7 (809)"},
-            {"gen1", "G1"}, {"gen2", "G2"}, {"gen3", "G3"},
-            {"gen4", "G4"}, {"gen5", "G5"}, {"gen6", "G6"}, {"gen7", "G7"}
-        };
+        java.util.List<String[]> scopeOpts = new java.util.ArrayList<>();
+        scopeOpts.add(new String[]{"all", "Todas (809)"});
+        for (int i = 0; i < com.brumclassics.mobile.extensions.PokedexUniversalEngine.CATALOG_GENERATIONS.size(); i++) {
+            int generation = com.brumclassics.mobile.extensions.PokedexUniversalEngine.CATALOG_GENERATIONS.get(i);
+            scopeOpts.add(new String[]{"gen" + generation, com.brumclassics.mobile.extensions.PokedexUniversalEngine.CATALOG_REGION_NAMES.get(i)});
+        }
         for (String[] opt : scopeOpts) {
             boolean active = opt[0].equals(pokedexScope);
             Button chip = gamingAction(opt[1], active, v -> {
