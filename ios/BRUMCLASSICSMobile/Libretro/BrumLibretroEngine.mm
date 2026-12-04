@@ -287,7 +287,7 @@ typedef struct {
 @class BrumLibretroViewController;
 static __weak BrumLibretroViewController *BrumCurrentHost;
 
-@interface BrumLibretroViewController () <UIGestureRecognizerDelegate> {
+@interface BrumLibretroViewController () <UIGestureRecognizerDelegate, UIAdaptivePresentationControllerDelegate> {
 @public
     void *_coreHandle;
     BrumRetroFunctions _core;
@@ -338,6 +338,9 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
     brum::FrameCadence _frameCadence;
     BOOL _paused;
     BOOL _explicitlyPaused;
+    BOOL _menuPaused;
+    __weak UIViewController *_pausePresentationController;
+    NSUInteger _orientationTransitionCount;
     BOOL _backgrounded;
     BOOL _audioInterrupted;
     int16_t _pointerX;
@@ -423,6 +426,9 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
     GLint _hardwareDisplayWidth;
     GLint _hardwareDisplayHeight;
     BOOL _hardwareDisplayReady;
+    BOOL _hardwareDisplayAttempted;
+    GLint _hardwareDisplayRequestedWidth;
+    GLint _hardwareDisplayRequestedHeight;
     BOOL _hardwarePending;
     BOOL _hardwareInitialized;
     uint64_t _videoCallbackCount;
@@ -445,6 +451,8 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
 - (void)persistSaveRAM;
 - (void)updateDisplayModeButton;
 - (void)showBrumQuickMenu;
+- (void)showControlsAdjustmentMenu;
+- (void)showVideoFilterMenu;
 - (void)refreshVideoFilterPresentation;
 - (void)applyVirtualControlsStyle;
 - (void)showStateMenu;
@@ -465,6 +473,10 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
 - (void)physicalControllerChanged:(NSNotification *)notification;
 - (void)syncPhysicalControllerUIWithToast:(BOOL)showToast;
 - (void)updatePauseState;
+- (void)finishMenuPause;
+- (void)presentPausedController:(UIViewController *)controller;
+- (void)continueMenuAfterDismissal:(dispatch_block_t)next;
+- (void)finishOrientationTransition;
 - (BOOL)configureHardware:(brum_retro_hw_render_callback *)callback;
 - (BOOL)initializeHardware:(NSError **)error;
 - (void)destroyHardware;
@@ -1509,6 +1521,7 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
     _hardwareDisplayWidth = 0;
     _hardwareDisplayHeight = 0;
     _hardwareDisplayReady = NO;
+    _hardwareDisplayAttempted = NO;
     if (_hardwareDepthStencil) glDeleteRenderbuffers(1, &_hardwareDepthStencil);
     if (_hardwareColorTexture) glDeleteTextures(1, &_hardwareColorTexture);
     if (_hardwareFramebuffer) glDeleteFramebuffers(1, &_hardwareFramebuffer);
@@ -1658,21 +1671,68 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     [self showStateStatus:message error:YES];
 }
 
+- (void)finishMenuPause {
+    _pausePresentationController = nil;
+    _menuPaused = NO;
+    [self updatePauseState];
+}
+
+- (void)presentPausedController:(UIViewController *)controller {
+    if (_stopped || _orientationTransitionCount || !self.view.window ||
+        self.presentedViewController || self.isBeingDismissed || self.transitionCoordinator) {
+        [self finishMenuPause];
+        return;
+    }
+    _menuPaused = YES;
+    _pausePresentationController = controller;
+    [self updatePauseState];
+    [self presentViewController:controller animated:YES completion:nil];
+    controller.presentationController.delegate = self;
+    // UIKit can reject a presentation without invoking its completion handler.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_pausePresentationController == controller &&
+            controller.presentingViewController != self) [self finishMenuPause];
+    });
+}
+
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    if (_pausePresentationController == presentationController.presentedViewController) [self finishMenuPause];
+}
+
+- (void)continueMenuAfterDismissal:(dispatch_block_t)next {
+    void (^presentNext)(void) = ^{
+        if (self->_stopped) { [self finishMenuPause]; return; }
+        next();
+    };
+    UIViewController *presented = self.presentedViewController;
+    id<UIViewControllerTransitionCoordinator> coordinator = presented.transitionCoordinator ?: self.transitionCoordinator;
+    if (presented.isBeingDismissed || (!presented && coordinator)) {
+        // UIAlertController starts its own dismissal before invoking an action.
+        // Join that transition instead of issuing a second dismiss request.
+        BOOL registered = [coordinator animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+            dispatch_async(dispatch_get_main_queue(), presentNext);
+        }];
+        if (!registered) dispatch_async(dispatch_get_main_queue(), presentNext);
+    } else if (presented) {
+        [self dismissViewControllerAnimated:YES completion:^{ dispatch_async(dispatch_get_main_queue(), presentNext); }];
+    } else {
+        dispatch_async(dispatch_get_main_queue(), presentNext);
+    }
+}
+
 - (void)shareDiagnostics {
     if (self.presentedViewController) return;
-    const BOOL wasPaused = _explicitlyPaused;
-    [self pause];
     UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[self.diagnosticsReport] applicationActivities:nil];
     __weak BrumLibretroViewController *weakSelf = self;
     share.completionWithItemsHandler = ^(__unused UIActivityType activity, __unused BOOL completed, __unused NSArray *items, __unused NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{ if (!wasPaused) [weakSelf resume]; });
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf finishMenuPause]; });
     };
     if (share.popoverPresentationController) {
         UIView *anchor = _brumMenuButton ?: self.view;
         share.popoverPresentationController.sourceView = anchor;
         share.popoverPresentationController.sourceRect = anchor.bounds;
     }
-    [self presentViewController:share animated:YES completion:nil];
+    [self presentPausedController:share];
 }
 
 - (void)showStartupFailure {
@@ -1702,6 +1762,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
     (void)notification;
     _backgrounded = NO;
+    _hardwareDisplayAttempted = NO;
     [self updatePauseState];
 }
 
@@ -1745,10 +1806,10 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 
 - (void)updatePauseState {
     if (_stopped || !_gameLoaded) return;
-    const BOOL shouldPause = _explicitlyPaused || _backgrounded || _audioInterrupted;
+    const BOOL shouldPause = _explicitlyPaused || _menuPaused || _orientationTransitionCount > 0 || _backgrounded || _audioInterrupted;
+    _displayLink.paused = shouldPause;
     if (_paused == shouldPause) return;
     _paused = shouldPause;
-    _displayLink.paused = shouldPause;
     _frameCadence.reset();
     if (shouldPause) {
         _input.clear();
@@ -2438,6 +2499,8 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 }
 
 - (BOOL)ensureHardwareDisplayDrawable {
+    NSAssert(NSThread.isMainThread, @"Drawable storage belongs to the main render thread");
+    if (_orientationTransitionCount > 0) return NO;
     if (!_hardwareInitialized || !_hardwareContext || _hardwareContext.API < kEAGLRenderingAPIOpenGLES3 ||
         !_hardwareDisplayLayer || !_hardwareDisplayFramebuffer || !_hardwareDisplayRenderbuffer) {
         return NO;
@@ -2447,15 +2510,23 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     const CGFloat scale = _hardwareDisplayLayer.contentsScale >= 1.0 ? _hardwareDisplayLayer.contentsScale : 1.0;
     const GLint expectedW = (GLint)llround(size.width * scale);
     const GLint expectedH = (GLint)llround(size.height * scale);
-    if (_hardwareDisplayReady && _hardwareDisplayWidth == expectedW && _hardwareDisplayHeight == expectedH) {
-        return YES;
+    if (_hardwareDisplayAttempted && _hardwareDisplayRequestedWidth == expectedW && _hardwareDisplayRequestedHeight == expectedH) {
+        return _hardwareDisplayReady;
     }
+    _hardwareDisplayAttempted = YES;
+    _hardwareDisplayRequestedWidth = expectedW;
+    _hardwareDisplayRequestedHeight = expectedH;
+    _hardwareDisplayReady = NO;
+    EAGLContext *previousContext = EAGLContext.currentContext;
+    if (![EAGLContext setCurrentContext:_hardwareContext]) return NO;
     GLint prevReadFBO = 0, prevDrawFBO = 0, prevRenderbuffer = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFBO);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDrawFBO);
     glGetIntegerv(GL_RENDERBUFFER_BINDING, &prevRenderbuffer);
     glBindFramebuffer(GL_FRAMEBUFFER, _hardwareDisplayFramebuffer);
     glBindRenderbuffer(GL_RENDERBUFFER, _hardwareDisplayRenderbuffer);
+    glFinish();
+    [_hardwareContext renderbufferStorage:GL_RENDERBUFFER fromDrawable:nil];
     BOOL attached = [_hardwareContext renderbufferStorage:GL_RENDERBUFFER fromDrawable:_hardwareDisplayLayer];
     GLint rbW = 0, rbH = 0;
     if (attached) {
@@ -2470,6 +2541,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)prevRenderbuffer);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prevReadFBO);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prevDrawFBO);
+    [EAGLContext setCurrentContext:previousContext];
     return _hardwareDisplayReady;
 }
 
@@ -2499,13 +2571,6 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         }
         return NO;
     }
-    if (_hardwareDisplayLayer.hidden || !_singleScreenLayer.hidden) {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        _singleScreenLayer.hidden = YES;
-        _hardwareDisplayLayer.hidden = NO;
-        [CATransaction commit];
-    }
     if (![self ensureHardwareDisplayDrawable]) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -2513,6 +2578,13 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         _singleScreenLayer.hidden = NO;
         [CATransaction commit];
         return NO;
+    }
+    if (_hardwareDisplayLayer.hidden || !_singleScreenLayer.hidden) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _singleScreenLayer.hidden = YES;
+        _hardwareDisplayLayer.hidden = NO;
+        [CATransaction commit];
     }
     while (glGetError() != GL_NO_ERROR) {}
     GLint prevReadFBO = 0, prevDrawFBO = 0, prevReadBuffer = GL_COLOR_ATTACHMENT0, prevRenderbuffer = 0;
@@ -2547,6 +2619,8 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prevDrawFBO);
     glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)prevRenderbuffer);
     if (!presented) {
+        // Keep CPU fallback stable until a geometry/lifecycle change retries it.
+        _hardwareDisplayReady = NO;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         _hardwareDisplayLayer.hidden = YES;
@@ -2594,6 +2668,36 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     [CATransaction commit];
 }
 
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return ([_emulatedSystemID isEqualToString:@"nds"] || [_emulatedSystemID isEqualToString:@"3ds"])
+        ? UIInterfaceOrientationMaskAllButUpsideDown : UIInterfaceOrientationMaskLandscape;
+}
+
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
+    return UIInterfaceOrientationLandscapeRight;
+}
+
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    ++_orientationTransitionCount;
+    [self updatePauseState];
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    // Completion also runs for cancelled transitions. A rejected animation must
+    // release its own pause immediately, without clearing other pause reasons.
+    BOOL registered = [coordinator animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+        [self finishOrientationTransition];
+    }];
+    if (!registered) [self finishOrientationTransition];
+}
+
+- (void)finishOrientationTransition {
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+    _hardwareDisplayReady = NO;
+    _hardwareDisplayAttempted = NO;
+    if (_orientationTransitionCount) --_orientationTransitionCount;
+    [self updatePauseState];
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self layoutScreens];
@@ -2633,10 +2737,15 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
                                               _singleViewport.frame.width, _singleViewport.frame.height);
         _singleScreenLayer.frame = targetFrame;
         if (_hardwareDisplayLayer) {
-            if (!CGSizeEqualToSize(_hardwareDisplayLayer.bounds.size, targetFrame.size)) {
+            const CGFloat scale = MAX(1.0, _hardwareDisplayLayer.contentsScale);
+            const CGRect drawableFrame = CGRectMake(round(targetFrame.origin.x * scale) / scale,
+                round(targetFrame.origin.y * scale) / scale,
+                round(targetFrame.size.width * scale) / scale, round(targetFrame.size.height * scale) / scale);
+            if (!CGSizeEqualToSize(_hardwareDisplayLayer.bounds.size, drawableFrame.size)) {
                 _hardwareDisplayReady = NO;
+                _hardwareDisplayAttempted = NO;
             }
-            _hardwareDisplayLayer.frame = targetFrame;
+            _hardwareDisplayLayer.frame = drawableFrame;
             if (!showSingle) _hardwareDisplayLayer.hidden = YES;
         }
         if (_scanlineOverlayLayer) {
@@ -2672,8 +2781,6 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 
 - (void)showScreenMenu {
     if (self.presentedViewController) return;
-    const BOOL wasPaused = _explicitlyPaused;
-    [self pause];
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"TELAS" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray<NSString *> *titles = @[@"Superior em cima", @"Inferior em cima", @"Superior à esquerda", @"Inferior à esquerda", @"Somente superior", @"Somente inferior", @"Superior em destaque", @"Inferior em destaque"];
     for (NSUInteger i = 0; i < titles.count; i++) {
@@ -2683,24 +2790,24 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
             self->_pointerPressed = NO;
             self->_pointerLatchFrames = 0;
             [self layoutScreens];
-            if (!wasPaused) [self resume];
+            [self finishMenuPause];
         }]];
     }
     [menu addAction:[UIAlertAction actionWithTitle:@"Girar telas 90°" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         self->_screenManager.quarterTurns = (self->_screenManager.quarterTurns + 1) % 4;
         [self layoutScreens];
-        if (!wasPaused) [self resume];
+        [self finishMenuPause];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Alternar escala 75% / 100%" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         self->_screenManager.scale = self->_screenManager.scale == 1 ? 0.75 : 1;
         [self layoutScreens];
-        if (!wasPaused) [self resume];
+        [self finishMenuPause];
     }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Voltar ao jogo" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) { if (!wasPaused) [self resume]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Voltar ao jogo" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) { [self finishMenuPause]; }]];
     UIView *anchor = _brumMenuButton ?: self.view;
     menu.popoverPresentationController.sourceView = anchor;
     menu.popoverPresentationController.sourceRect = anchor.bounds;
-    [self presentViewController:menu animated:YES completion:nil];
+    [self presentPausedController:menu];
 }
 
 - (void)toggleFastForward {
@@ -2778,10 +2885,9 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 }
 
 - (void)showStateMenu {
-    if (!_gameLoaded || _stopped || self.presentedViewController) return;
-    if (!(self.capabilities & BrumBackendSaveState)) { [self showStateStatus:@"ESTADO RÁPIDO INDISPONÍVEL" error:YES]; return; }
-    const BOOL wasPaused = _explicitlyPaused;
-    [self pause];
+    if (!_gameLoaded || _stopped) { [self finishMenuPause]; return; }
+    if (self.presentedViewController) return;
+    if (!(self.capabilities & BrumBackendSaveState)) { [self finishMenuPause]; [self showStateStatus:@"ESTADO RÁPIDO INDISPONÍVEL" error:YES]; return; }
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"ESTADOS RÁPIDOS"
                                                                    message:@"O save normal continua separado. Escolha um dos três slots locais."
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
@@ -2789,20 +2895,20 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         NSInteger selected = slot;
         [menu addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Salvar no slot %ld", (long)slot]
                                                  style:UIAlertActionStyleDefault
-                                               handler:^(__unused UIAlertAction *action) { [self saveStateAtSlot:selected]; if (!wasPaused) [self resume]; }]];
+                                               handler:^(__unused UIAlertAction *action) { [self saveStateAtSlot:selected]; [self finishMenuPause]; }]];
         UIAlertAction *load = [UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Carregar slot %ld", (long)slot]
                                                        style:UIAlertActionStyleDefault
-                                                     handler:^(__unused UIAlertAction *action) { [self loadStateAtSlot:selected]; if (!wasPaused) [self resume]; }];
+                                                     handler:^(__unused UIAlertAction *action) { [self loadStateAtSlot:selected]; [self finishMenuPause]; }];
         load.enabled = [NSFileManager.defaultManager fileExistsAtPath:[self statePathForSlot:slot]];
         [menu addAction:load];
     }
-    [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) { if (!wasPaused) [self resume]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) { [self finishMenuPause]; }]];
     if (menu.popoverPresentationController) {
         UIView *anchor = _brumMenuButton ?: self.view;
         menu.popoverPresentationController.sourceView = anchor;
         menu.popoverPresentationController.sourceRect = anchor.bounds;
     }
-    [self presentViewController:menu animated:YES completion:nil];
+    [self presentPausedController:menu];
 }
 
 - (void)saveStateAtSlot:(NSInteger)slot {
@@ -2867,8 +2973,6 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 
 - (void)showBrumQuickMenu {
     if (_stopped || self.presentedViewController) return;
-    const BOOL wasPaused = _explicitlyPaused;
-    [self pause];
     NSString *title = _gameTitle.length ? _gameTitle : _coreDisplayName;
     NSString *menuMessage = _raStatusSummary.length
         ? [NSString stringWithFormat:@"BRUM CORE · %@\n%@", _coreDisplayName, _raStatusSummary]
@@ -2879,29 +2983,27 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     NSString *padLabel = _manualControlsHidden ? @"Mostrar controles na tela" : @"Ocultar controles na tela";
     [menu addAction:[UIAlertAction actionWithTitle:padLabel style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         [self toggleControlsVisibility];
-        if (!wasPaused) [self resume];
+        [self finishMenuPause];
     }]];
     if (_padModeButton) {
         NSString *stickLabel = _dpadMode ? @"Controle esquerdo: Analógico" : @"Controle esquerdo: D-Pad";
         [menu addAction:[UIAlertAction actionWithTitle:stickLabel style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             [self toggleAnalogPadMode];
-            if (!wasPaused) [self resume];
+            [self finishMenuPause];
         }]];
     }
     [menu addAction:[UIAlertAction actionWithTitle:@"Ajuste de controles" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [self showControlsAdjustmentMenu:wasPaused];
+        [self continueMenuAfterDismissal:^{ [self showControlsAdjustmentMenu]; }];
     }]];
     UIAlertAction *slotsAction = [UIAlertAction actionWithTitle:@"Estados rápidos (Slots)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        if (!wasPaused) _explicitlyPaused = NO;
-        [self showStateMenu];
+        [self continueMenuAfterDismissal:^{ [self showStateMenu]; }];
     }];
     slotsAction.enabled = _gameLoaded && (self.capabilities & BrumBackendSaveState) != 0;
     [menu addAction:slotsAction];
 
     if (_screenManager.screens.size() > 1) {
         [menu addAction:[UIAlertAction actionWithTitle:@"Dimensão e layout das telas" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            if (!wasPaused) _explicitlyPaused = NO;
-            [self showScreenMenu];
+            [self continueMenuAfterDismissal:^{ [self showScreenMenu]; }];
         }]];
     } else {
         NSString *displayTitle = _screenFillsDisplay
@@ -2915,37 +3017,37 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
             } else {
                 [self toggleDisplayMode];
             }
-            if (!wasPaused) [self resume];
+            [self finishMenuPause];
         }]];
     }
     [menu addAction:[UIAlertAction actionWithTitle:@"Gráficos e filtros (ao vivo)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [self showVideoFilterMenu:wasPaused];
+        [self continueMenuAfterDismissal:^{ [self showVideoFilterMenu]; }];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:(_fastForwardEnabled ? @"Avanço rápido (5×): Desativar" : @"Avanço rápido (5×): Ativar")
                                              style:UIAlertActionStyleDefault
                                            handler:^(__unused UIAlertAction *action) {
         [self toggleFastForward];
-        if (!wasPaused) [self resume];
+        [self finishMenuPause];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Diagnóstico da sessão" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        if (!wasPaused) _explicitlyPaused = NO;
-        [self shareDiagnostics];
+        [self continueMenuAfterDismissal:^{ [self shareDiagnostics]; }];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Sair do jogo" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
         [self closeEmulator];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Voltar ao jogo" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
-        if (!wasPaused) [self resume];
+        [self finishMenuPause];
+        [self resume];
     }]];
     if (menu.popoverPresentationController) {
         UIView *anchor = _brumMenuButton ?: self.view;
         menu.popoverPresentationController.sourceView = anchor;
         menu.popoverPresentationController.sourceRect = anchor.bounds;
     }
-    [self presentViewController:menu animated:YES completion:nil];
+    [self presentPausedController:menu];
 }
 
-- (void)showControlsAdjustmentMenu:(BOOL)wasPaused {
+- (void)showControlsAdjustmentMenu {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"AJUSTE DE CONTROLES"
                                                                     message:@"Opacidade e escala aplicadas imediatamente na tela."
@@ -2961,7 +3063,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         [sheet addAction:[UIAlertAction actionWithTitle:item[@"label"] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             [defaults setDouble:v forKey:@"BrumVirtualControlsOpacity"];
             [self applyVirtualControlsStyle];
-            if (!wasPaused) [self resume];
+            [self finishMenuPause];
         }]];
     }
     NSArray<NSDictionary *> *scales = @[
@@ -2974,21 +3076,21 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         [sheet addAction:[UIAlertAction actionWithTitle:item[@"label"] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             [defaults setDouble:v forKey:@"BrumVirtualControlsScale"];
             [self applyVirtualControlsStyle];
-            if (!wasPaused) [self resume];
+            [self finishMenuPause];
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Voltar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
-        if (!wasPaused) [self resume];
+        [self finishMenuPause];
     }]];
     if (sheet.popoverPresentationController) {
         UIView *anchor = _brumMenuButton ?: self.view;
         sheet.popoverPresentationController.sourceView = anchor;
         sheet.popoverPresentationController.sourceRect = anchor.bounds;
     }
-    [self presentViewController:sheet animated:YES completion:nil];
+    [self presentPausedController:sheet];
 }
 
-- (void)showVideoFilterMenu:(BOOL)wasPaused {
+- (void)showVideoFilterMenu {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"GRÁFICOS E FILTROS"
                                                                     message:@"Aplicado instantaneamente sem reiniciar o jogo."
                                                              preferredStyle:UIAlertControllerStyleActionSheet];
@@ -3008,18 +3110,18 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
             self.videoFilterMode = mode;
             [self refreshVideoFilterPresentation];
             [self showStateStatus:[NSString stringWithFormat:@"FILTRO: %@", entry[@"title"]] error:NO];
-            if (!wasPaused) [self resume];
+            [self finishMenuPause];
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Voltar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
-        if (!wasPaused) [self resume];
+        [self finishMenuPause];
     }]];
     if (sheet.popoverPresentationController) {
         UIView *anchor = _brumMenuButton ?: self.view;
         sheet.popoverPresentationController.sourceView = anchor;
         sheet.popoverPresentationController.sourceRect = anchor.bounds;
     }
-    [self presentViewController:sheet animated:YES completion:nil];
+    [self presentPausedController:sheet];
 }
 
 - (BOOL)startCore:(NSError **)error {
@@ -3108,6 +3210,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(runFrame)];
     [self configureDisplayCadence:avInfo.timing.fps];
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    [self updatePauseState];
     return YES;
 }
 
@@ -3810,7 +3913,8 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     // A full-screen sharing sheet is not the end of the game session.
-    if (!self.presentedViewController) [self stopCore];
+    if (self.isBeingDismissed || self.isMovingFromParentViewController ||
+        self.parentViewController.isBeingDismissed) [self stopCore];
 }
 
 - (void)dealloc {

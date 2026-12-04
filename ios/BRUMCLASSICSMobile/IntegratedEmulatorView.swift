@@ -121,9 +121,9 @@ struct IntegratedEmulatorView: View {
                 }
             }
         }
-        .onAppear { GamingOrientation.request(.landscape) }
+        .onAppear { GamingOrientation.request(GamingOrientation.gameplayMask(for: IntegratedEmulatorSupport.system(for: rom))) }
         .onDisappear {
-            if returnsToPortrait { GamingOrientation.request(.portrait) }
+            GamingOrientation.request(returnsToPortrait ? .portrait : .landscape)
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
@@ -206,4 +206,10 @@ private struct BrumLibretroController: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ uiViewController: UIViewController, coordinator: ()) {
+        // SwiftUI removal is a real session exit. Rotation/layout never dismantles
+        // this representable, and a sharing sheet only changes visibility.
+        (uiViewController as? BrumLibretroViewController)?.stopCore()
+    }
 }

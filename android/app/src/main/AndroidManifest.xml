@@ -27,7 +27,7 @@
             android:grantUriPermissions="true" />
         <activity
             android:name=".MainActivity"
-            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:screenOrientation="unspecified"
             android:exported="true">
             <intent-filter>
@@ -49,13 +49,13 @@
         </activity>
         <activity
             android:name=".emulation.IntegratedEmulatorActivity"
-            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:screenOrientation="sensorLandscape"
             android:exported="false"
             android:theme="@style/AppTheme" />
         <activity
             android:name=".murb.MurbRemoteGamepadActivity"
-            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:screenOrientation="sensorLandscape"
             android:exported="false"
             android:theme="@style/AppTheme" />

@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 @main
 struct BRUMCLASSICSMobileApp: App {
+    @UIApplicationDelegateAdaptor(BrumOrientationDelegate.self) private var appDelegate
     @StateObject private var store = AppStore()
     @StateObject private var pocket = PocketClassicsStore()
     @Environment(\.scenePhase) private var scenePhase
@@ -135,5 +137,13 @@ private struct GamingTabBar: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(title))
         .accessibilityIdentifier("main-tab-\(value)")
+    }
+}
+
+// Geometry requests choose an orientation; the delegate mask keeps that policy
+// in force when the device moves again or UIKit presents another controller.
+@MainActor final class BrumOrientationDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        GamingOrientation.allowedOrientations
     }
 }

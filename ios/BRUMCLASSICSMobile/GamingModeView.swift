@@ -1783,10 +1783,21 @@ private struct GamingROMDetailView: View {
 }
 
 @MainActor enum GamingOrientation {
+    static private(set) var allowedOrientations: UIInterfaceOrientationMask = .allButUpsideDown
+
+    static func gameplayMask(for system: EmulatedSystemID?) -> UIInterfaceOrientationMask {
+        system == .nintendoDS || system == .nintendo3DS ? .allButUpsideDown : .landscape
+    }
+
     static func request(_ orientations: UIInterfaceOrientationMask) {
+        allowedOrientations = orientations
         guard #available(iOS 16.0, *) else { return }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        for window in scene.windows {
+            window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            window.rootViewController?.presentedViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientations)) { _ in }
     }
 }
