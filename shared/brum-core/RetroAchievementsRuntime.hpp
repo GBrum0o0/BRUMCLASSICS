@@ -6,9 +6,11 @@
 #include "rc_libretro.h"
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -61,6 +63,8 @@ struct RetroAchievementsCallbacks {
                                                 const std::string &errorMessage)>;
 
     std::string userAgent = "BRUMCLASSICS/1.0";
+    // Must complete once on success, error or cancellation, including dispatch failures.
+    // The runtime retains vendor request resources until the completion is delivered.
     HttpPostFn httpPost;
     CoreMemoryFn getCoreMemory;
     ConfirmedUnlockFn onConfirmedUnlock;
@@ -107,6 +111,11 @@ public:
     static bool isAwardResponseConfirmed(int httpStatus, const std::string &responseBody, uint32_t *outAchievementId = nullptr);
 
 private:
+#ifdef BRUM_RA_TESTING
+    friend struct RetroAchievementsRuntimeTestAccess;
+    std::function<void(const char *)> testHook_;
+    void testPoint(const char *point) { if (testHook_) testHook_(point); }
+#endif
     static uint32_t RC_CCONV readMemoryBridge(uint32_t address, uint8_t *buffer, uint32_t numBytes, rc_client_t *client);
     static void RC_CCONV serverCallBridge(const rc_api_request_t *request,
                                           rc_client_server_callback_t callback,
@@ -124,10 +133,37 @@ private:
     void handleLoadGameResult(int result, const char *errorMessage);
     void handleAwardConfirmed(uint32_t achievementId);
     void maybeEmitConfirmed(uint32_t achievementId);
-    void updateSummaryLocked();
+    struct SummarySnapshot {
+        uint32_t unlocked = 0;
+        uint32_t total = 0;
+        std::string richPresence;
+    };
+    SummarySnapshot captureSummary(); // operation gate held, never mutex_
+    void applySummaryLocked(const SummarySnapshot &summary);
     void notifyStatus(const RetroAchievementsStatus &snapshot);
+    void enqueueNotification(std::function<void()> notification);
 
-    struct LifetimeGuard { std::recursive_mutex mutex; bool alive = true; };
+    // Every client/memory operation and HTTP completion enters this gate BEFORE mutex_.
+    // The guard outlives this object so a late transport completion can check alive safely.
+    struct LifetimeGuard {
+        std::recursive_mutex mutex;
+        bool alive = true;
+        size_t pendingRequests = 0;
+        rc_client_t *retiredClient = nullptr;
+        size_t depth = 0;
+        bool dispatching = false;
+        std::deque<std::function<void()>> notifications;
+    };
+    class Operation {
+    public:
+        explicit Operation(std::shared_ptr<LifetimeGuard> life, RetroAchievementsRuntime *owner = nullptr);
+        ~Operation() noexcept;
+        Operation(const Operation &) = delete;
+        Operation &operator=(const Operation &) = delete;
+    private:
+        std::shared_ptr<LifetimeGuard> life_;
+        std::unique_lock<std::recursive_mutex> lock_;
+    };
 
     RetroAchievementsCallbacks callbacks_;
     std::shared_ptr<LifetimeGuard> lifetime_;
@@ -142,6 +178,9 @@ private:
     AchievementDeduplicator deduplicator_;
     std::string pendingFilePath_;
     uint32_t pendingConsoleId_ = 0;
+    uint64_t sessionEpoch_ = 0; // protected by the operation gate, including HTTP completions
+    std::optional<uint64_t> awardResponseEpoch_;
+    std::unordered_map<void *, uint64_t> awardRequestEpochs_;
 };
 
 } // namespace brum

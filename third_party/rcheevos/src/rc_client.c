@@ -639,6 +639,11 @@ static int rc_client_should_retry(const rc_api_server_response_t* server_respons
   }
 }
 
+int RC_CCONV brum_rc_client_response_is_retryable(const rc_api_server_response_t* server_response)
+{
+  return rc_client_should_retry(server_response);
+}
+
 static int rc_client_get_image_url(char buffer[], size_t buffer_size, int image_type, const char* image_name)
 {
   rc_api_fetch_image_request_t image_request;
@@ -4621,6 +4626,7 @@ typedef struct rc_client_award_achievement_callback_data_t
   uint32_t retry_count;
   uint8_t hardcore;
   const char* game_hash;
+  char game_hash_storage[33]; /* BRUM: request must not borrow freed game storage */
   rc_clock_t unlock_time;
   rc_client_t* client;
   rc_client_scheduled_callback_data_t* scheduled_callback_data;
@@ -4728,7 +4734,9 @@ static void rc_client_award_achievement_callback(const rc_api_server_response_t*
             ach_data->hardcore ? award_achievement_response.new_player_score : award_achievement_response.new_player_score_softcore);
       }
 
-      if (award_achievement_response.achievements_remaining == 0) {
+      if (award_achievement_response.achievements_remaining == 0 &&
+          ach_data->client->game && ach_data->game_hash &&
+          strcmp(ach_data->game_hash, ach_data->client->game->public_.hash) == 0) {
         rc_client_subset_info_t* subset;
         for (subset = ach_data->client->game->subsets; subset; subset = subset->next) {
           if (subset->mastery == RC_CLIENT_MASTERY_STATE_NONE &&
@@ -4849,8 +4857,10 @@ static void rc_client_award_achievement(rc_client_t* client, rc_client_achieveme
   callback_data->hardcore = client->state.hardcore;
   callback_data->unlock_time = client->callbacks.get_time_millisecs(client);
 
-  if (client->game) /* may be NULL if this gets called while unloading the game (from another thread - events are raised outside the lock) */
-    callback_data->game_hash = client->game->public_.hash;
+  if (client->game) { /* request data outlives the game when a response arrives late */
+    strncpy(callback_data->game_hash_storage, client->game->public_.hash, sizeof(callback_data->game_hash_storage) - 1);
+    callback_data->game_hash = callback_data->game_hash_storage;
+  }
 
   RC_CLIENT_LOG_INFO_FORMATTED(client, "Awarding achievement %u: %s", achievement->public_.id, achievement->public_.title);
   rc_client_award_achievement_server_call(callback_data);
@@ -6214,14 +6224,14 @@ static void rc_client_raise_achievement_events(rc_client_t* client, rc_client_su
   }
 }
 
-static void rc_client_raise_mastery_event(rc_client_t* client, rc_client_subset_info_t* subset)
+static void rc_client_raise_mastery_event(rc_client_t* client, rc_client_game_info_t* game, rc_client_subset_info_t* subset)
 {
   rc_client_event_t client_event;
 
   memset(&client_event, 0, sizeof(client_event));
   client_event.subset = &subset->public_;
 
-  if (subset == client->game->subsets)
+  if (subset == game->subsets)
     client_event.type = RC_CLIENT_EVENT_GAME_COMPLETED;
   else
     client_event.type = RC_CLIENT_EVENT_SUBSET_COMPLETED;
@@ -6381,7 +6391,7 @@ static void rc_client_reset_pending_events(rc_client_t* client)
     subset->pending_events = RC_CLIENT_SUBSET_PENDING_EVENT_NONE;
 }
 
-static void rc_client_subset_raise_pending_events(rc_client_t* client, rc_client_subset_info_t* subset)
+static void rc_client_subset_raise_pending_events(rc_client_t* client, rc_client_game_info_t* game, rc_client_subset_info_t* subset)
 {
   /* raise any pending achievement events */
   if (subset->pending_events & RC_CLIENT_SUBSET_PENDING_EVENT_ACHIEVEMENT)
@@ -6393,7 +6403,7 @@ static void rc_client_subset_raise_pending_events(rc_client_t* client, rc_client
 
   /* raise mastery event if pending */
   if (subset->mastery == RC_CLIENT_MASTERY_STATE_PENDING)
-    rc_client_raise_mastery_event(client, subset);
+    rc_client_raise_mastery_event(client, game, subset);
 }
 
 static void rc_client_raise_pending_events(rc_client_t* client, rc_client_game_info_t* game)
@@ -6405,7 +6415,7 @@ static void rc_client_raise_pending_events(rc_client_t* client, rc_client_game_i
     rc_client_raise_leaderboard_tracker_events(client, game);
 
   for (subset = game->subsets; subset; subset = subset->next)
-    rc_client_subset_raise_pending_events(client, subset);
+    rc_client_subset_raise_pending_events(client, game, subset);
 
   /* raise progress tracker events after achievement events so formatted values are updated for tracker event */
   if (game->pending_events & RC_CLIENT_GAME_PENDING_EVENT_PROGRESS_TRACKER)

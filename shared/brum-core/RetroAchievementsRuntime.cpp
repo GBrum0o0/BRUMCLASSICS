@@ -36,6 +36,17 @@ bool containsQueryParam(const std::string &haystack, const char *needle) {
     return haystack.find(needle) != std::string::npos;
 }
 
+bool isTerminalAwardResponse(const rc_api_server_response_t &response) {
+    rc_api_award_achievement_response_t parsed{};
+    const int result = rc_api_process_award_achievement_server_response(&parsed, &response);
+    // This matches the pinned official callback's success/permanent-error branches.
+    // Retry policy comes from the vendor helper rather than a second status-code list.
+    const bool terminal = (result == RC_OK && parsed.response.succeeded) ||
+        (parsed.response.error_message && !brum_rc_client_response_is_retryable(&response));
+    rc_api_destroy_award_achievement_response(&parsed);
+    return terminal;
+}
+
 #ifdef _WIN32
 void *RC_CCONV winOpenFile(const char *path_utf8) {
     if (!path_utf8 || !path_utf8[0]) return nullptr;
@@ -67,6 +78,49 @@ void RC_CCONV winCloseFile(void *file_handle) {
 
 } // namespace
 
+RetroAchievementsRuntime::Operation::Operation(std::shared_ptr<LifetimeGuard> life, RetroAchievementsRuntime *owner)
+    : life_(std::move(life)), lock_(life_->mutex, std::defer_lock) {
+#ifdef BRUM_RA_TESTING
+    if (!lock_.try_lock()) {
+        if (owner) owner->testPoint("gate_blocked");
+        lock_.lock();
+    }
+#else
+    (void)owner;
+    lock_.lock();
+#endif
+    ++life_->depth;
+}
+
+RetroAchievementsRuntime::Operation::~Operation() noexcept {
+    if (--life_->depth != 0 || life_->dispatching || !life_->alive) return;
+    life_->dispatching = true;
+    lock_.unlock();
+    // Notifications own their data and callbacks, never this or vendor pointers. A callback
+    // may reenter or destroy the runtime. Reentrant operations append to this same FIFO.
+    try {
+        for (;;) {
+            std::function<void()> notification;
+            {
+                std::lock_guard<std::recursive_mutex> gate(life_->mutex);
+                if (!life_->alive || life_->notifications.empty()) {
+                    life_->dispatching = false;
+                    return;
+                }
+                notification = std::move(life_->notifications.front());
+                life_->notifications.pop_front();
+            }
+            // Host observers must never throw across a vendor C callback or a
+            // destructor. Continue draining independent notifications if one fails.
+            try { notification(); } catch (...) {}
+        }
+    } catch (...) {
+        std::lock_guard<std::recursive_mutex> gate(life_->mutex);
+        life_->dispatching = false;
+        // Mutex/system failures must not propagate from an operation destructor.
+    }
+}
+
 RetroAchievementsRuntime::RetroAchievementsRuntime(RetroAchievementsCallbacks callbacks)
     : callbacks_(std::move(callbacks)),
       lifetime_(std::make_shared<LifetimeGuard>()) {
@@ -92,6 +146,10 @@ RetroAchievementsRuntime::RetroAchievementsRuntime(RetroAchievementsCallbacks ca
 }
 
 RetroAchievementsRuntime::~RetroAchievementsRuntime() {
+    // Same outer gate as frames and completions; never wait on it while holding mutex_.
+    Operation operation(lifetime_, this);
+    lifetime_->alive = false;
+    lifetime_->notifications.clear();
     rc_client_t *toDestroy = nullptr;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -103,35 +161,37 @@ RetroAchievementsRuntime::~RetroAchievementsRuntime() {
             hasMemoryRegions_ = false;
         }
     }
-    if (lifetime_) {
-        std::lock_guard<std::recursive_mutex> lifeLock(lifetime_->mutex);
-        lifetime_->alive = false;
-        if (toDestroy) {
-            rc_client_unload_game(toDestroy);
+    if (toDestroy) {
+        rc_client_set_userdata(toDestroy, nullptr);
+        rc_client_unload_game(toDestroy);
+        if (lifetime_->pendingRequests) {
+            // Vendor request contexts can still reference the client. Keep only
+            // that client alive (with no host userdata) until completions clean up.
+            lifetime_->retiredClient = toDestroy;
+        } else {
             rc_client_destroy(toDestroy);
         }
-    } else if (toDestroy) {
-        rc_client_unload_game(toDestroy);
-        rc_client_destroy(toDestroy);
     }
 }
 
 void RetroAchievementsRuntime::setHost(const std::string &hostname) {
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    Operation operation(lifetime_, this);
     if (client_ && !hostname.empty()) {
         rc_client_set_host(client_, hostname.c_str());
     }
 }
 
 void RetroAchievementsRuntime::setHardcoreEnabled(bool enabled) {
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    Operation operation(lifetime_, this);
     if (client_) {
         rc_client_set_hardcore_enabled(client_, enabled ? 1 : 0);
+        std::lock_guard<std::recursive_mutex> lock(mutex_);
         status_.hardcore = enabled;
     }
 }
 
 void RetroAchievementsRuntime::loginWithPassword(const std::string &username, const std::string &password) {
+    Operation operation(lifetime_, this);
     RetroAchievementsStatus snapshot;
     rc_client_t *c = nullptr;
     {
@@ -152,11 +212,14 @@ void RetroAchievementsRuntime::loginWithPassword(const std::string &username, co
     if (c && !username.empty() && !password.empty()) {
         rc_client_begin_login_with_password(c, username.c_str(), password.c_str(), loginCallbackBridge, this);
     } else if (callbacks_.onLoginCompleted) {
-        callbacks_.onLoginCompleted(false, username, {}, "Informe usuário e senha RetroAchievements.");
+        enqueueNotification([callback = callbacks_.onLoginCompleted, username] {
+            callback(false, username, {}, "Informe usuário e senha RetroAchievements.");
+        });
     }
 }
 
 void RetroAchievementsRuntime::loginWithToken(const std::string &username, const std::string &token) {
+    Operation operation(lifetime_, this);
     RetroAchievementsStatus snapshot;
     rc_client_t *c = nullptr;
     {
@@ -181,6 +244,7 @@ void RetroAchievementsRuntime::loginWithToken(const std::string &username, const
 }
 
 void RetroAchievementsRuntime::configureMemoryMap(const struct retro_memory_map *mmap, uint32_t consoleId) {
+    Operation operation(lifetime_, this);
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (hasMemoryRegions_) {
         rc_libretro_memory_destroy(&regions_);
@@ -210,6 +274,8 @@ void RetroAchievementsRuntime::startGame(uint32_t consoleId,
                                          size_t romSize,
                                          const struct retro_memory_map *mmap,
                                          bool deferMemoryInit) {
+    Operation operation(lifetime_, this);
+    ++sessionEpoch_;
     RetroAchievementsStatus snapshot;
     rc_client_t *c = nullptr;
     bool unsupported = (consoleId == RC_CONSOLE_UNKNOWN || consoleId == RC_CONSOLE_NINTENDO_3DS);
@@ -249,12 +315,16 @@ void RetroAchievementsRuntime::startGame(uint32_t consoleId,
                 memoryReady_ = false;
                 status_.memoryReady = false;
             } else {
-                configureMemoryMap(mmap, consoleId);
+                // Initialize below, outside the status lock (the operation gate stays held).
             }
             status_.state = "identifying";
             status_.message = "Identificando hash oficial da mídia no RetroAchievements...";
             snapshot = status_;
         }
+    }
+    if (!unsupported && !deferMemoryInit) {
+        configureMemoryMap(mmap, consoleId);
+        snapshot = status();
     }
     notifyStatus(snapshot);
     if (!unsupported && c) {
@@ -265,6 +335,7 @@ void RetroAchievementsRuntime::startGame(uint32_t consoleId,
 }
 
 void RetroAchievementsRuntime::doFrame() {
+    Operation operation(lifetime_, this);
     rc_client_t *c = nullptr;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -275,6 +346,7 @@ void RetroAchievementsRuntime::doFrame() {
 }
 
 void RetroAchievementsRuntime::idle() {
+    Operation operation(lifetime_, this);
     rc_client_t *c = nullptr;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -285,6 +357,7 @@ void RetroAchievementsRuntime::idle() {
 }
 
 void RetroAchievementsRuntime::reset() {
+    Operation operation(lifetime_, this);
     rc_client_t *c = nullptr;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -294,6 +367,8 @@ void RetroAchievementsRuntime::reset() {
 }
 
 void RetroAchievementsRuntime::unloadGame() {
+    Operation operation(lifetime_, this);
+    ++sessionEpoch_;
     rc_client_t *c = nullptr;
     RetroAchievementsStatus snapshot;
     {
@@ -358,6 +433,9 @@ bool RetroAchievementsRuntime::isAwardResponseConfirmed(int httpStatus,
 uint32_t RC_CCONV RetroAchievementsRuntime::readMemoryBridge(uint32_t address, uint8_t *buffer, uint32_t numBytes, rc_client_t *client) {
     auto *self = static_cast<RetroAchievementsRuntime *>(rc_client_get_userdata(client));
     if (!self || !buffer || numBytes == 0) return 0;
+#ifdef BRUM_RA_TESTING
+    self->testPoint("read_before_runtime");
+#endif
     std::lock_guard<std::recursive_mutex> lock(self->mutex_);
     if (!self->hasMemoryRegions_ || !self->memoryReady_) return 0;
     return rc_libretro_memory_read(&self->regions_, address, buffer, numBytes);
@@ -381,11 +459,31 @@ void RC_CCONV RetroAchievementsRuntime::serverCallBridge(const rc_api_request_t 
     const std::string contentType = request->content_type ? request->content_type : "application/x-www-form-urlencoded";
     const bool isAwardRequest = containsQueryParam(url, "r=awardachievement") || containsQueryParam(postData, "r=awardachievement");
     std::shared_ptr<LifetimeGuard> life = self->lifetime_;
+    // callbackData identifies one logical vendor award across immediate and scheduled
+    // retries. Keep its original epoch until the official callback frees that request.
+    const uint64_t epoch = isAwardRequest
+        ? self->awardRequestEpochs_.emplace(callbackData, self->sessionEpoch_).first->second
+        : self->sessionEpoch_;
+    const auto completed = std::make_shared<bool>(false); // protected by life->mutex
+    ++life->pendingRequests;
 
-    self->callbacks_.httpPost(url, postData, contentType, [self, life, isAwardRequest, callback, callbackData](int httpStatus, const std::string &body) {
-        if (!life) return;
-        std::lock_guard<std::recursive_mutex> lifeLock(life->mutex);
-        if (!life->alive) return;
+    const RetroAchievementsCallbacks::HttpDoneFn completion = [self, life, epoch, completed, isAwardRequest, callback, callbackData](int httpStatus, const std::string &body) {
+        Operation operation(life);
+        if (*completed) return;
+        *completed = true;
+        if (!life->alive) {
+            // This is a local cancellation, never a successful unlock. It lets the
+            // official callback release its request data without retries or host access.
+            static const char cancelled[] = "{\"Success\":false,\"Error\":\"Session ended\"}";
+            rc_api_server_response_t response{cancelled, sizeof(cancelled) - 1, 400};
+            callback(&response, callbackData);
+            if (--life->pendingRequests == 0 && life->retiredClient) {
+                rc_client_t *retired = life->retiredClient;
+                life->retiredClient = nullptr;
+                rc_client_destroy(retired);
+            }
+            return;
+        }
 
         uint32_t awardedId = 0;
         const bool confirmed = isAwardRequest && isAwardResponseConfirmed(httpStatus, body, &awardedId);
@@ -397,12 +495,31 @@ void RC_CCONV RetroAchievementsRuntime::serverCallBridge(const rc_api_request_t 
             ? httpStatus
             : RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
 
+        const bool terminalAward = isAwardRequest && isTerminalAwardResponse(serverResponse);
+        struct RestoreEpoch {
+            std::optional<uint64_t> &target;
+            std::optional<uint64_t> previous;
+            ~RestoreEpoch() { target = previous; }
+        } restoreEpoch{self->awardResponseEpoch_, self->awardResponseEpoch_};
+        if (isAwardRequest) self->awardResponseEpoch_ = epoch;
         callback(&serverResponse, callbackData);
+        if (terminalAward) self->awardRequestEpochs_.erase(callbackData);
+        --life->pendingRequests;
 
-        if (confirmed && awardedId != 0) {
+#ifdef BRUM_RA_TESTING
+        self->testPoint("award_before_runtime");
+#endif
+        if (confirmed && awardedId != 0 && epoch == self->sessionEpoch_) {
             self->handleAwardConfirmed(awardedId);
         }
-    });
+    };
+    try {
+        self->callbacks_.httpPost(url, postData, contentType, completion);
+    } catch (...) {
+        // A transport failure is not a confirmed unlock. Let the official client
+        // apply its retry/error policy and release this request exactly once.
+        completion(RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR, "");
+    }
 }
 
 void RC_CCONV RetroAchievementsRuntime::eventHandlerBridge(const rc_client_event_t *event, rc_client_t *client) {
@@ -446,10 +563,11 @@ void RetroAchievementsRuntime::handleLoginResult(int result, const char *errorMe
     RetroAchievementsStatus snapshot;
     std::string loggedUser, loggedToken, errText;
     const bool ok = (result == RC_OK);
+    // Gate is held by the official callback's outer operation.
+    const rc_client_user_t *user = (ok && client_) ? rc_client_get_user_info(client_) : nullptr;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         if (ok && client_) {
-            const rc_client_user_t *user = rc_client_get_user_info(client_);
             if (user) {
                 loggedUser = user->username ? user->username : status_.username;
                 loggedToken = user->token ? user->token : status_.token;
@@ -469,23 +587,26 @@ void RetroAchievementsRuntime::handleLoginResult(int result, const char *errorMe
     }
     notifyStatus(snapshot);
     if (callbacks_.onLoginCompleted) {
-        callbacks_.onLoginCompleted(ok, loggedUser, loggedToken, errText);
+        enqueueNotification([callback = callbacks_.onLoginCompleted, ok, loggedUser, loggedToken, errText] {
+            callback(ok, loggedUser, loggedToken, errText);
+        });
     }
 }
 
 void RetroAchievementsRuntime::handleLoadGameResult(int result, const char *errorMessage) {
     RetroAchievementsStatus snapshot;
+    const rc_client_game_t *game = (result == RC_OK && client_) ? rc_client_get_game_info(client_) : nullptr;
+    const SummarySnapshot summary = game ? captureSummary() : SummarySnapshot{};
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         if (result == RC_OK && client_) {
-            const rc_client_game_t *game = rc_client_get_game_info(client_);
             if (game && game->id != 0) {
                 status_.gameId = game->id;
                 status_.gameTitle = game->title ? game->title : "";
                 status_.hash = game->hash ? game->hash : "";
                 status_.consoleId = game->console_id;
                 status_.memoryReady = memoryReady_;
-                updateSummaryLocked();
+                applySummaryLocked(summary);
                 status_.state = "active";
                 status_.message = "Conectado · " + std::to_string(status_.unlockedCount) + "/" + std::to_string(status_.totalAchievements) + " conquistas";
             } else {
@@ -510,16 +631,17 @@ void RetroAchievementsRuntime::handleEvent(const rc_client_event_t *event) {
         case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED: {
             if (!event->achievement) break;
             const uint32_t achId = event->achievement->id;
+            const rc_client_game_t *game = client_ ? rc_client_get_game_info(client_) : nullptr;
+            const std::string badgeUrl = buildBadgeUrl(event->achievement);
             {
                 std::lock_guard<std::recursive_mutex> lock(mutex_);
-                const rc_client_game_t *game = client_ ? rc_client_get_game_info(client_) : nullptr;
                 ConfirmedAchievementUnlock unlock;
                 unlock.gameId = game ? game->id : status_.gameId;
                 unlock.achievementId = achId;
                 unlock.eventId = "ra:" + std::to_string(unlock.gameId) + ":" + std::to_string(achId);
                 unlock.title = event->achievement->title ? event->achievement->title : "";
                 unlock.description = event->achievement->description ? event->achievement->description : "";
-                unlock.badgeUrl = buildBadgeUrl(event->achievement);
+                unlock.badgeUrl = badgeUrl;
                 unlock.gameTitle = (game && game->title) ? game->title : status_.gameTitle;
                 unlock.consoleName = rc_console_name(status_.consoleId) ? rc_console_name(status_.consoleId) : "";
                 unlock.hash = (game && game->hash) ? game->hash : status_.hash;
@@ -543,10 +665,11 @@ void RetroAchievementsRuntime::handleEvent(const rc_client_event_t *event) {
         }
         case RC_CLIENT_EVENT_RECONNECTED: {
             RetroAchievementsStatus snapshot;
+            const SummarySnapshot summary = captureSummary();
             {
                 std::lock_guard<std::recursive_mutex> lock(mutex_);
                 status_.disconnected = false;
-                updateSummaryLocked();
+                applySummaryLocked(summary);
                 status_.message = "Reconectado · " + std::to_string(status_.unlockedCount) + "/" + std::to_string(status_.totalAchievements) + " conquistas";
                 snapshot = status_;
             }
@@ -554,6 +677,10 @@ void RetroAchievementsRuntime::handleEvent(const rc_client_event_t *event) {
             break;
         }
         case RC_CLIENT_EVENT_SERVER_ERROR: {
+            const bool awardError = event->server_error && event->server_error->api &&
+                (std::strcmp(event->server_error->api, "award_achievement") == 0 ||
+                 std::strcmp(event->server_error->api, "awardachievement") == 0);
+            if (awardError && awardResponseEpoch_ && *awardResponseEpoch_ != sessionEpoch_) break;
             RetroAchievementsStatus snapshot;
             {
                 std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -601,35 +728,52 @@ void RetroAchievementsRuntime::maybeEmitConfirmed(uint32_t achievementId) {
         triggeredPending_.erase(it);
         awardedConfirmed_.erase(achievementId);
         shouldEmit = deduplicator_.markIfNew(toEmit.eventId, toEmit.gameId, std::to_string(toEmit.achievementId), toEmit.title);
-        if (shouldEmit) {
-            updateSummaryLocked();
+    }
+    if (shouldEmit) {
+        const SummarySnapshot summary = captureSummary();
+        {
+            std::lock_guard<std::recursive_mutex> lock(mutex_);
+            applySummaryLocked(summary);
             status_.disconnected = false;
             status_.message = "Conectado · " + std::to_string(status_.unlockedCount) + "/" + std::to_string(status_.totalAchievements) + " conquistas";
             statusSnapshot = status_;
         }
-    }
-    if (shouldEmit) {
         notifyStatus(statusSnapshot);
         if (callbacks_.onConfirmedUnlock) {
-            callbacks_.onConfirmedUnlock(toEmit);
+            enqueueNotification([callback = callbacks_.onConfirmedUnlock, toEmit] { callback(toEmit); });
         }
     }
 }
 
-void RetroAchievementsRuntime::updateSummaryLocked() {
-    if (!client_) return;
+RetroAchievementsRuntime::SummarySnapshot RetroAchievementsRuntime::captureSummary() {
+#ifdef BRUM_RA_TESTING
+    testPoint("summary_before_client");
+#endif
+    SummarySnapshot snapshot;
+    if (!client_) return snapshot;
     rc_client_user_game_summary_t summary{};
     rc_client_get_user_game_summary(client_, &summary);
-    status_.unlockedCount = summary.num_unlocked_achievements;
-    status_.totalAchievements = summary.num_core_achievements;
+    snapshot.unlocked = summary.num_unlocked_achievements;
+    snapshot.total = summary.num_core_achievements;
     char rp[256] = {};
     rc_client_get_rich_presence_message(client_, rp, sizeof(rp));
-    status_.richPresence = rp;
+    snapshot.richPresence = rp;
+    return snapshot;
+}
+
+void RetroAchievementsRuntime::applySummaryLocked(const SummarySnapshot &summary) {
+    status_.unlockedCount = summary.unlocked;
+    status_.totalAchievements = summary.total;
+    status_.richPresence = summary.richPresence;
+}
+
+void RetroAchievementsRuntime::enqueueNotification(std::function<void()> notification) {
+    lifetime_->notifications.push_back(std::move(notification));
 }
 
 void RetroAchievementsRuntime::notifyStatus(const RetroAchievementsStatus &snapshot) {
     if (callbacks_.onStatusChanged) {
-        callbacks_.onStatusChanged(snapshot);
+        enqueueNotification([callback = callbacks_.onStatusChanged, snapshot] { callback(snapshot); });
     }
 }
 

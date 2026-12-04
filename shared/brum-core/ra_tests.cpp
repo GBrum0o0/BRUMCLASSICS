@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -222,17 +223,19 @@ int main() {
         brum::RetroAchievementsRuntime runtime(pspCb);
         runtime.loginWithToken("brumqa", "tok_abc123");
         // Verify unmapped RETRO_MEMORY_SYSTEM_RAM works with RC_CONSOLE_PSP (41) without SET_MEMORY_MAPS using a PBP file path:
-        const char *pbpPath = "H:\\BRUM-VALIDACOES\\brum_psp_probe.pbp";
+        const char *outputDirectory = std::getenv("BRUM_RA_TEST_OUTPUT_DIR");
+        expect(outputDirectory && outputDirectory[0], "Set BRUM_RA_TEST_OUTPUT_DIR to an isolated evidence directory");
+        const std::string pbpPath = (std::filesystem::path(outputDirectory) / "brum_ra_psp_probe.pbp").string();
         {
             std::vector<uint8_t> pspPbp(128, 0);
             pspPbp[0] = 0x00; pspPbp[1] = 'P'; pspPbp[2] = 'B'; pspPbp[3] = 'P';
-            FILE *fp = std::fopen(pbpPath, "wb");
+            FILE *fp = std::fopen(pbpPath.c_str(), "wb");
             expect(fp != nullptr, "Failed to create temporary PSP PBP fixture");
             std::fwrite(pspPbp.data(), 1, pspPbp.size(), fp);
             std::fclose(fp);
         }
         runtime.startGame(RC_CONSOLE_PSP, pbpPath, nullptr, 0, nullptr);
-        std::remove(pbpPath);
+        std::remove(pbpPath.c_str());
         expect(runtime.status().state == "active" && runtime.status().gameId == 888,
                "PSP unmapped session must activate",
                runtime.status().state + ":" + runtime.status().message);

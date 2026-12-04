@@ -29,6 +29,9 @@ typedef uint32_t (RC_CCONV *rc_client_read_memory_func_t)(uint32_t address, uint
  */
 typedef void (RC_CCONV *rc_client_server_callback_t)(const rc_api_server_response_t* server_response, void* callback_data);
 
+/* BRUM local extension: share the pinned client's retry policy with its host adapter. */
+RC_EXPORT int RC_CCONV brum_rc_client_response_is_retryable(const rc_api_server_response_t* server_response);
+
 /**
  * Callback used to issue a request to the server.
  */
