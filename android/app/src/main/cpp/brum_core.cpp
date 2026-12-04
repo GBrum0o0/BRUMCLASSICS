@@ -2,6 +2,7 @@
 #include "RetroAchievementsRuntime.hpp"
 #include "PokemonFireRedAdapter.hpp"
 #include "ra_http_dispatch.hpp"
+#include "PokedexCaptureJson.hpp"
 
 #include <jni.h>
 #include <dlfcn.h>
@@ -1058,12 +1059,8 @@ Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeDrainPokedexCaptures
     if (!arr) return nullptr;
     for (std::size_t i = 0; i < events.size(); ++i) {
         const auto &ev = events[i];
-        std::string serialized = std::to_string(ev.nationalDexNumber) + "|" +
-                                 (ev.isShiny ? "1" : "0") + "|" +
-                                 ev.metLocationName + "|" +
-                                 ev.storageSource + "|" +
-                                 ev.gameCode + "|" +
-                                 std::to_string(ev.romRevision);
+        // The active tracker is FireRed-only. Future adapters supply their own title.
+        std::string serialized = brum::pokedexCaptureJson(ev, "Pokémon FireRed Version");
         jstring jstr = env->NewStringUTF(serialized.c_str());
         if (jstr) {
             env->SetObjectArrayElement(arr, static_cast<jsize>(i), jstr);

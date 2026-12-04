@@ -106,7 +106,7 @@ public final class PokedexUniversalEngineTest {
         PokedexUniversalEngine.ProjectedView view = engine.projectView();
         check(view.normalDiscovered == 1, "Normal discovered count must be 1");
         check(view.shinyDiscovered == 1, "Shiny discovered count must be 1");
-        check(view.pokemonTab.size() == 151, "Gen 1 enabled tab must have 151 entries");
+        check(view.pokemonTab.size() == 809, "Default view must expose all 809 silhouettes");
         check(view.shiniesTab.size() == 1, "Shinies tab must list only discovered shinies");
 
         PokedexUniversalEngine.ProjectedEntry bulbasaur = view.pokemonTab.get(0);

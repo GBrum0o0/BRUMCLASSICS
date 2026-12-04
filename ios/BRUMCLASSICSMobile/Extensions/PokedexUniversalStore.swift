@@ -295,7 +295,18 @@ final class PokedexUniversalStore {
     static let shared = PokedexUniversalStore(registry: .shared)
     static let unknownLocation = "Localização desconhecida"
     static let unknownText = "???"
-    static let catalogVersion = "1.0.0"
+    static let catalogVersion = "1.1.0"
+    static let catalogGenerations = Array(1...7)
+    static let catalogRegionNames = ["Kanto", "Johto", "Hoenn", "Sinnoh", "Unova", "Kalos", "Alola"]
+
+    // Wire v1 hashes do not depend on the minor catalog revision.
+    static func isSupportedCatalogVersion(_ value: String) -> Bool {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 3 && parts[0] == "1" && parts.allSatisfy { part in
+            !part.isEmpty && (part.count == 1 || part.first != "0")
+                && part.utf8.allSatisfy { $0 >= 48 && $0 <= 57 }
+        }
+    }
 
     private let lock = NSRecursiveLock()
     private let registry: BrumExtensionRegistry
@@ -399,7 +410,15 @@ final class PokedexUniversalStore {
             )
         }
         let data = try Data(contentsOf: file)
-        return try JSONDecoder().decode(PokedexSyncStateDocument.self, from: data)
+        let doc = try JSONDecoder().decode(PokedexSyncStateDocument.self, from: data)
+        guard doc.schemaVersion == 1, doc.extensionId == BrumExtensionManifest.pokedexUniversal.id,
+              Self.isSupportedCatalogVersion(doc.catalogVersion) else {
+            throw PokedexUniversalError.invalidBackup("cabeçalho local incompatível.")
+        }
+        return PokedexSyncStateDocument(schemaVersion: doc.schemaVersion, extensionId: doc.extensionId,
+            catalogVersion: Self.catalogVersion, ownerProfileId: doc.ownerProfileId,
+            syncRevision: doc.syncRevision, updatedAt: doc.updatedAt,
+            contentSha256: doc.contentSha256, records: doc.records)
     }
 
     private func saveSyncState(_ doc: PokedexSyncStateDocument) throws {
@@ -510,7 +529,7 @@ final class PokedexUniversalStore {
         )
     }
 
-    func projectedView(profileID: String = "primary", platform: String = "ios", scope: String = "pilot") throws -> PokedexProjectedView {
+    func projectedView(profileID: String = "primary", platform: String = "ios", scope: String = "all") throws -> PokedexProjectedView {
         lock.lock()
         defer { lock.unlock() }
         let doc = try loadSyncState(profileID: profileID)
@@ -538,7 +557,7 @@ final class PokedexUniversalStore {
             if normalRec != nil {
                 normalDiscovered += 1
             }
-            let inScope = includeAll
+            let inScope = (includeAll && Self.catalogGenerations.contains(sp.generation))
                 || (requestedGen.map { sp.generation == $0 } ?? (enabledSet.contains(sp.generation) || discoveredDexSet.contains(sp.nationalDexNumber)))
             if inScope {
                 if let normalRec {
@@ -768,7 +787,7 @@ final class PokedexUniversalStore {
             backupType: "brum.ext.pokedex.backup",
             exportedAt: Self.currentIsoTimestamp(),
             ownerProfileId: profileID,
-            catalogVersion: doc.catalogVersion,
+            catalogVersion: Self.catalogVersion,
             syncRevision: doc.syncRevision,
             recordCount: doc.records.count,
             contentSha256: doc.contentSha256,
@@ -777,7 +796,8 @@ final class PokedexUniversalStore {
     }
 
     func verifyBackup(_ bundle: PokedexBackupBundle) throws {
-        guard bundle.schemaVersion == 1, bundle.backupType == "brum.ext.pokedex.backup" else {
+        guard bundle.schemaVersion == 1, bundle.backupType == "brum.ext.pokedex.backup",
+              Self.isSupportedCatalogVersion(bundle.catalogVersion) else {
             throw PokedexUniversalError.invalidBackup("cabeçalho ou versão incompatível.")
         }
         let computed = Self.canonicalRecordsHash(bundle.records)
@@ -798,7 +818,7 @@ final class PokedexUniversalStore {
         defer { lock.unlock() }
         guard payload.schemaVersion == 1,
               payload.extensionId == BrumExtensionManifest.pokedexUniversal.id,
-              payload.catalogVersion == Self.catalogVersion else {
+              Self.isSupportedCatalogVersion(payload.catalogVersion) else {
             throw PokedexUniversalError.invalidBackup("documento de sincronização incompatível.")
         }
         guard payload.contentSha256 == Self.canonicalRecordsHash(payload.records) else {

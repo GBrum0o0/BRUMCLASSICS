@@ -141,7 +141,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             emulatorView.setPokedexCaptureListener(rawJson -> {
                 if (closing || !localPokedexStore.isExtensionEnabled()) return;
                 try {
-                    org.json.JSONObject ev = new org.json.JSONObject(rawJson);
+                    org.json.JSONObject ev = com.brumclassics.mobile.extensions.PokedexCapturePayload.parse(rawJson);
                     int dex = ev.optInt("nationalDexNumber", 0);
                     if (dex < 1 || dex > 809) return;
                     boolean isShiny = ev.optBoolean("isShiny", "shiny".equalsIgnoreCase(ev.optString("category", "")));
@@ -150,7 +150,7 @@ public final class IntegratedEmulatorActivity extends Activity {
                         localPokedexStore.recordCapture(
                             dex,
                             isShiny,
-                            launch != null && launch.title != null && !launch.title.isEmpty() ? launch.title : "Pokémon FireRed Version",
+                            launch != null && launch.title != null && !launch.title.isEmpty() ? launch.title : ev.optString("gameTitle", "Jogo Pokémon"),
                             launch != null && launch.canonicalGameId != null ? launch.canonicalGameId : "",
                             launch != null && launch.systemId != null ? launch.systemId : "gba",
                             null,

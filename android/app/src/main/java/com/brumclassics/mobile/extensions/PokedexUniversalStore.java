@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,18 +37,65 @@ public final class PokedexUniversalStore {
     }
 
     public PokedexUniversalStore(Context context, String ownerProfileId) {
-        this(new File(context.getFilesDir(), "extensions/brum.ext.pokedex"), ownerProfileId);
+        this(new File(context.getFilesDir(), "extensions/brum.ext.pokedex"), ownerProfileId, loadBundledCatalog(context));
     }
 
     public PokedexUniversalStore(File baseDir, String ownerProfileId) {
+        this(baseDir, ownerProfileId, null);
+    }
+
+    public PokedexUniversalStore(File baseDir, String ownerProfileId, List<PokedexUniversalEngine.SpeciesDefinition> catalog) {
         this.ownerProfileId = PokedexUniversalEngine.validateProfileId(ownerProfileId);
         this.storageDir = new File(new File(baseDir, "profiles"), this.ownerProfileId);
         if (!this.storageDir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             this.storageDir.mkdirs();
         }
-        this.engine = new PokedexUniversalEngine(this.ownerProfileId);
+        this.engine = new PokedexUniversalEngine(this.ownerProfileId, catalog);
         loadFromDisk();
+    }
+
+    private static List<PokedexUniversalEngine.SpeciesDefinition> loadBundledCatalog(Context context) {
+        try (InputStream in = context.getAssets().open("extensions/pokedex-species-catalog-v1.json")) {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int read;
+            while ((read = in.read(chunk)) != -1) buffer.write(chunk, 0, read);
+            return parseCatalogJson(new String(buffer.toByteArray(), StandardCharsets.UTF_8));
+        } catch (Exception error) {
+            android.util.Log.w("BrumPokedex", "Bundled catalog unavailable; using offline fallback", error);
+            return null;
+        }
+    }
+
+    public static List<PokedexUniversalEngine.SpeciesDefinition> parseCatalogJson(String json) throws Exception {
+        JSONObject root = new JSONObject(json);
+        if (root.getInt("schemaVersion") != 1 || !PokedexUniversalEngine.isSupportedCatalogVersion(root.getString("catalogVersion")))
+            throw new IllegalArgumentException("Catálogo incompatível.");
+        JSONArray species = root.getJSONArray("species");
+        if (species.length() != 809) throw new IllegalArgumentException("Catálogo incompleto.");
+        java.util.Set<Integer> dexNumbers = new java.util.HashSet<>();
+        List<PokedexUniversalEngine.SpeciesDefinition> result = new ArrayList<>();
+        for (int i = 0; i < species.length(); i++) {
+            JSONObject item = species.getJSONObject(i);
+            int dex = item.getInt("nationalDexNumber");
+            int gen = item.getInt("generation");
+            int expectedGen = dex <= 151 ? 1 : dex <= 251 ? 2 : dex <= 386 ? 3 : dex <= 493 ? 4 : dex <= 649 ? 5 : dex <= 721 ? 6 : 7;
+            if (dex < 1 || dex > 809 || gen != expectedGen || !dexNumbers.add(dex))
+                throw new IllegalArgumentException("Espécie inválida ou duplicada no catálogo.");
+            result.add(new PokedexUniversalEngine.SpeciesDefinition(dex, gen, item.getString("name"),
+                item.getString("genus"), item.getString("description"), strings(item.optJSONArray("types")),
+                item.has("heightMeters") && !item.isNull("heightMeters") ? item.getDouble("heightMeters") : null,
+                item.has("weightKg") && !item.isNull("weightKg") ? item.getDouble("weightKg") : null,
+                strings(item.optJSONArray("abilities"))));
+        }
+        return result;
+    }
+
+    private static List<String> strings(JSONArray array) throws Exception {
+        List<String> result = new ArrayList<>();
+        if (array != null) for (int i = 0; i < array.length(); i++) result.add(array.getString(i));
+        return result;
     }
 
     private File collectionFile() {
@@ -202,7 +250,7 @@ public final class PokedexUniversalStore {
         JSONObject root = new JSONObject();
         root.put("schemaVersion", 1);
         root.put("extensionId", BrumExtensionContract.POKEDEX_EXTENSION_ID);
-        root.put("catalogVersion", "1.0.0");
+        root.put("catalogVersion", PokedexUniversalEngine.CATALOG_VERSION);
         root.put("ownerProfileId", ownerProfileId);
         root.put("syncRevision", source.getSyncRevision());
         root.put("contentSha256", source.contentSha256());
@@ -227,17 +275,17 @@ public final class PokedexUniversalStore {
         if (incoming == null) {
             throw new IllegalArgumentException("Payload de sincronização da Pokédex inválido.");
         }
-        String incomingProfile = incoming.optString("ownerProfileId", ownerProfileId);
-        JSONArray arr = incoming.optJSONArray("records");
-        List<PokedexUniversalEngine.CaptureRecord> list = new ArrayList<>();
-        if (arr != null) {
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject item = arr.optJSONObject(i);
-                if (item != null) {
-                    list.add(recordFromJson(item, ownerProfileId));
-                }
-            }
+        if (!(incoming.opt("schemaVersion") instanceof Number) || incoming.getDouble("schemaVersion") != 1
+                || !BrumExtensionContract.POKEDEX_EXTENSION_ID.equals(incoming.optString("extensionId"))
+                || !PokedexUniversalEngine.isSupportedCatalogVersion(incoming.optString("catalogVersion"))) {
+            throw new IllegalArgumentException("Documento de sincronização incompatível.");
         }
+        String incomingProfile = incoming.getString("ownerProfileId");
+        JSONArray arr = incoming.getJSONArray("records");
+        List<PokedexUniversalEngine.CaptureRecord> list = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) list.add(recordFromJson(arr.getJSONObject(i), ownerProfileId));
+        if (!PokedexUniversalEngine.canonicalRecordsHash(list).equals(incoming.getString("contentSha256")))
+            throw new IllegalArgumentException("SHA-256 da sincronização inválido.");
         return transact(candidate -> candidate.mergeRecords(list, incomingProfile));
     }
 
@@ -251,7 +299,7 @@ public final class PokedexUniversalStore {
         out.put("schemaVersion", b.schemaVersion);
         out.put("backupType", b.backupType);
         out.put("ownerProfileId", b.ownerProfileId);
-        out.put("catalogVersion", "1.0.0");
+        out.put("catalogVersion", PokedexUniversalEngine.CATALOG_VERSION);
         out.put("syncRevision", b.syncRevision);
         out.put("recordCount", b.recordCount);
         out.put("contentSha256", b.contentSha256);
@@ -263,14 +311,15 @@ public final class PokedexUniversalStore {
         if (bundleJson == null) {
             throw new IllegalArgumentException("Arquivo de backup da Pokédex inválido.");
         }
-        JSONArray arr = bundleJson.optJSONArray("records");
+        // Legacy Android backups omitted catalogVersion; explicit unsupported versions are rejected.
+        if (bundleJson.has("catalogVersion") && !PokedexUniversalEngine.isSupportedCatalogVersion(bundleJson.optString("catalogVersion")))
+            throw new IllegalArgumentException("Versão de catálogo incompatível.");
+        JSONArray arr = bundleJson.getJSONArray("records");
         List<PokedexUniversalEngine.CaptureRecord> list = new ArrayList<>();
         if (arr != null) {
             for (int i = 0; i < arr.length(); i++) {
-                JSONObject item = arr.optJSONObject(i);
-                if (item != null) {
-                    list.add(recordFromJson(item, ownerProfileId));
-                }
+                JSONObject item = arr.getJSONObject(i);
+                list.add(recordFromJson(item, ownerProfileId));
             }
         }
         PokedexUniversalEngine.BackupBundle bundle = new PokedexUniversalEngine.BackupBundle(

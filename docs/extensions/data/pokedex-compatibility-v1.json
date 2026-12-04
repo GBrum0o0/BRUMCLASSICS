@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "matrixVersion": "1.0.0",
+  "matrixVersion": "1.1.0",
   "extensionId": "brum.ext.pokedex",
   "schemaSupportedGenerations": [
     1,
@@ -214,7 +214,18 @@
           "realRomBootAndCaptureVerified": false,
           "status": "awaiting_adapter"
         }
-      ]
+      ],
+      "catalogGenerations": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "defaultCatalogScope": "all",
+      "enabledGenerationsNote": "Legacy pilot visibility only; capture validation remains per game and adapter."
     },
     "ios": {
       "platform": "ios",
@@ -222,8 +233,8 @@
         1
       ],
       "pilotCaptureMaxNationalDex": 386,
-      "native3dsAvailable": false,
-      "native3dsNote": "3DS no iOS requer build experimental sem JIT; não habilitado no canal pessoal estável.",
+      "native3dsAvailable": true,
+      "native3dsNote": "Azahar iOS bundled without JIT; presence does not validate Pokemon Gen6/7 capture adapters or physical gameplay.",
       "games": [
         {
           "gameKey": "pokemon-firered-gba",
@@ -252,7 +263,18 @@
           "deviceGameplayValidated": false,
           "status": "enabled_pilot_pending_device_test"
         }
-      ]
+      ],
+      "catalogGenerations": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "defaultCatalogScope": "all",
+      "enabledGenerationsNote": "Legacy pilot visibility only; capture validation remains per game and adapter."
     },
     "android": {
       "platform": "android",
@@ -290,7 +312,18 @@
           "deviceGameplayValidated": false,
           "status": "enabled_pilot_pending_device_test"
         }
-      ]
+      ],
+      "catalogGenerations": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "defaultCatalogScope": "all",
+      "enabledGenerationsNote": "Legacy pilot visibility only; capture validation remains per game and adapter."
     }
   }
 }

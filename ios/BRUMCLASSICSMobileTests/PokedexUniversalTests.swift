@@ -2,6 +2,43 @@ import XCTest
 @testable import BRUMCLASSICSMobile
 
 final class PokedexUniversalTests: XCTestCase {
+    func testCatalogFamilySyncAndDefaultRegions() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PokedexUniversalStore(registry: BrumExtensionRegistry(storageRoot: root))
+        for version in ["1.0.0", "1.1.0", "1.20.31"] {
+            XCTAssertTrue(PokedexUniversalStore.isSupportedCatalogVersion(version))
+            let empty = try store.loadSyncState()
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(empty)) as? [String: Any])
+            json["catalogVersion"] = version
+            let payload = try JSONDecoder().decode(PokedexSyncStateDocument.self, from: JSONSerialization.data(withJSONObject: json))
+            XCTAssertEqual(try store.mergeSyncPayload(payload).totalRecords, 0)
+        }
+        for version in ["1.", "1.1", "1.01.0", "1.1.0\n", "1.1.0-extra", "1.x.0", "01.0.0", "2.0.0", "1.1.0.0"] {
+            XCTAssertFalse(PokedexUniversalStore.isSupportedCatalogVersion(version), version)
+        }
+        XCTAssertEqual(try store.projectedView().tabs.pokemon.count, 809)
+        XCTAssertEqual(try store.projectedView(scope: "pilot").tabs.pokemon.count, 151)
+        for (generation, count) in [151, 100, 135, 107, 156, 72, 88].enumerated() {
+            let entries = try store.projectedView(scope: "gen\(generation + 1)").tabs.pokemon
+            XCTAssertEqual(entries.count, count)
+            XCTAssertTrue(entries.allSatisfy { !$0.discovered && $0.name == "???" && $0.types.isEmpty && $0.abilities.isEmpty && $0.heightMeters == nil && $0.weightKg == nil && $0.capture == nil })
+        }
+        XCTAssertEqual(try store.loadSyncState().catalogVersion, "1.1.0")
+        let sender = PokedexUniversalStore(registry: BrumExtensionRegistry(storageRoot: root.appendingPathComponent("sender")))
+        for dex in [25, 152, 252, 387, 494, 650, 809] {
+            for shiny in [false, true] {
+                _ = try sender.recordCapture(nationalDexNumber: dex, isShiny: shiny,
+                    gameTitle: "Synthetic source \(dex)", gameId: "fixture-\(dex)", systemId: "fixture",
+                    capturedAt: "2026-12-03T07:00:00.123456789-03:00", captureLocation: "Fixture location")
+            }
+        }
+        let payload = try sender.loadSyncState()
+        XCTAssertEqual(try store.mergeSyncPayload(payload).addedCount, 14)
+        XCTAssertEqual(try store.mergeSyncPayload(payload).addedCount, 0)
+        XCTAssertEqual(try store.loadSyncState().contentSha256, payload.contentSha256)
+    }
+
     @MainActor
     func testCaptureRetryOnlySchedulesRecoverableStorageFailures() {
         XCTAssertFalse(PokedexUniversalCoordinator.shouldRetryCapturePersistence(PokedexUniversalError.invalidSpecies(0)))
@@ -195,7 +232,7 @@ final class PokedexUniversalTests: XCTestCase {
         // 4. Check view projection & redaction of undiscovered species (#1 Bulbasaur)
         let view = try store.projectedView(profileID: "gusta", platform: "ios")
         XCTAssertEqual(view.summary.normalDiscovered, 1)
-        XCTAssertEqual(view.summary.normalAvailableTotal, 151)
+        XCTAssertEqual(view.summary.normalAvailableTotal, 809)
         XCTAssertEqual(view.summary.shinyDiscovered, 1)
 
         let bulbasaur = try XCTUnwrap(view.tabs.pokemon.first(where: { $0.nationalDexNumber == 1 }))
@@ -219,7 +256,7 @@ final class PokedexUniversalTests: XCTestCase {
         XCTAssertEqual(pikachuNormal.capture?.firstCapturedGame, "Pokémon FireRed Version")
 
         // Verify independent Shiny tab: captured #025 Shiny is discovered, uncaptured #001 Shiny stays black silhouette + "???"
-        XCTAssertEqual(view.tabs.shinies.count, 151)
+        XCTAssertEqual(view.tabs.shinies.count, 809)
         let pikachuShiny = try XCTUnwrap(view.tabs.shinies.first(where: { $0.nationalDexNumber == 25 }))
         XCTAssertTrue(pikachuShiny.discovered)
         XCTAssertTrue(pikachuShiny.isShiny)

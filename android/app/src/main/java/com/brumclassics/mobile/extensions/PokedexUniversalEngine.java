@@ -25,6 +25,12 @@ public final class PokedexUniversalEngine {
     public static final String CATEGORY_NORMAL = "normal";
     public static final String CATEGORY_SHINY = "shiny";
     public static final int MAX_NATIONAL_DEX = 809;
+    public static final String CATALOG_VERSION = "1.1.0";
+    public static final List<Integer> CATALOG_GENERATIONS = Collections.unmodifiableList(java.util.Arrays.asList(1, 2, 3, 4, 5, 6, 7));
+    public static final List<String> CATALOG_REGION_NAMES = Collections.unmodifiableList(java.util.Arrays.asList("Kanto", "Johto", "Hoenn", "Sinnoh", "Unova", "Kalos", "Alola"));
+    public static boolean isSupportedCatalogVersion(String value) {
+        return value != null && value.matches("1\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)");
+    }
     public static final String SCOPE_PILOT = "pilot";
     public static final String SCOPE_ALL = "all";
     private static final Pattern PROFILE_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{1,100}$");
@@ -44,11 +50,24 @@ public final class PokedexUniversalEngine {
         public final String name;
         public final String genus;
         public final String description;
+        public final List<String> types;
+        public final Double heightMeters;
+        public final Double weightKg;
+        public final List<String> abilities;
         public final String normalSpriteKey;
         public final String shinySpriteKey;
         public final String silhouetteSpriteKey;
 
         public SpeciesDefinition(int nationalDexNumber, int generation, String name, String genus, String description) {
+            this(nationalDexNumber, generation, name, genus, description, Collections.emptyList(), null, null, Collections.emptyList());
+        }
+
+        public SpeciesDefinition(int nationalDexNumber, int generation, String name, String genus, String description,
+                                 List<String> types, Double heightMeters, Double weightKg, List<String> abilities) {
+            this.types = Collections.unmodifiableList(new ArrayList<>(types));
+            this.heightMeters = heightMeters;
+            this.weightKg = weightKg;
+            this.abilities = Collections.unmodifiableList(new ArrayList<>(abilities));
             this.nationalDexNumber = nationalDexNumber;
             this.formattedNumber = String.format(Locale.ROOT, "%03d", nationalDexNumber);
             this.generation = generation;
@@ -140,6 +159,11 @@ public final class PokedexUniversalEngine {
         public final boolean isShiny;
         public final String name;
         public final String description;
+        public final String genus;
+        public final List<String> types;
+        public final Double heightMeters;
+        public final Double weightKg;
+        public final List<String> abilities;
         public final String activeSpriteKey;
         public final CaptureRecord capture;
 
@@ -154,6 +178,17 @@ public final class PokedexUniversalEngine {
                 String activeSpriteKey,
                 CaptureRecord capture
         ) {
+            this(nationalDexNumber, generation, discovered, silhouetteOnly, category, name, description, activeSpriteKey, capture, null);
+        }
+
+        public ProjectedEntry(int nationalDexNumber, int generation, boolean discovered, boolean silhouetteOnly,
+                              String category, String name, String description, String activeSpriteKey,
+                              CaptureRecord capture, SpeciesDefinition species) {
+            this.genus = discovered && species != null ? species.genus : UNKNOWN_TEXT;
+            this.types = discovered && species != null ? species.types : Collections.emptyList();
+            this.heightMeters = discovered && species != null ? species.heightMeters : null;
+            this.weightKg = discovered && species != null ? species.weightKg : null;
+            this.abilities = discovered && species != null ? species.abilities : Collections.emptyList();
             this.nationalDexNumber = nationalDexNumber;
             this.formattedNumber = String.format(Locale.ROOT, "%03d", nationalDexNumber);
             this.generation = generation;
@@ -267,13 +302,19 @@ public final class PokedexUniversalEngine {
     private int syncRevision = 1;
 
     public PokedexUniversalEngine(String ownerProfileId) {
+        this(ownerProfileId, null);
+    }
+
+    public PokedexUniversalEngine(String ownerProfileId, List<SpeciesDefinition> catalog) {
         this.ownerProfileId = validateProfileId(ownerProfileId);
+        // Pilot compatibility is independent of the default 809-entry catalog view.
         this.enabledGenerations.add(1);
-        PokedexSpeciesCatalogData.populate(this.catalogByDex);
+        if (catalog == null) PokedexSpeciesCatalogData.populate(this.catalogByDex);
+        else for (SpeciesDefinition species : catalog) this.catalogByDex.put(species.nationalDexNumber, species);
     }
 
     public PokedexUniversalEngine copy() {
-        PokedexUniversalEngine candidate = new PokedexUniversalEngine(ownerProfileId);
+        PokedexUniversalEngine candidate = new PokedexUniversalEngine(ownerProfileId, new ArrayList<>(catalogByDex.values()));
         candidate.recordsByKey.putAll(recordsByKey);
         candidate.enabledGenerations.clear();
         candidate.enabledGenerations.addAll(enabledGenerations);
@@ -507,11 +548,11 @@ public final class PokedexUniversalEngine {
     }
 
     public ProjectedView projectView() {
-        return projectView(SCOPE_PILOT);
+        return projectView(SCOPE_ALL);
     }
 
     public ProjectedView projectView(String scope) {
-        String normalizedScope = scope == null ? SCOPE_PILOT : scope.trim().toLowerCase(Locale.ROOT);
+        String normalizedScope = scope == null ? SCOPE_ALL : scope.trim().toLowerCase(Locale.ROOT);
         boolean includeAll = SCOPE_ALL.equals(normalizedScope) || "g1-g7".equals(normalizedScope);
         int requestedGen = 0;
         if (normalizedScope.startsWith("gen") && normalizedScope.length() == 4) {
@@ -531,7 +572,7 @@ public final class PokedexUniversalEngine {
         for (int dex = 1; dex <= MAX_NATIONAL_DEX; dex++) {
             SpeciesDefinition sp = catalogByDex.get(dex);
             if (sp == null) continue;
-            boolean inPokemonScope = includeAll
+            boolean inPokemonScope = (includeAll && CATALOG_GENERATIONS.contains(sp.generation))
                     || (requestedGen > 0 ? sp.generation == requestedGen : (enabledGenerations.contains(sp.generation) || discoveredDex.contains(dex)));
 
             CaptureRecord normalRec = recordsByKey.get(dex + ":" + CATEGORY_NORMAL);
@@ -549,7 +590,7 @@ public final class PokedexUniversalEngine {
                             sp.name,
                             sp.description,
                             sp.normalSpriteKey,
-                            normalRec
+                            normalRec, sp
                     ));
                 } else {
                     pokemonTab.add(new ProjectedEntry(
@@ -579,7 +620,7 @@ public final class PokedexUniversalEngine {
                             sp.name,
                             sp.description,
                             sp.shinySpriteKey,
-                            shinyRec
+                            shinyRec, sp
                     ));
                 }
             }

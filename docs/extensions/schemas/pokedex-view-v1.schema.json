@@ -18,7 +18,7 @@
   "properties": {
     "schemaVersion": { "const": 1 },
     "extensionId": { "const": "brum.ext.pokedex" },
-    "catalogVersion": { "type": "string" },
+    "catalogVersion": { "type": "string", "pattern": "^1\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
     "ownerProfileId": { "type": "string", "minLength": 1 },
     "platform": { "enum": ["windows", "ios", "android"] },
     "syncRevision": { "type": "integer", "minimum": 1 },
@@ -35,7 +35,7 @@
         "normalDiscovered": { "type": "integer", "minimum": 0 },
         "normalAvailableTotal": { "type": "integer", "minimum": 0 },
         "shinyDiscovered": { "type": "integer", "minimum": 0 },
-        "totalCatalogSpecies": { "type": "integer", "minimum": 802 }
+        "totalCatalogSpecies": { "type": "integer", "minimum": 809 }
       }
     },
     "tabs": {
