@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.res.Configuration;
+import com.brumclassics.mobile.ui.ConfigurationLayout;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
@@ -37,6 +39,7 @@ import java.util.Locale;
 import java.util.Map;
 
 public final class MurbRemoteGamepadActivity extends Activity implements MurbRemoteClient.Listener {
+    private ConfigurationLayout configurationLayout;
     private String host;
     private int port;
     private String token;
@@ -106,6 +109,7 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        configurationLayout = new ConfigurationLayout(this);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 28) {
@@ -368,6 +372,18 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
         }
     }
 
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (configurationLayout == null) return;
+        View root = findViewById(android.R.id.content);
+        ConfigurationLayout.cancelTouches(root);
+        configurationLayout.reflow(root);
+        if (canvasView != null) canvasView.refreshConfiguration();
+        if (achievementOverlay != null) achievementOverlay.onHostConfigurationChanged();
+        if (root != null) root.requestApplyInsets();
+        hideSystemUI();
+    }
+
     @Override protected void onResume() {
         super.onResume();
         activeOnForeground = true;
@@ -494,6 +510,13 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
             }
             frameBitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgb565Pixels));
             postInvalidateOnAnimation();
+        }
+
+        void refreshConfiguration() {
+            resetTouchesAndEmit();
+            rebuildZones();
+            requestLayout();
+            invalidate();
         }
 
         @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {

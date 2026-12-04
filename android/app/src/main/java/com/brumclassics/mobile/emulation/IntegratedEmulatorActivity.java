@@ -3,6 +3,8 @@ package com.brumclassics.mobile.emulation;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.res.Configuration;
+import com.brumclassics.mobile.ui.ConfigurationLayout;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
@@ -40,6 +42,7 @@ import java.util.List;
 import java.util.Locale;
 
 public final class IntegratedEmulatorActivity extends Activity {
+    private ConfigurationLayout configurationLayout;
     private boolean saveSyncSessionRegistered;
     public static final String RESULT_GAME_ID = "gameId";
     public static final String RESULT_ELAPSED_SECONDS = "elapsedSeconds";
@@ -98,6 +101,7 @@ public final class IntegratedEmulatorActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        configurationLayout = new ConfigurationLayout(this);
         saveSyncSessionRegistered = NativePspSaveTransfer.emulatorStarted();
         if (!saveSyncSessionRegistered) {
             Toast.makeText(this, "Aguarde a transferência de saves PSP terminar.", Toast.LENGTH_LONG).show();
@@ -215,6 +219,20 @@ public final class IntegratedEmulatorActivity extends Activity {
                 });
             }
         });
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (configurationLayout == null) return;
+        View root = findViewById(android.R.id.content);
+        ConfigurationLayout.cancelTouches(root);
+        if (dpadView != null) dpadView.cancelGesture();
+        if (analogView != null) analogView.cancelGesture();
+        configurationLayout.reflow(root);
+        if (emulatorView != null) emulatorView.onDisplayConfigurationChanged();
+        if (achievementOverlay != null) achievementOverlay.onHostConfigurationChanged();
+        if (root != null) root.requestApplyInsets();
+        hideSystemUI();
     }
 
     @Override protected void onResume() {
@@ -839,6 +857,8 @@ public final class IntegratedEmulatorActivity extends Activity {
             return true;
         }
 
+        void cancelGesture() { applyMask(0); }
+
         private void applyMask(int next) {
             if (mask == next) return;
             mask = next;
@@ -874,6 +894,11 @@ public final class IntegratedEmulatorActivity extends Activity {
             float travel = Math.max(1f, r - knobR - dp(4));
             fill.setColor(Color.argb(235, 157, 255, 59));
             canvas.drawCircle(cx + nx * travel, cy + ny * travel, knobR, fill);
+        }
+
+        void cancelGesture() {
+            MotionEvent cancel = MotionEvent.obtain(0, 0, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+            try { onTouchEvent(cancel); } finally { cancel.recycle(); }
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {

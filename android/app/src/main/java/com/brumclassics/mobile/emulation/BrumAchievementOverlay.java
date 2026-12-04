@@ -185,9 +185,10 @@ public final class BrumAchievementOverlay {
     private boolean destroyed = false;
 
     public BrumAchievementOverlay(Context context, FrameLayout hostContainer) {
-        this.context = context.getApplicationContext();
+        this.context = context; // Activity resources track per-window density.
         this.hostContainer = hostContainer;
         buildCard();
+        hostContainer.addOnLayoutChangeListener(hostLayoutListener);
     }
 
     public static boolean markEventIfNew(String eventId) {
@@ -208,8 +209,28 @@ public final class BrumAchievementOverlay {
         });
     }
 
+    private final View.OnLayoutChangeListener hostLayoutListener = (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+        if (right - left != oldRight - oldLeft) updateCardBounds();
+    };
+
+    public void onHostConfigurationChanged() {
+        updateCardBounds();
+        if (cardRoot != null) cardRoot.requestApplyInsets();
+    }
+
+    private void updateCardBounds() {
+        if (destroyed || cardRoot == null) return;
+        int available = hostContainer.getWidth();
+        if (available <= 0) available = context.getResources().getDisplayMetrics().widthPixels;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cardRoot.getLayoutParams();
+        lp.width = com.brumclassics.mobile.ui.ConfigurationMetrics.overlayWidth(available, context.getResources().getDisplayMetrics().density);
+        lp.leftMargin = lp.rightMargin = dp(12);
+        cardRoot.setLayoutParams(lp);
+    }
+
     public void destroy() {
         destroyed = true;
+        hostContainer.removeOnLayoutChangeListener(hostLayoutListener);
         mainHandler.removeCallbacksAndMessages(null);
         imageExecutor.shutdownNow();
         if (cardRoot != null && cardRoot.getParent() == hostContainer) {
@@ -328,7 +349,9 @@ public final class BrumAchievementOverlay {
         rightCol.addView(brandRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         inner.addView(rightCol, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        int maxWidthPx = Math.min(dp(440), Math.max(dp(260), context.getResources().getDisplayMetrics().widthPixels - dp(24)));
+        int maxWidthPx = com.brumclassics.mobile.ui.ConfigurationMetrics.overlayWidth(
+            hostContainer.getWidth() > 0 ? hostContainer.getWidth() : context.getResources().getDisplayMetrics().widthPixels,
+            context.getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(maxWidthPx, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         cardLp.setMargins(dp(12), dp(14), dp(12), 0);
         cardRoot.setOnApplyWindowInsetsListener((view, insets) -> {

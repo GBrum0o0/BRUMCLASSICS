@@ -1,4 +1,6 @@
 package com.brumclassics.mobile;
+import android.content.res.Configuration;
+import com.brumclassics.mobile.ui.ConfigurationLayout;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -100,6 +102,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 public final class MainActivity extends Activity {
+    private ConfigurationLayout configurationLayout;
     private volatile boolean pspSaveBusy;
     private volatile boolean integratedLaunchPending;
     private volatile boolean pspAutoForeground;
@@ -210,6 +213,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        configurationLayout = new ConfigurationLayout(this);
         Window window = getWindow();
         window.setStatusBarColor(BG);
         window.setNavigationBarColor(BG);
@@ -512,6 +516,16 @@ public final class MainActivity extends Activity {
         modelExecutor.shutdownNow();
         badgeExecutor.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (configurationLayout == null) return;
+        View root = findViewById(android.R.id.content);
+        ConfigurationLayout.cancelTouches(root);
+        configurationLayout.reflow(root);
+        if (achievementOverlay != null) achievementOverlay.onHostConfigurationChanged();
+        if (root != null) root.requestApplyInsets();
     }
 
     @Override protected void onResume() {
@@ -1278,10 +1292,9 @@ public final class MainActivity extends Activity {
         brand.setPadding(dp(12), 0, 0, 0);
         header.addView(brand, new LinearLayout.LayoutParams(0, dp(44), 1));
         boolean pc = "connected".equals(syncState);
-        if (getResources().getConfiguration().screenWidthDp >= 600) {
-            header.addView(text(pc ? "● PC conectado" : "○ PC offline", 12, pc ? ACCENT : MUTED, true),
-                    margins(-2, 0, 10, 0));
-        }
+        TextView connection = text(pc ? "● PC conectado" : "○ PC offline", 12, pc ? ACCENT : MUTED, true);
+        configurationLayout.wideOnly(connection, 600);
+        header.addView(connection, margins(-2, 0, 10, 0));
         gamingControllerButton = gamingIcon(R.drawable.ic_gaming_gamepad, "Controles", v -> showGamingControllers());
         header.addView(gamingControllerButton, margins(46, 0, 8, 0, 46));
         header.addView(gamingIcon(R.drawable.ic_gaming_settings, "Configurações", v -> showGamingSettings()),
@@ -5498,6 +5511,7 @@ public final class MainActivity extends Activity {
         int widthDp = getResources().getConfiguration().screenWidthDp;
         int side = widthDp >= 700 ? 48 : 20;
         page.setPadding(dp(side), dp(18), dp(side), 0);
+        configurationLayout.page(page);
         return page;
     }
 

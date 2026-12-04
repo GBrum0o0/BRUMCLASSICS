@@ -337,6 +337,13 @@ final class BrumCoreView extends View implements Runnable {
         super.onSizeChanged(w, h, oldw, oldh);
         clearTouchPointer();
     }
+    void onDisplayConfigurationChanged() {
+        clearTouchPointer();
+        // Ignore old touch geometry until the next draw calculates the new viewport.
+        synchronized (bitmapLock) { displayTarget.setEmpty(); }
+        requestLayout();
+        postInvalidateOnAnimation();
+    }
     boolean fillsDisplay() { return fillDisplay; }
     long playedSeconds() { return Math.max(0L, playedNanos / 1_000_000_000L); }
 

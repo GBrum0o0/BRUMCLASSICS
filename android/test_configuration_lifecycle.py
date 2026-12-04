@@ -1,0 +1,97 @@
+"""Execute Activity callback bodies with platform-boundary doubles, never a device claim."""
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent
+JAVA = Path(os.environ.get("BRUM_JAVA_HOME", "C:/Program Files/Android/Android Studio/jbr")) / "bin"
+BASE = ROOT / "app/src/main/java/com/brumclassics/mobile"
+
+
+def callback(path):
+    source = path.read_text(encoding="utf-8")
+    signature = "public void onConfigurationChanged(Configuration newConfig) {"
+    if signature not in source:
+        return "super.onConfigurationChanged(newConfig);"  # Baseline inherits this behavior.
+    start = source.index(signature) + len(signature)
+    depth, index = 1, start
+    while depth:
+        depth += (source[index] == "{") - (source[index] == "}")
+        index += 1
+    return source[start:index-1].replace("android.R.id.content", "1")
+
+
+class ConfigurationLifecycleTests(unittest.TestCase):
+    def test_configuration_reflows_without_restarting_live_sessions(self):
+        methods = [callback(BASE / name) for name in ["MainActivity.java", "emulation/IntegratedEmulatorActivity.java", "murb/MurbRemoteGamepadActivity.java"]]
+        source = r"""
+class Configuration {}
+class View { int cancels, insets; void requestApplyInsets() { ++insets; } }
+class ConfigurationLayout {
+ int reflows;
+ static void cancelTouches(View v) { ++v.cancels; }
+ void reflow(View v) { ++reflows; }
+}
+class Live {
+ int refresh, stops, starts;
+ void onHostConfigurationChanged() { ++refresh; }
+ void onDisplayConfigurationChanged() { ++refresh; }
+ void refreshConfiguration() { ++refresh; }
+ void cancelGesture() { ++refresh; }
+ void pauseEmulation() { ++stops; }
+ void resumeEmulation() { ++starts; }
+ void destroy() { ++stops; }
+ void disconnect() { ++stops; }
+}
+class Base {
+ final View root = new View();
+ ConfigurationLayout configurationLayout = new ConfigurationLayout();
+ final Live emulatorView = new Live(), canvasView = new Live(), achievementOverlay = new Live();
+ final Live dpadView = new Live(), analogView = new Live(), client = new Live();
+ final Object pairing = new Object();
+ int recreations;
+ View findViewById(int id) { return root; }
+ void onConfigurationChanged(Configuration config) {}
+ void hideSystemUI() {}
+ void recreate() { ++recreations; }
+ void startClient() { ++client.starts; }
+}
+class MainHandler extends Base { public void onConfigurationChanged(Configuration newConfig) { MAIN } }
+class IntegratedHandler extends Base { public void onConfigurationChanged(Configuration newConfig) { INTEGRATED } }
+class RemoteHandler extends Base { public void onConfigurationChanged(Configuration newConfig) { REMOTE } }
+public class ConfigurationLifecycleProbe {
+ public static void main(String[] args) {
+  for (Base activity : new Base[] {new MainHandler(), new IntegratedHandler(), new RemoteHandler()}) {
+   Object pairing = activity.pairing;
+   Live runtime = activity.emulatorView, connection = activity.client;
+   for (int i = 0; i < 50; i++) activity.onConfigurationChanged(new Configuration());
+   if (activity.configurationLayout.reflows != 50 || activity.root.cancels != 50)
+    throw new AssertionError(activity.getClass() + " left existing pixel layout/gestures stale");
+   if (activity.achievementOverlay.refresh != 50) throw new AssertionError("overlay not reflowed");
+   if (activity.recreations != 0 || runtime.stops != 0 || runtime.starts != 0 || connection.stops != 0 || connection.starts != 0)
+    throw new AssertionError("configuration restarted runtime or websocket");
+   if (activity.pairing != pairing || activity.emulatorView != runtime || activity.client != connection)
+    throw new AssertionError("session identity replaced");
+   if (activity instanceof IntegratedHandler && (runtime.refresh != 50 || activity.dpadView.refresh != 50 || activity.analogView.refresh != 50))
+    throw new AssertionError("integrated input geometry not released");
+   if (activity instanceof RemoteHandler && activity.canvasView.refresh != 50) throw new AssertionError("remote zones not rebuilt");
+  }
+  System.out.println("3 actual callbacks x50 configuration events: reflow/cancel PASS; runtime/websocket untouched");
+ }
+}
+"""
+        for marker, body in zip(["MAIN", "INTEGRATED", "REMOTE"], methods):
+            source = source.replace(marker, body)
+        with tempfile.TemporaryDirectory(prefix="brum-config-") as tmp:
+            directory = Path(tmp)
+            path = directory / "ConfigurationLifecycleProbe.java"
+            path.write_text(source, encoding="utf-8")
+            result = subprocess.run([str(JAVA / "javac.exe"), "-Xlint:all", "-Werror", "-d", str(directory), str(path)], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(JAVA / "java.exe"), "-cp", str(directory), "ConfigurationLifecycleProbe"], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            print(result.stdout, end="")
+
+if __name__ == "__main__": unittest.main()
