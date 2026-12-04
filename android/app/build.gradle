@@ -4,6 +4,9 @@ plugins {
 
 android {
     namespace "com.brumclassics.mobile"
+    buildFeatures {
+        buildConfig = true
+    }
     compileSdk 36
     ndkVersion "27.0.12077973"
 

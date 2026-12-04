@@ -11,6 +11,7 @@ import android.provider.Settings;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import com.brumclassics.mobile.sync.PinnedTls;
+import com.brumclassics.mobile.BuildConfig;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -26,8 +27,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MobileUpdateManager {
-    public static final String CURRENT_VERSION = "0.37.0";
-    public static final String DISPLAY_VERSION = "0.37.0";
+    public static final String CURRENT_VERSION = BuildConfig.VERSION_NAME;
+    public static final String DISPLAY_VERSION = CURRENT_VERSION;
     private static final String RELEASES = "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases?per_page=20";
     private static final long CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L;
     private static final long MAX_APK_BYTES = 250L * 1024L * 1024L;
@@ -237,7 +238,7 @@ public final class MobileUpdateManager {
         connection.setRequestMethod(method); connection.setConnectTimeout(8000); connection.setReadTimeout(30000);
         connection.setInstanceFollowRedirects(!authenticated); connection.setUseCaches(false);
         connection.setRequestProperty("Accept", "application/vnd.github+json, application/vnd.android.package-archive, application/json");
-        connection.setRequestProperty("User-Agent", "BRUMCLASSICS-MOVEL/0.25.0 Android");
+        connection.setRequestProperty("User-Agent", "BRUMCLASSICS-MOVEL/" + CURRENT_VERSION + " Android");
         if (authenticated) connection.setRequestProperty("Authorization", "Bearer " + bridgePreferences.getString("token", ""));
         return connection;
     }
