@@ -37,6 +37,7 @@ final class NavigationTests: XCTestCase {
         }
         XCTAssertTrue(app.buttons["profile-ra-link"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["profile-drive-link"].exists)
+        XCTAssertTrue(app.buttons["profile-stats-link"].exists)
         XCTAssertFalse(app.buttons["mobile-settings-link"].exists)
 
         // Verificar conta RetroAchievements dentro do Perfil
@@ -45,6 +46,18 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.secureTextFields["gaming-mode-ra-key"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["profile-ra-link"].waitForExistence(timeout: 5))
+
+        // Verificar Estatísticas dentro do Perfil e retornar com segurança
+        for _ in 0..<4 {
+            if app.buttons["profile-stats-link"].exists && app.buttons["profile-stats-link"].isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(app.buttons["profile-stats-link"].waitForExistence(timeout: 5))
+        app.buttons["profile-stats-link"].tap()
+        XCTAssertTrue(app.navigationBars["Estatísticas"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["DISTRIBUIÇÃO POR PLATAFORMA"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["profile-stats-link"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["main-tab-0"].waitForExistence(timeout: 5))
 
@@ -80,6 +93,18 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["pokedex-tab-shinies"].exists)
         app.buttons["gaming-mode-recent"].tap()
         app.buttons["gaming-mode-controllers"].tap()
+        XCTAssertTrue(app.navigationBars["Controles"].waitForExistence(timeout: 5))
+        let myBrumControl = app.buttons["gaming-mode-mybrumcontrol"]
+        for _ in 0..<4 {
+            if myBrumControl.exists && myBrumControl.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(myBrumControl.waitForExistence(timeout: 5))
+        myBrumControl.tap()
+        XCTAssertTrue(app.navigationBars["MYbrumCONTROL"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["mybrumcontrol-scan-qr"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["mybrumcontrol-code-input"].exists)
+        app.navigationBars["MYbrumCONTROL"].buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Controles"].waitForExistence(timeout: 5))
         app.navigationBars["Controles"].buttons["Fechar"].tap()
         app.buttons["gaming-mode-settings"].tap()

@@ -1733,6 +1733,7 @@ struct MyBrumControlView: View {
     @State private var validationError = ""
     @State private var statusBanner = ""
     @State private var scanning = false
+    @State private var pendingScannedTarget: MurbPairingPayload?
     @State private var activeTarget: MurbPairingPayload?
 
     var body: some View {
@@ -1758,6 +1759,7 @@ struct MyBrumControlView: View {
                     HStack(spacing: 12) {
                         Button {
                             validationError = ""
+                            pendingScannedTarget = nil
                             scanning = true
                         } label: {
                             Label("Escanear QR Code", systemImage: "qrcode.viewfinder")
@@ -1881,19 +1883,26 @@ struct MyBrumControlView: View {
                 }
             }
         }
-        .sheet(isPresented: $scanning) {
+        .sheet(isPresented: $scanning, onDismiss: {
+            if let pending = pendingScannedTarget {
+                pendingScannedTarget = nil
+                launchTarget(pending)
+            }
+        }) {
             ZStack(alignment: .topTrailing) {
                 PairingScannerView(validator: { url in
                     MurbPairingPayload.parse(url) != nil
                 }, onCode: { url in
-                    scanning = false
                     if var parsed = MurbPairingPayload.parse(url) {
                         parsed.isExternalControl = true
-                        launchTarget(parsed)
+                        pendingScannedTarget = parsed
                     } else {
+                        pendingScannedTarget = nil
                         validationError = "QR Code recusado: utilize o QR murb:// gerado pelo PC de destino."
                     }
+                    scanning = false
                 }, onError: { detail in
+                    pendingScannedTarget = nil
                     scanning = false
                     validationError = detail + " Use o campo de código MBC-... abaixo como alternativa."
                 })

@@ -192,6 +192,16 @@ struct TopControlAndSettingsActions: View {
                     Spacer()
                     GamingAvailabilityBadge(kind: .onComputer)
                 }
+                NavigationLink {
+                    ScrollView { MyBrumControlView().padding(20) }
+                        .scrollDismissesKeyboard(.interactively)
+                        .background(BrumTheme.background.ignoresSafeArea())
+                        .navigationTitle("MYbrumCONTROL")
+                        .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    Label("MYbrumCONTROL · Conectar a outro PC", systemImage: "qrcode.viewfinder")
+                }
+                .accessibilityIdentifier("\(identifierPrefix)-mybrumcontrol")
                 Button("Abrir Gamepad para PC") {
                     activePanel = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {

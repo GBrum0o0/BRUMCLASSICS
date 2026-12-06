@@ -106,6 +106,9 @@ struct ProfileView: View {
                 BrumSectionLabel(text: "CONTEÚDO DO USUÁRIO")
                 NavigationLink { CompanionView() } label: { SettingsRow(icon: "note.text", title: "BRUMCOMPANION", detail: "Jogo ativo, anotações e desempenho") }
                 NavigationLink { AchievementsView() } label: { SettingsRow(icon: "trophy.fill", title: "CONQUISTAS", detail: "Progresso dos jogos e CLASSICS") }
+                NavigationLink { StatsView().navigationTitle("Estatísticas").navigationBarTitleDisplayMode(.inline) } label: {
+                    SettingsRow(icon: "chart.bar.fill", title: "ESTATÍSTICAS", detail: "Horas, campanhas e conquistas")
+                }.accessibilityIdentifier("profile-stats-link")
                 NavigationLink { BCardLibraryView() } label: { SettingsRow(icon: "rectangle.portrait.on.rectangle.portrait", title: "B-CARD", detail: "Envie um jogo instalado ao computador") }
                 NavigationLink { MomentsView() } label: { SettingsRow(icon: "photo.on.rectangle.angled", title: "BRUMMOMENTS", detail: "Galeria pessoal de capturas e locais") }
 
