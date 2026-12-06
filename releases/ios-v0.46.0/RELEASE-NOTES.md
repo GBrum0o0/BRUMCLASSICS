@@ -1,4 +1,4 @@
-BRUM CLASSICS MÓVEL iOS 0.46.0 — build 79
+BRUMCLASSICS+ iOS 0.46.0 — build 79
 
 - **Identificação automática no RetroAchievements (sem ID manual):**
   - Integração direta da bridge `BrumRetroAchievementsHashBridge` usando `rc_hash` oficial do `rcheevos` para calcular o hash da ROM localmente e consultar `dorequest.php?r=gameid&m=<hash>` automaticamente ao abrir os detalhes do jogo ou sincronizar.

@@ -18,7 +18,7 @@ Cliente iOS nativo em SwiftUI para o BRUMCLASSICS. Ele utiliza o protocolo local
 - BRUMCOMPANION como segunda tela: jogo ativo, anotações editáveis, métricas e BRUMMOMENTS; sem controle remoto.
 - B-CARD separado entre Jogos e CLASSICS, com a preferência Novo jogo / Auto Save / Save Manual nas configurações do app.
 - Horas do BRUM Core medidas diretamente; jogos do fallback RetroArch continuam aceitando logs agregados para medição precisa.
-- Consulta entre aplicativos pela URL `retroarch://library`, com retorno ao BRUMCLASSICS e cache da biblioteca real do emulador. O esquema de URL não autentica o remetente; essa resposta não comprova propriedade ou conquistas.
+- Consulta entre aplicativos pela URL `retroarch://library`, com retorno ao BRUMCLASSICS+ e cache da biblioteca real do emulador. O esquema de URL não autentica o remetente; essa resposta não comprova propriedade ou conquistas.
 - Abertura interna de NES/Famicom, SNES/Super Famicom, Master System, Game Gear, PC Engine/TurboGrafx-16, GB, GBC, GBA, Nintendo DS e Neo Geo AES/MVS; outros sistemas podem ser entregues ao RetroArch externo, sem contar como suporte nativo.
 - Três slots locais para salvar ou retomar instantaneamente uma sessão no BRUM Core, sem substituir o save normal do jogo.
 - Registro multicore compartilhado pela preparação, interface, saves e estados rápidos, sem caminhos fixos para mGBA no host.
@@ -75,8 +75,8 @@ Para validar um download: `python3 validate_ipa.py caminho/do/arquivo.ipa --vers
 3. Nas próximas versões, use sempre o Bundle ID `com.brumclassics.mobile.ios` e instale sobre o app anterior. Isso permite que o iOS preserve a biblioteca offline, capas e preferências.
 4. Publique `ios-update.json` na raiz do repositório sempre que criar um build. O app consulta esse arquivo ao abrir e também pelo botão **VERIFICAR AGORA** no Perfil.
 
-Não publique o `.ipa` em Releases se quiser mantê-lo pessoal. Artefatos de Actions exigem acesso ao repositório e expiram conforme a retenção configurada. Com uma Apple ID gratuita, a assinatura pessoal precisa ser renovada periodicamente; essa regra é do iOS e não pode ser removida pelo BRUMCLASSICS.
+Não publique o `.ipa` em Releases se quiser mantê-lo pessoal. Artefatos de Actions exigem acesso ao repositório e expiram conforme a retenção configurada. Com uma Apple ID gratuita, a assinatura pessoal precisa ser renovada periodicamente; essa regra é do iOS e não pode ser removida pelo BRUMCLASSICS+.
 
 ## Privacidade
 
-O aplicativo não recebe senhas de lojas, caminhos locais do PC ou executáveis. A biblioteca do RetroArch devolve somente título, identidade, sistema e núcleo; ROMs não são copiadas de volta para o BRUMCLASSICS. A permissão de leitura da pasta de logs é escolhida pelo app Arquivos; somente os contadores dos jogos vinculados são enviados ao PC pareado. O token do launcher e a Web API Key RetroAchievements ficam no Keychain. O usuário e a chave são enviados apenas ao RetroAchievements para consultar o progresso. Biblioteca, capas, progresso e fila offline usam proteção de arquivos do iOS. O app não oferece comandos de desligamento ou suspensão do PC.
+O aplicativo não recebe senhas de lojas, caminhos locais do PC ou executáveis. A biblioteca do RetroArch devolve somente título, identidade, sistema e núcleo; ROMs não são copiadas de volta para o BRUMCLASSICS+. A permissão de leitura da pasta de logs é escolhida pelo app Arquivos; somente os contadores dos jogos vinculados são enviados ao PC pareado. O token do launcher e a Web API Key RetroAchievements ficam no Keychain. O usuário e a chave são enviados apenas ao RetroAchievements para consultar o progresso. Biblioteca, capas, progresso e fila offline usam proteção de arquivos do iOS. O app não oferece comandos de desligamento ou suspensão do PC.

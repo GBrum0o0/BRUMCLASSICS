@@ -8,7 +8,7 @@ O BRUMCLASSICS+ iOS oferece suporte a **atualizações diretamente no iPhone via
 https://raw.githubusercontent.com/GBrum0o0/BRUMCLASSICS/sidestore-source/sidestore-source.json
 ```
 
-A fonte aponta exclusivamente para releases oficiais `ios-v*` do BRUMCLASSICS no GitHub (nunca `/releases/latest`, que pertence ao Launcher Windows), e só é atualizada depois que o `.ipa` é compilado, verificado (`validate_ipa.py`), publicado e conferido quanto a HTTP `200`, tamanho exato e `SHA-256`.
+A fonte aponta exclusivamente para releases oficiais `ios-v*` do BRUMCLASSICS+ no GitHub (nunca `/releases/latest`, que pertence ao Launcher Windows), e só é atualizada depois que o `.ipa` é compilado, verificado (`validate_ipa.py`), publicado e conferido quanto a HTTP `200`, tamanho exato e `SHA-256`.
 
 ---
 
@@ -18,9 +18,9 @@ Para que o SideStore assine e atualize aplicativos no iPhone sem depender de PC 
 
 1. No computador, instale o **SideStore** no iPhone usando o **AltServer / Jitterbugpair** (ou ferramenta recomendada na documentação atual do SideStore) para gerar o **arquivo de pareamento** do aparelho com a sua conta Apple.
 2. No iPhone, instale o **StosVPN** (App Store oficial, listado na documentação do SideStore) e mantenha-o disponível para criar a conexão de loopback local quando for atualizar ou renovar assinaturas.
-3. No SideStore, importe o arquivo de pareamento gerado e toque em **Sources → +**, colando a URL oficial acima (ou toque em **Abrir fonte oficial no SideStore** dentro de **Perfil → Atualização no iPhone** no BRUMCLASSICS).
+3. No SideStore, importe o arquivo de pareamento gerado e toque em **Sources → +**, colando a URL oficial acima (ou toque em **Abrir fonte oficial no SideStore** dentro de **Perfil → Atualização no iPhone** no BRUMCLASSICS+).
 
-Depois dessa configuração inicial, consultar atualizações e instalar novas versões `ios-v*` do BRUMCLASSICS é feito pelo próprio iPhone com o **StosVPN** ativado e acesso à internet.
+Depois dessa configuração inicial, consultar atualizações e instalar novas versões `ios-v*` do BRUMCLASSICS+ é feito pelo próprio iPhone com o **StosVPN** ativado e acesso à internet.
 
 ---
 
@@ -30,9 +30,9 @@ No iOS, dois instaladores de sideload só compartilham o mesmo container de dado
 
 **Antes de remover ou substituir o app instalado pelo Sideloadly:**
 
-1. Abra **Perfil → Atualização no iPhone → Backup de saves para migração (Sideloadly → SideStore)** no BRUMCLASSICS atual.
+1. Abra **Perfil → Atualização no iPhone → Backup de saves para migração (Sideloadly → SideStore)** no BRUMCLASSICS+ atual.
 2. Toque em **Exportar backup verificado** e escolha uma pasta em **Arquivos** ou **iCloud Drive**. O app gera `BRUMCLASSICS-Backup-<data>/` com checksum `SHA-256` verificado de cada save (`IntegratedEmulator/Saves`, incluindo `PSP/SAVEDATA` e vínculos JSON de `ClassicsEverywhere`, sem exportar segredos do Keychain).
-3. Instale o BRUMCLASSICS pela fonte oficial no SideStore.
+3. Instale o BRUMCLASSICS+ pela fonte oficial no SideStore.
 4. Caso os saves não tenham sido mantidos no container, abra o mesmo menu de **Backup para migração**, toque em **Restaurar backup verificado** e selecione a pasta salva no passo 2.
 
 ---

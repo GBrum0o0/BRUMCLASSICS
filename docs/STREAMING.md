@@ -14,7 +14,7 @@ O Gaming Mode oferece a ação simples **jogo → jogar no celular**, mas manté
 - No launcher, abra **Configurações → Móvel → Gaming Mode** e use **Diagnosticar**.
 - Para jogar fora de casa, instale o Tailscale no PC e no celular e mantenha os dois na mesma rede privada.
 
-Depois disso, abra o Gaming Mode, escolha um jogo instalado no computador e toque em **Jogar no celular**. O BRUMCLASSICS inicia o jogo e abre o cliente disponível. No iOS, quando a versão instalada do Moonlight não aceitar abertura por URL, o sistema abre a página oficial do aplicativo; então basta selecionar o computador já pareado.
+Depois disso, abra o Gaming Mode, escolha um jogo instalado no computador e toque em **Jogar no celular**. O launcher BRUMCLASSICS inicia o jogo no PC; o BRUMCLASSICS+ abre o cliente disponível no celular. No iOS, quando a versão instalada do Moonlight não aceitar abertura por URL, o sistema abre a página oficial do aplicativo; então basta selecionar o computador já pareado.
 
 ## Segurança
 
@@ -22,7 +22,7 @@ Depois disso, abra o Gaming Mode, escolha um jogo instalado no computador e toqu
 - O comando de início expira rapidamente e não pode ser repetido.
 - O QR pode guardar os endereços local e Tailscale, sempre vinculados à mesma impressão do certificado.
 - Não encaminhe a porta da ponte BRUMCLASSICS no roteador e não a publique na internet.
-- Credenciais do Sunshine, lojas e Tailscale não são copiadas para o BRUMCLASSICS.
+- Credenciais do Sunshine, lojas e Tailscale não são copiadas para o BRUMCLASSICS+.
 
 ## Limites honestos
 

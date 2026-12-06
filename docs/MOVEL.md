@@ -61,10 +61,10 @@ O móvel recebe os dados do launcher; não autentica suas lojas novamente. Conqu
 ## CLASSICS Everywhere
 
 1. Em **Perfil → Configurações do app → CLASSICS**, autorize a pasta que contém suas próprias ROMs.
-2. Instale o RetroArch e os núcleos dos sistemas que pretende usar. O BRUMCLASSICS não instala nem altera o emulador.
+2. Instale o RetroArch e os núcleos dos sistemas que pretende usar. O BRUMCLASSICS+ não instala nem altera o emulador.
 3. Para conquistas, informe seu usuário e sua **Web API Key** do RetroAchievements. Esses dados ficam cifrados pelo Android Keystore e são usados apenas para consultar a API oficial.
 4. Vincule a ROM ao CLASSICS correspondente quando o aplicativo solicitar. Capas e semelhança de nome não comprovam identidade nem concedem conquistas.
-5. Se quiser contabilização precisa de horas, autorize a pasta de logs agregados `.lrtl` do RetroArch. Sem ela, o aplicativo usa o intervalo persistente fora do BRUMCLASSICS como contingência.
+5. Se quiser contabilização precisa de horas, autorize a pasta de logs agregados `.lrtl` do RetroArch. Sem ela, o aplicativo usa o intervalo persistente fora do BRUMCLASSICS+ como contingência.
 
 O progresso consultado permanece disponível offline. Ao reencontrar o launcher na mesma rede, conquistas e acréscimos de tempo vinculados entram na sincronização autenticada. Reenvios usam um contador cumulativo para não duplicar horas.
 
