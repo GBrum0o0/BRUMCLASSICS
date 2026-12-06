@@ -22,6 +22,17 @@ public final class NativeSaveSync {
 
     private NativeSaveSync() {}
 
+    /**
+     * Bounded exponential retry delay for failed automatic native save uploads:
+     * 30s -> 60s -> 120s -> 300s (capped).
+     */
+    public static long retryBackoffMs(int failedAttemptCount) {
+        if (failedAttemptCount <= 1) return 30_000L;
+        if (failedAttemptCount == 2) return 60_000L;
+        if (failedAttemptCount == 3) return 120_000L;
+        return 300_000L;
+    }
+
     public static Action classifySync(String localRevision, String remoteRevision, String baseRevision) {
         String local = localRevision == null ? "" : localRevision.trim();
         String remote = remoteRevision == null ? "" : remoteRevision.trim();

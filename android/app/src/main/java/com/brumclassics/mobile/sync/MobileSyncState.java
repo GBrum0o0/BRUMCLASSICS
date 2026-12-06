@@ -6,6 +6,24 @@ import java.util.concurrent.TimeUnit;
 public final class MobileSyncState {
     private MobileSyncState() {}
 
+    public enum ConnectionDotState {
+        GREEN,
+        AMBER,
+        RED
+    }
+
+    public static ConnectionDotState resolveConnectionDot(String bridgeState, boolean paired) {
+        if (!paired) return ConnectionDotState.RED;
+        String normalized = bridgeState == null ? "" : bridgeState.trim().toLowerCase(Locale.ROOT);
+        if ("connected".equals(normalized) || "caching".equals(normalized)) {
+            return ConnectionDotState.GREEN;
+        }
+        if ("connecting".equals(normalized) || "syncing".equals(normalized)) {
+            return ConnectionDotState.AMBER;
+        }
+        return ConnectionDotState.RED;
+    }
+
     public static final class Summary {
         public final String title;
         public final String detail;
