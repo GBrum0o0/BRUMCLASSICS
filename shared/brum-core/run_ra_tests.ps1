@@ -83,18 +83,28 @@ try {
         $label = $case.target + $(if ($case.mode) { '-' + $case.mode } else { '' })
         $stdout = Join-Path $output ($label + '.stdout.log')
         $stderr = Join-Path $output ($label + '.stderr.log')
-        $start = @{ FilePath=(Join-Path $output ($case.target+'.exe')); WindowStyle='Hidden'; PassThru=$true; RedirectStandardOutput=$stdout; RedirectStandardError=$stderr }
-        if ($case.mode) { $start.ArgumentList = @($case.mode) }
-        $process = Start-Process @start
+        $psi = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $output ($case.target + '.exe')))
+        if ($case.mode) { $psi.Arguments = $case.mode }
+        $psi.WorkingDirectory = $output
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $process = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $process.StandardOutput.ReadToEndAsync()
+        $errTask = $process.StandardError.ReadToEndAsync()
         $finished = $process.WaitForExit(12000)
-        if (-not $finished) { $process.Kill(); $process.WaitForExit() }
-        $process.Refresh()
-        $out = Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue
-        $err = Get-Content -LiteralPath $stderr -Raw -ErrorAction SilentlyContinue
+        if (-not $finished) { $process.Kill(); $process.WaitForExit() } else { $process.WaitForExit() }
+        $out = if ($outTask.Wait(2000)) { $outTask.Result } else { '' }
+        $err = if ($errTask.Wait(2000)) { $errTask.Result } else { '' }
+        [IO.File]::WriteAllText($stdout, $out, [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($stderr, $err, [Text.UTF8Encoding]::new($false))
+        $exitCode = $process.ExitCode
+        $process.Dispose()
         $expectedTimeout = $Baseline -and -not $finished -and $out.Contains('HTTP holds runtime R before actual rcheevos summary')
-        $pass = if ($Baseline) { $expectedTimeout } else { $finished -and $process.ExitCode -eq 0 }
-        $results += [pscustomobject]@{case=$label;pass=$pass;timedOut=(-not $finished);exitCode=$process.ExitCode;stdout=$out;stderr=$err}
-        Write-Output "$label pass=$pass timeout=$(-not $finished) exit=$($process.ExitCode)"
+        $pass = if ($Baseline) { $expectedTimeout } else { $finished -and $exitCode -eq 0 }
+        $results += [pscustomobject]@{case=$label;pass=$pass;timedOut=(-not $finished);exitCode=$exitCode;stdout=$out;stderr=$err}
+        Write-Output "$label pass=$pass timeout=$(-not $finished) exit=$exitCode"
         Write-Output $out
         Write-Output $err
     }
