@@ -2483,7 +2483,9 @@ public final class MainActivity extends Activity {
     private void renderGamingExtensionsSection(LinearLayout page) {
         com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedView view = pokedexStore.projectView(pokedexScope);
         boolean enabled = pokedexStore.isExtensionEnabled();
-        int shinyGold = Color.rgb(255, 214, 64);
+        float density = getResources().getDisplayMetrics().density;
+        int shinyGold = com.brumclassics.mobile.extensions.KantoPokedexUiHelper.SHINY_GOLD;
+        int mintGreen = Color.rgb(134, 239, 172);
 
         // 1. Modular Extension Header Card
         LinearLayout headerCard = column();
@@ -2499,15 +2501,17 @@ public final class MainActivity extends Activity {
         extBadge.setBackground(background(ACCENT, 10, Color.TRANSPARENT, 0));
         extBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
         badgesRow.addView(extBadge, margins(-2, 0, 8, 0));
-        badgesRow.addView(text("GAMEPAD & GAMING MODE · G1–G7 (#001–#809)", 9, MUTED, true));
+        badgesRow.addView(text("KANTO EDITION · G1–G7 (#001–#809)", 9, MUTED, true));
         titleCol.addView(badgesRow);
         titleCol.addView(text("Pokédex Universal", 20, TEXT, true), margins(-1, 4, -1, 2));
-        titleCol.addView(text("Coleção permanente por perfil · Independente dos saves · Piloto FireRed (BPRE/GBA)", 11, MUTED, false));
+        titleCol.addView(text("Coleção permanente por perfil · G1–G7 (#001–#809) · Detecção nativa BRUM Core", 11, MUTED, false));
         topRow.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
         LinearLayout counters = row();
-        counters.addView(pokedexCounterBox("POKÉMON", view.normalDiscovered + "/" + view.pokemonTab.size(), ACCENT), margins(-2, 0, 8, 0));
-        counters.addView(pokedexCounterBox("✦ SHINIES", String.valueOf(view.shinyDiscovered), shinyGold));
+        counters.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
+                this, "NORMAIS", view.normalDiscovered + "/" + view.pokemonTab.size(), mintGreen, density), margins(-2, 0, 8, 0));
+        counters.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
+                this, "✦ SHINIES", String.valueOf(view.shinyDiscovered), shinyGold, density));
         topRow.addView(counters);
         headerCard.addView(topRow);
 
@@ -2557,31 +2561,38 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        // 2. Closed Pokédex Device Initial State & Open Animation
+        // 2. Classic Red Kanto Closed Pokédex Device Card
         if (!pokedexDeviceOpen) {
-            LinearLayout closedDevice = row();
-            closedDevice.setGravity(Gravity.CENTER_VERTICAL);
-            closedDevice.setPadding(dp(22), dp(22), dp(22), dp(22));
-            closedDevice.setBackground(background(Color.rgb(14, 18, 22), 16, Color.argb(120, 157, 255, 59), 2));
+            LinearLayout closedShell = row();
+            closedShell.setGravity(Gravity.CENTER_VERTICAL);
+            closedShell.setPadding(dp(20), dp(18), dp(20), dp(18));
+            closedShell.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoRedBody(dp(18), dp(2)));
 
-            FrameLayout lensBox = new FrameLayout(this);
-            lensBox.setBackground(background(Color.BLACK, 36, LINE, 2));
-            View innerLens = new View(this);
-            innerLens.setBackground(background(ACCENT, 26, Color.WHITE, 1));
-            FrameLayout.LayoutParams innerLp = new FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER);
-            lensBox.addView(innerLens, innerLp);
-            closedDevice.addView(lensBox, margins(72, 0, 18, 0, 72));
+            closedShell.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoOpticalBlueLens(this, 48, density), margins(-2, 0, 12, 0));
+            closedShell.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoStatusLeds(this, 8, density), margins(-2, 0, 12, 0));
+            closedShell.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoLatchTriangle(this, density), margins(-2, 0, 10, 0));
+
+            View closedHinge = new View(this);
+            closedHinge.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.rgb(139, 13, 19), Color.rgb(240, 90, 94), Color.rgb(109, 8, 13)}
+            ));
+            closedShell.addView(closedHinge, margins(8, 0, 14, 0, 56));
 
             LinearLayout deviceCopy = column();
-            deviceCopy.addView(text("● ● ●   UNIDADE ÓPTICA BRUM · DEX-001", 10, MUTED, true));
-            deviceCopy.addView(text("POKÉDEX UNIVERSAL", 24, TEXT, true), margins(-1, 4, -1, 4));
-            deviceCopy.addView(text("DISPOSITIVO FECHADO · " + view.normalDiscovered + " DE " + view.pokemonTab.size() + " ESPÉCIES REGISTRADAS", 12, ACCENT, true));
-            closedDevice.addView(deviceCopy, new LinearLayout.LayoutParams(0, -2, 1));
+            deviceCopy.addView(text("UNIDADE PORTÁTIL FECHADA · KANTO DEX-001", 10, Color.rgb(255, 228, 230), true));
+            deviceCopy.addView(text("POKÉDEX UNIVERSAL", 22, Color.WHITE, true), margins(-1, 3, -1, 3));
+            deviceCopy.addView(text(view.normalDiscovered + "/" + view.pokemonTab.size() + " espécies no visor · " + view.shinyDiscovered + " shinies", 12, Color.rgb(254, 240, 138), true));
+            closedShell.addView(deviceCopy, new LinearLayout.LayoutParams(0, -2, 1));
 
-            Button openCta = gamingAction("TOQUE PARA ABRIR A POKÉDEX  ↗", true, null);
-            closedDevice.addView(openCta, new LinearLayout.LayoutParams(-2, dp(46)));
+            Button openCta = button("ABRIR POKÉDEX ↗");
+            openCta.setTextSize(11);
+            openCta.setTextColor(Color.rgb(15, 23, 42));
+            openCta.setPadding(dp(14), dp(10), dp(14), dp(10));
+            openCta.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoIvoryButtonBg(false, dp(9), dp(1)));
+            closedShell.addView(openCta, new LinearLayout.LayoutParams(-2, dp(44)));
 
-            View.OnClickListener openAction = v -> closedDevice.animate()
+            View.OnClickListener openAction = v -> closedShell.animate()
                     .scaleX(1.04f)
                     .scaleY(0.92f)
                     .alpha(0f)
@@ -2591,13 +2602,13 @@ public final class MainActivity extends Activity {
                         showGamingMode();
                     })
                     .start();
-            closedDevice.setOnClickListener(openAction);
+            closedShell.setOnClickListener(openAction);
             openCta.setOnClickListener(openAction);
-            page.addView(closedDevice, margins(-1, 14, -1, 0));
+            page.addView(closedShell, margins(-1, 14, -1, 0));
             return;
         }
 
-        // 3. Open Pokédex Hardware Split View (Left Specimen Visor + Right Virtualized ListView)
+        // 3. Open Classic Red Kanto Gen-1 Pokédex Split View
         List<com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry> rawList =
                 "shinies".equals(pokedexActiveTab) ? view.shiniesTab : view.pokemonTab;
         List<com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry> filteredList = new ArrayList<>();
@@ -2629,51 +2640,73 @@ public final class MainActivity extends Activity {
             pokedexSelectedDex = selectedHolder[0].nationalDexNumber;
         }
 
-        LinearLayout deviceChassis = column();
-        deviceChassis.setPadding(dp(14), dp(12), dp(14), dp(14));
-        deviceChassis.setBackground(background(Color.rgb(12, 16, 19), 16, Color.argb(120, 157, 255, 59), 2));
+        boolean splitHorizontal = getResources().getConfiguration().screenWidthDp >= 640;
+        LinearLayout splitContainer = column();
+        if (splitHorizontal) {
+            splitContainer.setOrientation(LinearLayout.HORIZONTAL);
+            splitContainer.setBaselineAligned(false);
+        }
 
-        // Hardware Top Bezel (Optical Lens + 3 LEDs + Fold Back)
-        LinearLayout hardwareBar = row();
-        hardwareBar.setGravity(Gravity.CENTER_VERTICAL);
-        FrameLayout miniLens = new FrameLayout(this);
-        miniLens.setBackground(background(Color.BLACK, 18, LINE, 1));
-        View miniLensCore = new View(this);
-        miniLensCore.setBackground(background(ACCENT, 12, Color.WHITE, 1));
-        miniLens.addView(miniLensCore, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
-        hardwareBar.addView(miniLens, margins(30, 0, 10, 0, 30));
-        hardwareBar.addView(text("● ● ●   DEX-001 · DISPOSITIVO ABERTO", 10, MUTED, true), new LinearLayout.LayoutParams(0, -2, 1));
-        Button foldTopBtn = gamingAction("VOLTAR (FECHAR TAMPA)", false, v -> {
+        // LEFT HALF: Kanto Red Casing + Optical Blue Lens + Chamfered Gray Bezel Specimen LCD + Lower Controls
+        LinearLayout leftKantoHalf = column();
+        leftKantoHalf.setPadding(dp(12), dp(12), dp(12), dp(12));
+        leftKantoHalf.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoRedBody(dp(18), dp(2)));
+
+        LinearLayout leftStepHead = row();
+        leftStepHead.setGravity(Gravity.CENTER_VERTICAL);
+        leftStepHead.setPadding(dp(2), 0, dp(2), dp(8));
+        leftStepHead.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoOpticalBlueLens(this, 34, density), margins(-2, 0, 10, 0));
+        leftStepHead.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoStatusLeds(this, 8, density), margins(-2, 0, 8, 0));
+        leftStepHead.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1));
+        Button foldTopBtn = button("TAMPA ✕");
+        foldTopBtn.setTextSize(10);
+        foldTopBtn.setTextColor(Color.rgb(255, 232, 234));
+        foldTopBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
+        foldTopBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
+                Color.rgb(120, 12, 18), Color.rgb(88, 6, 11), Color.rgb(65, 5, 9), dp(14), dp(1)));
+        foldTopBtn.setOnClickListener(v -> {
             pokedexDeviceOpen = false;
             showGamingMode();
         });
-        hardwareBar.addView(foldTopBtn, new LinearLayout.LayoutParams(-2, dp(38)));
-        deviceChassis.addView(hardwareBar, margins(-1, 0, -1, 10));
+        leftStepHead.addView(foldTopBtn);
+        leftKantoHalf.addView(leftStepHead);
 
-        LinearLayout splitContainer = row();
-        splitContainer.setBaselineAligned(false);
+        // Chamfered Light-Gray Inner Screen Bezel
+        LinearLayout grayBezel = column();
+        grayBezel.setPadding(dp(10), dp(7), dp(10), dp(7));
+        grayBezel.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoChamferedGrayBezel(dp(10), dp(2)));
 
-        // LEFT PANEL: Specimen Visor & Details (updated in-place without tearing down the whole screen)
-        LinearLayout leftPanel = column();
-        leftPanel.setPadding(dp(14), dp(14), dp(14), dp(14));
-        leftPanel.setBackground(background(SURFACE, 12, LINE, 1));
+        LinearLayout bezelTopDots = row();
+        bezelTopDots.setGravity(Gravity.CENTER_HORIZONTAL);
+        for (int i = 0; i < 2; i++) {
+            View redDot = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(Color.rgb(220, 38, 38));
+            redDot.setBackground(g);
+            bezelTopDots.addView(redDot, margins(5, 0, i == 0 ? 12 : 0, 5, 5));
+        }
+        grayBezel.addView(bezelTopDots);
+
+        LinearLayout specimenLcd = column();
+        specimenLcd.setPadding(dp(11), dp(10), dp(11), dp(10));
 
         LinearLayout leftTop = row();
         leftTop.setGravity(Gravity.CENTER_VERTICAL);
-        TextView dexBadge = text("#---", 15, ACCENT, true);
-        dexBadge.setBackground(background(RAISED, 10, LINE, 1));
-        dexBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        TextView dexBadge = text("#---", 13, Color.WHITE, true);
+        dexBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        dexBadge.setPadding(dp(9), dp(3), dp(9), dp(3));
         leftTop.addView(dexBadge);
         leftTop.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1));
-        TextView statusPill = text("", 10, MUTED, true);
-        statusPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        TextView statusPill = text("", 10, Color.WHITE, true);
+        statusPill.setPadding(dp(9), dp(3), dp(9), dp(3));
         leftTop.addView(statusPill);
-        leftPanel.addView(leftTop);
+        specimenLcd.addView(leftTop);
 
         FrameLayout specimenScreen = new FrameLayout(this);
         ImageView spriteView = new ImageView(this);
         spriteView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        specimenScreen.addView(spriteView, new FrameLayout.LayoutParams(dp(116), dp(116), Gravity.CENTER));
+        specimenScreen.addView(spriteView, new FrameLayout.LayoutParams(dp(102), dp(102), Gravity.CENTER));
         LinearLayout retryBox = column();
         retryBox.setGravity(Gravity.CENTER);
         retryBox.setVisibility(View.GONE);
@@ -2681,62 +2714,185 @@ public final class MainActivity extends Activity {
         unavailableTxt.setGravity(Gravity.CENTER);
         retryBox.addView(unavailableTxt, margins(-1, 0, -1, 6));
         Button retryBtn = gamingAction("TENTAR NOVAMENTE", false, null);
-        retryBox.addView(retryBtn, new LinearLayout.LayoutParams(-2, dp(38)));
+        retryBox.addView(retryBtn, new LinearLayout.LayoutParams(-2, dp(36)));
         specimenScreen.addView(retryBox, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        leftPanel.addView(specimenScreen, margins(-1, 10, -1, 10, 148));
+        specimenLcd.addView(specimenScreen, margins(-1, 8, -1, 8, 122));
 
-        LinearLayout deviceControls = row();
-        deviceControls.setGravity(Gravity.CENTER_VERTICAL);
-        Button previousSpecies = gamingAction("◀", false, null);
-        previousSpecies.setContentDescription("Espécie anterior");
-        Button closeDevice = gamingAction("FECHAR", false, v -> {
+        TextView detailName = text("", 18, TEXT, true);
+        TextView detailGenus = text("", 11, Color.rgb(147, 180, 172), true);
+        LinearLayout traitsRow = row();
+        traitsRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView detailAbilities = text("", 10, Color.rgb(167, 192, 185), false);
+        TextView detailDesc = text("", 12, MUTED, false);
+        specimenLcd.addView(detailName);
+        specimenLcd.addView(detailGenus, margins(-1, 2, -1, 4));
+        specimenLcd.addView(traitsRow, margins(-1, 2, -1, 4));
+        specimenLcd.addView(detailAbilities, margins(-1, 0, -1, 4));
+        specimenLcd.addView(detailDesc, margins(-1, 2, -1, 8));
+
+        LinearLayout captureContainer = column();
+        captureContainer.setPadding(dp(10), dp(8), dp(10), dp(8));
+        specimenLcd.addView(captureContainer);
+
+        grayBezel.addView(specimenLcd);
+
+        LinearLayout bezelBottomBar = row();
+        bezelBottomBar.setGravity(Gravity.CENTER_VERTICAL);
+        bezelBottomBar.setPadding(dp(10), dp(6), dp(6), dp(2));
+        View bezelRedLed = new View(this);
+        GradientDrawable ledG = new GradientDrawable();
+        ledG.setShape(GradientDrawable.OVAL);
+        ledG.setColor(Color.rgb(220, 38, 38));
+        ledG.setStroke(dp(1), Color.rgb(69, 10, 10));
+        bezelRedLed.setBackground(ledG);
+        bezelBottomBar.addView(bezelRedLed, margins(9, 0, 0, 0, 9));
+        bezelBottomBar.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1));
+        LinearLayout speakerSlits = column();
+        for (int s = 0; s < 4; s++) {
+            View slit = new View(this);
+            slit.setBackgroundColor(Color.rgb(71, 85, 105));
+            speakerSlits.addView(slit, margins(22, s > 0 ? 2 : 0, 0, 0, 2));
+        }
+        bezelBottomBar.addView(speakerSlits);
+        grayBezel.addView(bezelBottomBar);
+        leftKantoHalf.addView(grayBezel, margins(-1, 0, -1, 10));
+
+        // Lower Left Physical Controls: Dark Round Close + R/B Region Pills + Olive Mini-LCD + D-Pad Nav
+        LinearLayout lowerControls = row();
+        lowerControls.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button closeRoundBtn = button("✕");
+        closeRoundBtn.setTextSize(13);
+        closeRoundBtn.setTextColor(Color.rgb(226, 232, 240));
+        GradientDrawable roundBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(51, 65, 85), Color.rgb(15, 23, 42)}
+        );
+        roundBg.setShape(GradientDrawable.OVAL);
+        roundBg.setStroke(dp(2), Color.rgb(9, 13, 22));
+        closeRoundBtn.setBackground(roundBg);
+        closeRoundBtn.setContentDescription("Fechar Pokédex");
+        closeRoundBtn.setOnClickListener(v -> {
             pokedexDeviceOpen = false;
             showGamingMode();
         });
-        closeDevice.setContentDescription("Fechar Pokédex");
-        Button nextSpecies = gamingAction("▶", false, null);
-        nextSpecies.setContentDescription("Próxima espécie");
+        lowerControls.addView(closeRoundBtn, margins(36, 0, 10, 0, 36));
+
+        LinearLayout miniCluster = column();
+        LinearLayout rbRow = row();
+        Button redRegionBtn = button("◀ REG");
+        redRegionBtn.setTextSize(9);
+        redRegionBtn.setTextColor(Color.WHITE);
+        redRegionBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
+                Color.rgb(248, 113, 113), Color.rgb(220, 38, 38), Color.rgb(127, 29, 29), dp(14), dp(1)));
+        redRegionBtn.setOnClickListener(v -> {
+            pokedexScope = com.brumclassics.mobile.extensions.KantoPokedexPresenter.nextScope(pokedexScope, -1);
+            showGamingMode();
+        });
+        rbRow.addView(redRegionBtn, weightedMargins(0, 0, 4, 0));
+
+        Button blueRegionBtn = button("REG ▶");
+        blueRegionBtn.setTextSize(9);
+        blueRegionBtn.setTextColor(Color.WHITE);
+        blueRegionBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
+                Color.rgb(56, 189, 248), Color.rgb(2, 132, 199), Color.rgb(7, 89, 133), dp(14), dp(1)));
+        blueRegionBtn.setOnClickListener(v -> {
+            pokedexScope = com.brumclassics.mobile.extensions.KantoPokedexPresenter.nextScope(pokedexScope, 1);
+            showGamingMode();
+        });
+        rbRow.addView(blueRegionBtn, weightedMargins(4, 0, 0, 0));
+        miniCluster.addView(rbRow, new LinearLayout.LayoutParams(-1, dp(24)));
+
+        LinearLayout oliveMiniLcd = row();
+        oliveMiniLcd.setGravity(Gravity.CENTER_VERTICAL);
+        oliveMiniLcd.setPadding(dp(8), dp(5), dp(8), dp(5));
+        oliveMiniLcd.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoOliveMiniLcd(dp(6), dp(1)));
+        TextView miniLcdRegion = text(com.brumclassics.mobile.extensions.KantoPokedexPresenter.miniLcdRegionLabel(pokedexScope), 10, Color.rgb(11, 30, 8), true);
+        miniLcdRegion.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        oliveMiniLcd.addView(miniLcdRegion, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView miniLcdDex = text("#---", 10, Color.rgb(11, 30, 8), true);
+        miniLcdDex.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        oliveMiniLcd.addView(miniLcdDex);
+        miniCluster.addView(oliveMiniLcd, margins(-1, 5, -1, 0));
+        lowerControls.addView(miniCluster, new LinearLayout.LayoutParams(0, -2, 1));
+
+        LinearLayout dpadPair = row();
+        Button previousSpecies = button("◀");
+        previousSpecies.setTextSize(12);
+        previousSpecies.setTextColor(Color.WHITE);
+        previousSpecies.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
+                Color.rgb(51, 65, 85), Color.rgb(15, 23, 42), Color.rgb(9, 13, 22), dp(6), dp(1)));
+        previousSpecies.setContentDescription("Espécie anterior");
         previousSpecies.setEnabled(filteredList.size() > 1);
+
+        Button nextSpecies = button("▶");
+        nextSpecies.setTextSize(12);
+        nextSpecies.setTextColor(Color.WHITE);
+        nextSpecies.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
+                Color.rgb(51, 65, 85), Color.rgb(15, 23, 42), Color.rgb(9, 13, 22), dp(6), dp(1)));
+        nextSpecies.setContentDescription("Próxima espécie");
         nextSpecies.setEnabled(filteredList.size() > 1);
-        deviceControls.addView(previousSpecies, new LinearLayout.LayoutParams(0, dp(46), 1));
-        deviceControls.addView(closeDevice, new LinearLayout.LayoutParams(0, dp(46), 1));
-        deviceControls.addView(nextSpecies, new LinearLayout.LayoutParams(0, dp(46), 1));
-        leftPanel.addView(deviceControls, margins(-1, 0, -1, 10));
 
-        TextView detailName = text("", 19, TEXT, true);
-        TextView detailDesc = text("", 12, MUTED, false);
-        leftPanel.addView(detailName);
-        leftPanel.addView(detailDesc, margins(-1, 6, -1, 10));
-
-        LinearLayout captureContainer = column();
-        captureContainer.setPadding(dp(12), dp(10), dp(12), dp(10));
-        captureContainer.setBackground(background(RAISED, 10, LINE, 1));
-        leftPanel.addView(captureContainer);
+        dpadPair.addView(previousSpecies, margins(38, 0, 4, 0, 38));
+        dpadPair.addView(nextSpecies, margins(38, 0, 0, 0, 38));
+        LinearLayout.LayoutParams dpadPairLp = new LinearLayout.LayoutParams(-2, -2);
+        dpadPairLp.leftMargin = dp(10);
+        lowerControls.addView(dpadPair, dpadPairLp);
+        leftKantoHalf.addView(lowerControls);
 
         Runnable[] refreshLeftPanel = new Runnable[1];
         refreshLeftPanel[0] = () -> {
             com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry entry = selectedHolder[0];
+            miniLcdDex.setText(entry == null ? "#---" : "#" + entry.formattedNumber);
             if (entry == null) {
+                specimenLcd.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoSpecimenLcd(false, false, dp(8), dp(2)));
                 dexBadge.setText("#---");
+                dexBadge.setTextColor(Color.rgb(17, 33, 22));
+                dexBadge.setBackground(background(Color.argb(30, 0, 0, 0), 10, Color.argb(55, 16, 32, 20), 1));
                 statusPill.setVisibility(View.GONE);
-                specimenScreen.setBackground(background(Color.rgb(20, 27, 32), 12, LINE, 1));
+                specimenScreen.setBackground(background(Color.argb(22, 12, 26, 15), 8, Color.argb(45, 0, 0, 0), 1));
                 spriteView.setVisibility(View.GONE);
                 retryBox.setVisibility(View.GONE);
                 detailName.setText("Nenhuma espécie nesta aba");
-                detailDesc.setText("Use as abas ou filtro de geração acima.");
+                detailName.setTextColor(Color.rgb(16, 27, 19));
+                detailGenus.setVisibility(View.GONE);
+                traitsRow.setVisibility(View.GONE);
+                detailAbilities.setVisibility(View.GONE);
+                detailDesc.setText("Use as abas ou os filtros de região.");
+                detailDesc.setTextColor(Color.rgb(22, 38, 26));
+                captureContainer.setBackground(background(Color.argb(20, 0, 0, 0), 8, Color.argb(40, 0, 0, 0), 1));
                 captureContainer.removeAllViews();
-                captureContainer.addView(text("Nenhum registro selecionado.", 11, MUTED, false));
+                captureContainer.addView(text("Nenhum registro selecionado.", 11, Color.rgb(22, 38, 26), false));
                 return;
             }
             boolean shiny = entry.discovered && entry.isShiny;
+            specimenLcd.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoSpecimenLcd(entry.discovered, shiny, dp(8), dp(2)));
+            int primaryInk = entry.discovered ? Color.rgb(238, 245, 242) : Color.rgb(16, 27, 19);
+            int secondaryInk = entry.discovered ? Color.rgb(165, 196, 188) : Color.rgb(22, 38, 26);
+
             dexBadge.setText("#" + entry.formattedNumber);
+            dexBadge.setTextColor(entry.discovered ? (shiny ? shinyGold : mintGreen) : Color.rgb(17, 33, 22));
+            dexBadge.setBackground(background(
+                    entry.discovered ? Color.argb(28, 134, 239, 172) : Color.argb(30, 0, 0, 0),
+                    10,
+                    entry.discovered ? Color.argb(95, 134, 239, 172) : Color.argb(55, 16, 32, 20),
+                    1));
+
             statusPill.setVisibility(View.VISIBLE);
             statusPill.setText(shiny ? "✦ SHINY" : (entry.discovered ? "CAPTURADO" : "NÃO DESCOBERTO"));
-            statusPill.setTextColor(shiny ? BG : (entry.discovered ? ACCENT : MUTED));
-            statusPill.setBackground(background(shiny ? shinyGold : RAISED, 10, LINE, 1));
+            statusPill.setTextColor(shiny ? Color.rgb(9, 13, 14) : (entry.discovered ? mintGreen : Color.rgb(18, 33, 22)));
+            statusPill.setBackground(background(
+                    shiny ? shinyGold : (entry.discovered ? Color.argb(38, 134, 239, 172) : Color.argb(34, 0, 0, 0)),
+                    10,
+                    shiny ? shinyGold : Color.argb(60, 0, 0, 0),
+                    1));
 
-            specimenScreen.setBackground(background(Color.rgb(20, 27, 32), 12,
-                    shiny ? shinyGold : Color.argb(95, 157, 255, 59), 1));
+            specimenScreen.setBackground(background(
+                    entry.discovered ? Color.argb(85, 0, 0, 0) : Color.argb(22, 12, 26, 15),
+                    8,
+                    shiny ? shinyGold : Color.argb(55, 0, 0, 0),
+                    1));
+
             int spriteMode = !entry.discovered
                     ? com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_SILHOUETTE
                     : (entry.isShiny
@@ -2744,6 +2900,7 @@ public final class MainActivity extends Activity {
                         : com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_NORMAL);
             spriteView.setVisibility(View.VISIBLE);
             retryBox.setVisibility(View.GONE);
+            unavailableTxt.setTextColor(secondaryInk);
             com.brumclassics.mobile.extensions.PokedexSpriteRenderer.LoadListener spriteListener = (loading, ok) -> {
                 if (!loading && !ok) {
                     spriteView.setVisibility(View.INVISIBLE);
@@ -2760,99 +2917,143 @@ public final class MainActivity extends Activity {
                 com.brumclassics.mobile.extensions.PokedexSpriteRenderer.bind(spriteView, entry.nationalDexNumber, spriteMode, true, spriteListener, true);
             });
 
-            detailName.setText("#" + entry.formattedNumber + " — " + (entry.discovered ? entry.name : "???"));
+            detailName.setText("#" + entry.formattedNumber + " · " + (entry.discovered ? entry.name : "???"));
+            detailName.setTextColor(primaryInk);
+
+            String genusLine = com.brumclassics.mobile.extensions.KantoPokedexPresenter.formatGenusAndRegion(entry);
+            if (!genusLine.isEmpty()) {
+                detailGenus.setText(genusLine);
+                detailGenus.setVisibility(View.VISIBLE);
+            } else {
+                detailGenus.setVisibility(View.GONE);
+            }
+
+            List<String> visibleTypes = com.brumclassics.mobile.extensions.KantoPokedexPresenter.visibleTypes(entry);
+            String metricsText = com.brumclassics.mobile.extensions.KantoPokedexPresenter.formatTraitsSummary(entry);
+            traitsRow.removeAllViews();
+            if (entry.discovered && (!visibleTypes.isEmpty() || !metricsText.isEmpty())) {
+                for (String tp : visibleTypes) {
+                    TextView typeChip = text(tp.toUpperCase(Locale.ROOT), 9, Color.WHITE, true);
+                    typeChip.setPadding(dp(7), dp(2), dp(7), dp(2));
+                    typeChip.setBackground(background(Color.argb(38, 255, 255, 255), 10, Color.argb(65, 255, 255, 255), 1));
+                    traitsRow.addView(typeChip, margins(-2, 0, 6, 0));
+                }
+                if (!metricsText.isEmpty()) {
+                    TextView metricsTv = text(metricsText, 10, secondaryInk, true);
+                    metricsTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    traitsRow.addView(metricsTv);
+                }
+                traitsRow.setVisibility(View.VISIBLE);
+            } else {
+                traitsRow.setVisibility(View.GONE);
+            }
+
+            String abilitiesText = com.brumclassics.mobile.extensions.KantoPokedexPresenter.formatAbilitiesSummary(entry);
+            if (!abilitiesText.isEmpty()) {
+                detailAbilities.setText(abilitiesText);
+                detailAbilities.setVisibility(View.VISIBLE);
+            } else {
+                detailAbilities.setVisibility(View.GONE);
+            }
+
             detailDesc.setText(entry.discovered ? entry.description : "???");
-            detailDesc.setTextColor(entry.discovered ? Color.rgb(212, 218, 224) : MUTED);
+            detailDesc.setTextColor(entry.discovered ? Color.rgb(215, 229, 224) : Color.rgb(22, 38, 26));
 
             captureContainer.removeAllViews();
+            captureContainer.setBackground(background(
+                    entry.discovered ? Color.argb(65, 0, 0, 0) : Color.argb(20, 0, 0, 0),
+                    8,
+                    entry.discovered ? Color.argb(40, 255, 255, 255) : Color.argb(40, 0, 0, 0),
+                    1));
             if (entry.discovered && entry.capture != null) {
                 com.brumclassics.mobile.extensions.PokedexUniversalEngine.CaptureRecord cap = entry.capture;
-                captureContainer.addView(text("REGISTRO DA PRIMEIRA CAPTURA", 9, ACCENT, true));
-                captureContainer.addView(text("Jogo: " + cap.firstCapturedGame, 11, TEXT, true), margins(-1, 6, -1, 0));
-                captureContainer.addView(text("Data/Hora: " + formatPokedexTimestamp(cap.capturedAt), 11, Color.rgb(190, 198, 206), false), margins(-1, 3, -1, 0));
-                captureContainer.addView(text("Localização: " + (cap.captureLocation == null || cap.captureLocation.isEmpty() ? "Localização desconhecida" : cap.captureLocation), 11, Color.rgb(190, 198, 206), false), margins(-1, 3, -1, 0));
-                captureContainer.addView(text("Categoria: " + (entry.isShiny ? "Shiny (Independente)" : "Normal"), 11, entry.isShiny ? shinyGold : ACCENT, true), margins(-1, 3, -1, 0));
+                captureContainer.addView(text("REGISTRO DA PRIMEIRA CAPTURA", 9, shiny ? shinyGold : mintGreen, true));
+                captureContainer.addView(text("Jogo: " + cap.firstCapturedGame, 11, primaryInk, true), margins(-1, 4, -1, 0));
+                captureContainer.addView(text("Data/Hora: " + formatPokedexTimestamp(cap.capturedAt), 10, secondaryInk, false), margins(-1, 2, -1, 0));
+                captureContainer.addView(text("Localização: " + (cap.captureLocation == null || cap.captureLocation.isEmpty() ? "Localização desconhecida" : cap.captureLocation), 10, secondaryInk, false), margins(-1, 2, -1, 0));
+                captureContainer.addView(text("Categoria: " + (entry.isShiny ? "Shiny (Independente)" : "Normal"), 10, entry.isShiny ? shinyGold : mintGreen, true), margins(-1, 2, -1, 0));
             } else {
-                captureContainer.addView(text("Informações de captura ocultas até a primeira captura confirmada.", 11, MUTED, false));
+                captureContainer.addView(text("Informações e características ocultas até a captura confirmada.", 10, secondaryInk, true));
             }
         };
         refreshLeftPanel[0].run();
 
-        // RIGHT PANEL: Tabs, Generation Scope Chips, Safe Search, Virtualized ListView
-        LinearLayout rightPanel = column();
-        rightPanel.setPadding(dp(14), dp(14), dp(14), dp(14));
-        rightPanel.setBackground(background(SURFACE, 12, LINE, 1));
+        // RIGHT FLIP COVER: Recessed Dark Electronic Screen + Region Chips + Virtualized List + Ivory Tabs + Counters
+        LinearLayout rightKantoHalf = column();
+        rightKantoHalf.setPadding(dp(12), dp(12), dp(12), dp(12));
+        rightKantoHalf.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoRedBody(dp(18), dp(2)));
 
-        LinearLayout tabRow = row();
-        boolean onPokemonTab = !"shinies".equals(pokedexActiveTab);
-        Button pokemonTabBtn = button("POKÉMON (" + view.normalDiscovered + "/" + view.pokemonTab.size() + ")");
-        pokemonTabBtn.setTextSize(11);
-        pokemonTabBtn.setTextColor(onPokemonTab ? BG : TEXT);
-        pokemonTabBtn.setBackground(background(onPokemonTab ? ACCENT : RAISED, 8, LINE, 1));
-        pokemonTabBtn.setOnClickListener(v -> { pokedexActiveTab = "pokemon"; showGamingMode(); });
-        tabRow.addView(pokemonTabBtn, weightedMargins(0, 0, 5, 0));
+        View topNotch = new View(this);
+        topNotch.setBackgroundColor(Color.rgb(143, 12, 17));
+        rightKantoHalf.addView(topNotch, margins(-1, 0, -1, 8, 8));
 
-        Button shiniesTabBtn = button("✦ SHINIES (" + view.shinyDiscovered + ")");
-        shiniesTabBtn.setTextSize(11);
-        shiniesTabBtn.setTextColor(!onPokemonTab ? BG : TEXT);
-        shiniesTabBtn.setBackground(background(!onPokemonTab ? shinyGold : RAISED, 8, LINE, 1));
-        shiniesTabBtn.setOnClickListener(v -> { pokedexActiveTab = "shinies"; showGamingMode(); });
-        tabRow.addView(shiniesTabBtn, weightedMargins(5, 0, 0, 0));
-        rightPanel.addView(tabRow, new LinearLayout.LayoutParams(-1, dp(42)));
+        LinearLayout rightDarkLcd = column();
+        rightDarkLcd.setPadding(dp(9), dp(9), dp(9), dp(9));
+        rightDarkLcd.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoDarkLcdPanel(dp(10), dp(2)));
 
-        // Catalog regions are independent from the list of verified capture adapters.
+        // Region chips bar inside the dark electronic screen
         android.widget.HorizontalScrollView scopeScroll = new android.widget.HorizontalScrollView(this);
         scopeScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout scopeRow = row();
         java.util.List<String[]> scopeOpts = new java.util.ArrayList<>();
-        scopeOpts.add(new String[]{"all", "Todas (809)"});
+        scopeOpts.add(new String[]{"all", "Todas"});
         for (int i = 0; i < com.brumclassics.mobile.extensions.PokedexUniversalEngine.CATALOG_GENERATIONS.size(); i++) {
             int generation = com.brumclassics.mobile.extensions.PokedexUniversalEngine.CATALOG_GENERATIONS.get(i);
             scopeOpts.add(new String[]{"gen" + generation, com.brumclassics.mobile.extensions.PokedexUniversalEngine.CATALOG_REGION_NAMES.get(i)});
         }
         for (String[] opt : scopeOpts) {
             boolean active = opt[0].equals(pokedexScope);
-            Button chip = gamingAction(opt[1], active, v -> {
+            Button chip = button(opt[1].toUpperCase(Locale.ROOT));
+            chip.setTextSize(9);
+            chip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            chip.setTextColor(active ? Color.WHITE : Color.rgb(136, 181, 166));
+            chip.setPadding(dp(8), dp(4), dp(8), dp(4));
+            chip.setBackground(background(
+                    active ? Color.rgb(23, 51, 45) : Color.argb(90, 0, 0, 0),
+                    5,
+                    active ? Color.rgb(56, 189, 248) : Color.rgb(36, 54, 58),
+                    1));
+            chip.setOnClickListener(v -> {
                 pokedexScope = opt[0];
                 showGamingMode();
             });
-            chip.setTextSize(10);
-            scopeRow.addView(chip, margins(-2, 0, 6, 0, 34));
+            scopeRow.addView(chip, margins(-2, 0, 5, 0, 30));
         }
         scopeScroll.addView(scopeRow);
-        rightPanel.addView(scopeScroll, margins(-1, 8, -1, 0));
+        rightDarkLcd.addView(scopeScroll, margins(-1, 0, -1, 6));
 
         LinearLayout searchRow = row();
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
-        EditText searchInput = pairingField("Buscar por #025 ou espécie descoberta…", pokedexSearchQuery);
-        searchRow.addView(searchInput, new LinearLayout.LayoutParams(0, dp(42), 1));
+        EditText searchInput = pairingField("Buscar por #025 ou espécie capturada…", pokedexSearchQuery);
+        searchRow.addView(searchInput, new LinearLayout.LayoutParams(0, dp(40), 1));
         Button applySearch = gamingAction("Filtrar", false, v -> {
             pokedexSearchQuery = searchInput.getText().toString();
             showGamingMode();
         });
-        searchRow.addView(applySearch, margins(-2, 6, 0, 0, 42));
+        searchRow.addView(applySearch, margins(-2, 4, 0, 0, 40));
         if (!pokedexSearchQuery.isEmpty()) {
             Button clearSearch = gamingAction("Limpar", false, v -> {
                 pokedexSearchQuery = "";
                 showGamingMode();
             });
-            searchRow.addView(clearSearch, margins(-2, 6, 0, 0, 42));
+            searchRow.addView(clearSearch, margins(-2, 4, 0, 0, 40));
         }
-        rightPanel.addView(searchRow, margins(-1, 8, -1, 8));
+        rightDarkLcd.addView(searchRow, margins(-1, 0, -1, 7));
 
+        boolean onPokemonTab = !"shinies".equals(pokedexActiveTab);
         if (filteredList.isEmpty()) {
             LinearLayout emptyBox = column();
             emptyBox.setPadding(dp(14), dp(14), dp(14), dp(14));
-            emptyBox.setBackground(background(RAISED, 10, LINE, 1));
-            emptyBox.addView(text(!onPokemonTab ? "Nenhum Pokémon shiny registrado ainda" : "Nenhuma espécie corresponde ao filtro", 13, TEXT, true));
+            emptyBox.setBackground(background(Color.rgb(15, 26, 30), 8, Color.rgb(31, 49, 56), 1));
+            emptyBox.addView(text(!onPokemonTab ? "Nenhum Pokémon shiny registrado ainda" : "Nenhuma espécie corresponde ao filtro", 13, Color.WHITE, true));
             emptyBox.addView(text(!onPokemonTab
-                    ? "A aba Shinies exibe exclusivamente Pokémon shiny capturados. Capturar um shiny preserva um registro independente sem sobrescrever a Pokédex normal."
-                    : "Digite o número oficial da Pokédex Nacional (ex.: 001, 025) ou o nome de um Pokémon já capturado.", 11, MUTED, false), margins(-1, 5, -1, 0));
-            rightPanel.addView(emptyBox);
+                    ? "A aba Shinies exibe exclusivamente Pokémon shiny capturados sem sobrescrever a Pokédex normal."
+                    : "Digite o número oficial da Pokédex Nacional (ex.: 001, 025) ou o nome de um Pokémon já capturado.", 11, Color.rgb(148, 163, 184), false), margins(-1, 5, -1, 0));
+            rightDarkLcd.addView(emptyBox, new LinearLayout.LayoutParams(-1, dp(splitHorizontal ? 310 : 250)));
         } else {
             android.widget.ListView listView = new android.widget.ListView(this);
             listView.setDivider(null);
-            listView.setDividerHeight(dp(6));
+            listView.setDividerHeight(dp(5));
             listView.setNestedScrollingEnabled(true);
             android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
                 @Override public int getCount() { return filteredList.size(); }
@@ -2860,48 +3061,59 @@ public final class MainActivity extends Activity {
                 @Override public long getItemId(int pos) { return filteredList.get(pos).nationalDexNumber; }
                 @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
                     LinearLayout itemRow;
+                    FrameLayout iconBox;
                     ImageView miniSprite;
                     TextView numTv, nameTv, subTv, tagTv;
                     if (convertView instanceof LinearLayout && convertView.getTag() instanceof View[]) {
                         itemRow = (LinearLayout) convertView;
                         View[] refs = (View[]) convertView.getTag();
-                        miniSprite = (ImageView) refs[0];
-                        numTv = (TextView) refs[1];
-                        nameTv = (TextView) refs[2];
-                        subTv = (TextView) refs[3];
-                        tagTv = (TextView) refs[4];
+                        iconBox = (FrameLayout) refs[0];
+                        miniSprite = (ImageView) refs[1];
+                        numTv = (TextView) refs[2];
+                        nameTv = (TextView) refs[3];
+                        subTv = (TextView) refs[4];
+                        tagTv = (TextView) refs[5];
                     } else {
                         itemRow = row();
                         itemRow.setGravity(Gravity.CENTER_VERTICAL);
-                        itemRow.setPadding(dp(10), dp(8), dp(10), dp(8));
+                        itemRow.setPadding(dp(8), dp(6), dp(8), dp(6));
 
-                        FrameLayout iconBox = new FrameLayout(MainActivity.this);
-                        iconBox.setBackground(background(Color.rgb(20, 27, 32), 8, LINE, 1));
+                        iconBox = new FrameLayout(MainActivity.this);
                         miniSprite = new ImageView(MainActivity.this);
                         miniSprite.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                        iconBox.addView(miniSprite, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
-                        itemRow.addView(iconBox, margins(42, 0, 10, 0, 42));
+                        iconBox.addView(miniSprite, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+                        itemRow.addView(iconBox, margins(36, 0, 9, 0, 36));
 
-                        numTv = text("", 13, MUTED, true);
-                        itemRow.addView(numTv, margins(52, 0, 6, 0));
+                        numTv = text("", 11, MUTED, true);
+                        numTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                        itemRow.addView(numTv, margins(46, 0, 6, 0));
 
                         LinearLayout nameCol = column();
-                        nameTv = text("", 13, TEXT, true);
-                        subTv = text("", 10, MUTED, false);
+                        nameTv = text("", 12, Color.WHITE, true);
+                        subTv = text("", 9, MUTED, false);
                         nameCol.addView(nameTv);
                         nameCol.addView(subTv);
                         itemRow.addView(nameCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-                        tagTv = text("", 9, ACCENT, true);
-                        tagTv.setPadding(dp(8), dp(3), dp(8), dp(3));
+                        tagTv = text("", 10, mintGreen, true);
+                        tagTv.setPadding(dp(6), dp(2), dp(6), dp(2));
                         itemRow.addView(tagTv);
-                        itemRow.setTag(new View[]{miniSprite, numTv, nameTv, subTv, tagTv});
+                        itemRow.setTag(new View[]{iconBox, miniSprite, numTv, nameTv, subTv, tagTv});
                     }
 
                     com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry entry = getItem(position);
                     boolean isSel = selectedHolder[0] != null && selectedHolder[0].nationalDexNumber == entry.nationalDexNumber;
-                    int rowAccent = (entry.discovered && entry.isShiny) ? shinyGold : ACCENT;
-                    itemRow.setBackground(background(isSel ? Color.argb(38, 157, 255, 59) : RAISED, 9, isSel ? rowAccent : LINE, 1));
+                    int rowAccent = (entry.discovered && entry.isShiny) ? shinyGold : mintGreen;
+                    itemRow.setBackground(background(
+                            isSel ? Color.argb(46, 56, 189, 248) : Color.rgb(15, 26, 30),
+                            7,
+                            isSel ? Color.rgb(56, 189, 248) : Color.rgb(31, 49, 56),
+                            1));
+                    iconBox.setBackground(background(
+                            entry.discovered ? Color.rgb(19, 34, 38) : Color.rgb(143, 170, 145),
+                            6,
+                            Color.rgb(43, 56, 53),
+                            1));
 
                     int mode = !entry.discovered
                             ? com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_SILHOUETTE
@@ -2911,17 +3123,18 @@ public final class MainActivity extends Activity {
                     com.brumclassics.mobile.extensions.PokedexSpriteRenderer.bind(miniSprite, entry.nationalDexNumber, mode);
 
                     numTv.setText("#" + entry.formattedNumber);
-                    numTv.setTextColor(entry.discovered ? rowAccent : MUTED);
+                    numTv.setTextColor(entry.discovered ? rowAccent : Color.rgb(158, 174, 184));
                     nameTv.setText(entry.discovered ? entry.name : "???");
-                    nameTv.setTextColor(entry.discovered ? TEXT : MUTED);
+                    nameTv.setTextColor(entry.discovered ? Color.WHITE : Color.rgb(166, 180, 190));
                     subTv.setText(entry.discovered && entry.capture != null
                             ? (entry.capture.firstCapturedGame + " · " + entry.capture.captureLocation)
                             : "Silhueta · Não capturado");
+                    subTv.setTextColor(Color.rgb(142, 160, 172));
                     if (entry.discovered) {
                         tagTv.setVisibility(View.VISIBLE);
-                        tagTv.setText(entry.isShiny ? "✦ SHINY" : "CAPTURADO");
-                        tagTv.setTextColor(entry.isShiny ? BG : rowAccent);
-                        tagTv.setBackground(background(entry.isShiny ? shinyGold : Color.argb(35, 157, 255, 59), 8, Color.TRANSPARENT, 0));
+                        tagTv.setText(entry.isShiny ? "✦" : "●");
+                        tagTv.setTextColor(rowAccent);
+                        tagTv.setBackgroundColor(Color.TRANSPARENT);
                     } else {
                         tagTv.setVisibility(View.GONE);
                     }
@@ -2951,17 +3164,58 @@ public final class MainActivity extends Activity {
             };
             previousSpecies.setOnClickListener(ignored -> stepNav.accept(-1));
             nextSpecies.setOnClickListener(ignored -> stepNav.accept(1));
-            rightPanel.addView(listView, new LinearLayout.LayoutParams(-1, dp(360)));
+            rightDarkLcd.addView(listView, new LinearLayout.LayoutParams(-1, dp(splitHorizontal ? 310 : 250)));
+        }
+        rightKantoHalf.addView(rightDarkLcd, margins(-1, 0, -1, 10));
+
+        // Ivory-White Tactile Pokémon / Shinies Buttons + Twin Dark Vents & Amber Indicator
+        LinearLayout ivoryBar = row();
+        ivoryBar.setGravity(Gravity.CENTER_VERTICAL);
+        Button pokemonTabBtn = button("POKÉMON");
+        pokemonTabBtn.setTextSize(11);
+        pokemonTabBtn.setTextColor(onPokemonTab ? Color.rgb(28, 18, 0) : Color.rgb(15, 23, 42));
+        pokemonTabBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoIvoryButtonBg(onPokemonTab, dp(7), dp(1)));
+        pokemonTabBtn.setOnClickListener(v -> { pokedexActiveTab = "pokemon"; showGamingMode(); });
+        ivoryBar.addView(pokemonTabBtn, weightedMargins(0, 0, 5, 0));
+
+        Button shiniesTabBtn = button("✦ SHINIES");
+        shiniesTabBtn.setTextSize(11);
+        shiniesTabBtn.setTextColor(!onPokemonTab ? Color.rgb(28, 18, 0) : Color.rgb(15, 23, 42));
+        shiniesTabBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoIvoryButtonBg(!onPokemonTab, dp(7), dp(1)));
+        shiniesTabBtn.setOnClickListener(v -> { pokedexActiveTab = "shinies"; showGamingMode(); });
+        ivoryBar.addView(shiniesTabBtn, weightedMargins(5, 0, 8, 0));
+        for (int idx = 0; idx < ivoryBar.getChildCount(); idx++) {
+            ivoryBar.getChildAt(idx).getLayoutParams().height = dp(38);
         }
 
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, -2, 0.45f);
-        leftLp.rightMargin = dp(8);
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, -2, 0.55f);
-        rightLp.leftMargin = dp(8);
-        splitContainer.addView(leftPanel, leftLp);
-        splitContainer.addView(rightPanel, rightLp);
-        deviceChassis.addView(splitContainer);
-        page.addView(deviceChassis, margins(-1, 14, -1, 0));
+        View amberLed = new View(this);
+        GradientDrawable amberG = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(255, 245, 166), shinyGold, Color.rgb(173, 107, 5)}
+        );
+        amberG.setShape(GradientDrawable.OVAL);
+        amberG.setStroke(dp(1), Color.rgb(107, 61, 5));
+        amberLed.setBackground(amberG);
+        ivoryBar.addView(amberLed, margins(14, 0, 0, 0, 14));
+        rightKantoHalf.addView(ivoryBar, margins(-1, 0, -1, 10));
+
+        // Twin Recessed Bottom Electronic Counter Windows
+        LinearLayout rightCounters = row();
+        rightCounters.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
+                this, "NORMAIS", view.normalDiscovered + "/" + view.pokemonTab.size(), mintGreen, density), weightedMargins(0, 0, 5, 0));
+        rightCounters.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
+                this, "✦ SHINIES", String.valueOf(view.shinyDiscovered), shinyGold, density), weightedMargins(5, 0, 0, 0));
+        rightKantoHalf.addView(rightCounters);
+
+        if (splitHorizontal) {
+            splitContainer.addView(leftKantoHalf, new LinearLayout.LayoutParams(0, -2, 0.48f));
+            splitContainer.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoHingeSpine(this, density), new LinearLayout.LayoutParams(dp(14), -1));
+            splitContainer.addView(rightKantoHalf, new LinearLayout.LayoutParams(0, -2, 0.52f));
+        } else {
+            splitContainer.addView(leftKantoHalf, margins(-1, 0, -1, 10));
+            splitContainer.addView(rightKantoHalf, new LinearLayout.LayoutParams(-1, -2));
+        }
+        page.addView(splitContainer, margins(-1, 14, -1, 0));
     }
 
     private void renderMyBrumControlSection(LinearLayout page) {
@@ -3143,16 +3397,6 @@ public final class MainActivity extends Activity {
                 if ("gaming".equals(currentScreen)) showGamingMode();
             }
         }
-    }
-
-    private View pokedexCounterBox(String label, String value, int accentColor) {
-        LinearLayout box = column();
-        box.setGravity(Gravity.END);
-        box.setPadding(dp(10), dp(6), dp(10), dp(6));
-        box.setBackground(background(RAISED, 8, LINE, 1));
-        box.addView(text(label, 8, MUTED, true));
-        box.addView(text(value, 14, accentColor, true));
-        return box;
     }
 
     private String formatPokedexTimestamp(String iso) {
