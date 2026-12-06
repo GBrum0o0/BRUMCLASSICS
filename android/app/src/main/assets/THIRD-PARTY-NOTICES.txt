@@ -25,6 +25,18 @@ License: BSD-2-Clause
 Pinned source revision: 83700b2c31e593bc94e845b4b31b797be84dda59
 Source: https://github.com/jpd002/Play-
 
+PPSSPP Libretro core (Android & iOS)
+Copyright © Henrik Rydgård and PPSSPP contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Pinned source revision: 7b4ddb426bbe9e287bb7f19b0cfaebb4ea0d41d8
+Source: https://github.com/libretro/ppsspp
+
+Azahar Libretro core
+Copyright © Azahar, Citra and Lime3DS authors and contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Pinned source revision: 9e6f523a57fac9564ac0bf8286db3c3702d301ec
+Source: https://github.com/azahar-emu/azahar
+
 Gearsystem Libretro core
 Copyright © Gearsystem authors and contributors.
 License: GNU GPL 3.0 or later (GPL-3.0-or-later)
@@ -43,13 +55,75 @@ License: GNU GPL 2.0 or later (GPL-2.0-or-later)
 Pinned source revision: 3f946f277aef3aa99a95551618bbcd1dd2bda0d9
 Source: https://github.com/libretro/beetle-pce-fast-libretro
 
+Beetle WonderSwan Libretro core
+Copyright © Mednafen and Libretro authors and contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Pinned source revision: 4b01295838ea89e3f1355bbe4cb5cf98aa6108cd
+Source: https://github.com/libretro/beetle-wswan-libretro
+
 bsnes-mercury Performance Libretro core
 Copyright © bsnes-mercury authors and contributors.
 License: GNU GPL 3.0 (GPL-3.0)
 Pinned source revision: 79d7f9de218b6ffa65a80bbdc5828532bc239232
 Source: https://github.com/libretro/bsnes-mercury
 
-The complete license texts are packaged in assets/core-licenses/.
+Mupen64Plus-Next Libretro core
+Copyright © Mupen64Plus and Libretro authors and contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Pinned source revision: 12edd2c74a517ff86dfa8cfc71ad75e4c10486d5
+Source: https://github.com/libretro/mupen64plus-libretro-nx
+
+Beetle PSX Libretro core
+Copyright © Mednafen and Libretro authors and contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Pinned source revision: 5ec9909f2654fb2041315a13fac0b704c5065c0e
+Source: https://github.com/libretro/beetle-psx-libretro
+
+Beetle Saturn Libretro core
+Copyright © Mednafen and Libretro authors and contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Pinned source revision: 65f05fa66f83e65e33be83aa433d883b4fd9509a
+Source: https://github.com/libretro/beetle-saturn-libretro
+
+Stella 2014 Libretro core
+Copyright © Stella and Libretro authors and contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Pinned source revision: 7d1361e407e63f29e52892655069e5fb4096e691
+Source: https://github.com/libretro/stella2014-libretro
+
+BlastEm Libretro core
+Copyright © Michael Pavone and Libretro authors and contributors.
+License: GNU GPL 3.0 or later (GPL-3.0-or-later)
+Companion notices: libchdr, LZMA, zlib (assets/core-licenses/)
+Pinned source revision: 1e0de94dc7e669c0925a22c0fccf6cdc837af0a0
+Source: https://github.com/libretro/blastem
+
+Flycast Libretro core
+Copyright © flyinghead and Flycast contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Pinned source revision: 59ed35a7ea7c1940d4c8ac221a662d0e6d6dc9ea
+Source: https://github.com/flyinghead/flycast
+
+MAME 2016 Libretro core
+Copyright © MAMEdev and Libretro authors and contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Companion notices: expat, FLAC, libuv, http-parser (assets/core-licenses/)
+Pinned source revision: ae07c2f88ff2482ba9f50ffc8c9e7e6fbfe97d0a
+Source: https://github.com/libretro/mame2016-libretro
+
+Dolphin Libretro core
+Copyright © Dolphin Emulator Project and Libretro authors and contributors.
+License: GNU GPL 2.0 or later (GPL-2.0-or-later)
+Companion notices: COPYING, BSD-3-Clause, CC0-1.0, MIT (assets/core-licenses/)
+Pinned source revision: 4d23cf151640eb810cb1b8e9d9fc922cf59c0b87
+Source: https://github.com/libretro/dolphin
+
+rcheevos
+Copyright © RetroAchievements contributors.
+License: MIT
+Source: https://github.com/RetroAchievements/rcheevos
+
+The complete license texts are packaged in assets/core-licenses/ and assets/.
 
 Libretro API
 License: MIT

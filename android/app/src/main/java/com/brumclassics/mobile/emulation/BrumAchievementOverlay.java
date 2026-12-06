@@ -1,6 +1,8 @@
 package com.brumclassics.mobile.emulation;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -13,6 +15,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -21,10 +24,13 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import com.brumclassics.mobile.BuildConfig;
 
 import org.json.JSONObject;
 
@@ -160,12 +166,14 @@ public final class BrumAchievementOverlay {
         }
     }
 
-    private static final int COLOR_CHARCOAL = Color.rgb(9, 13, 14);
-    private static final int COLOR_BORDER = Color.rgb(53, 65, 63);
-    private static final int COLOR_NEON_GREEN = Color.rgb(157, 255, 59);
-    private static final int COLOR_MUTED = Color.rgb(173, 182, 178);
-    private static final int COLOR_PILL = Color.rgb(26, 36, 34);
-    private static final int COLOR_BADGE_BG = Color.rgb(16, 23, 24);
+    private static final int COLOR_BG_TOP = BrumAchievementModel.COLOR_BG_TOP;
+    private static final int COLOR_BG_BOTTOM = BrumAchievementModel.COLOR_BG_BOTTOM;
+    private static final int COLOR_NEON_GREEN = BrumAchievementModel.COLOR_ACCENT_GREEN;
+    private static final int COLOR_SHINY_GOLD = BrumAchievementModel.COLOR_ACCENT_SHINY;
+    private static final int COLOR_TITLE = Color.rgb(243, 245, 244);
+    private static final int COLOR_MUTED = Color.rgb(133, 141, 135);
+    private static final int COLOR_BORDER_GREEN = Color.argb(89, 157, 255, 59);
+    private static final int COLOR_BORDER_SHINY = Color.argb(166, 255, 214, 64);
 
     private final Context context;
     private final FrameLayout hostContainer;
@@ -173,8 +181,12 @@ public final class BrumAchievementOverlay {
     private final Queue<Payload> queue = new ArrayDeque<>();
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
 
-    private LinearLayout cardRoot;
-    private View accentStripe;
+    private FrameLayout cardRoot;
+    private GradientDrawable cardBg;
+    private FrameLayout badgeBox;
+    private GradientDrawable badgeBg;
+    private GradientDrawable statusDotBg;
+    private GradientDrawable pillBg;
     private ImageView badgeImage;
     private TextView eyebrowView;
     private TextView titleView;
@@ -202,6 +214,15 @@ public final class BrumAchievementOverlay {
     public void enqueue(Payload payload) {
         if (payload == null || destroyed) return;
         if (!markEventIfNew(payload.eventId)) return;
+        postPayload(payload);
+    }
+
+    public void enqueuePreview(Payload payload) {
+        if (payload == null || destroyed) return;
+        postPayload(payload);
+    }
+
+    private void postPayload(Payload payload) {
         mainHandler.post(() -> {
             if (destroyed) return;
             queue.add(payload);
@@ -224,6 +245,7 @@ public final class BrumAchievementOverlay {
         if (available <= 0) available = context.getResources().getDisplayMetrics().widthPixels;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cardRoot.getLayoutParams();
         lp.width = com.brumclassics.mobile.ui.ConfigurationMetrics.overlayWidth(available, context.getResources().getDisplayMetrics().density);
+        lp.gravity = available > dp(520) ? (Gravity.TOP | Gravity.END) : (Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         lp.leftMargin = lp.rightMargin = dp(12);
         cardRoot.setLayoutParams(lp);
     }
@@ -239,11 +261,10 @@ public final class BrumAchievementOverlay {
     }
 
     private void buildCard() {
-        cardRoot = new LinearLayout(context) {
+        cardRoot = new FrameLayout(context) {
             @Override public boolean dispatchTouchEvent(MotionEvent ev) { return false; }
             @Override public boolean onTouchEvent(MotionEvent event) { return false; }
         };
-        cardRoot.setOrientation(LinearLayout.HORIZONTAL);
         cardRoot.setFocusable(false);
         cardRoot.setFocusableInTouchMode(false);
         cardRoot.setClickable(false);
@@ -251,108 +272,110 @@ public final class BrumAchievementOverlay {
         cardRoot.setVisibility(View.GONE);
         cardRoot.setClipToOutline(true);
 
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.argb(245, 9, 13, 14));
-        cardBg.setCornerRadius(dp(14));
-        cardBg.setStroke(Math.max(1, dp(1)), COLOR_BORDER);
+        cardBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{COLOR_BG_TOP, COLOR_BG_BOTTOM});
+        cardBg.setCornerRadius(dp(8));
+        cardBg.setStroke(Math.max(1, dp(1)), COLOR_BORDER_GREEN);
         cardRoot.setBackground(cardBg);
         cardRoot.setElevation(dp(12));
 
-        accentStripe = new View(context);
-        accentStripe.setBackgroundColor(COLOR_NEON_GREEN);
-        cardRoot.addView(accentStripe, new LinearLayout.LayoutParams(dp(4), LinearLayout.LayoutParams.MATCH_PARENT));
+        View topHairline = new View(context);
+        topHairline.setBackgroundColor(Color.argb(13, 255, 255, 255));
+        cardRoot.addView(topHairline, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)), Gravity.TOP));
 
         LinearLayout inner = new LinearLayout(context);
         inner.setOrientation(LinearLayout.HORIZONTAL);
         inner.setGravity(Gravity.CENTER_VERTICAL);
         inner.setPadding(dp(12), dp(10), dp(12), dp(10));
-        cardRoot.addView(inner, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        cardRoot.addView(inner, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        FrameLayout badgeBox = new FrameLayout(context);
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(COLOR_BADGE_BG);
-        badgeBg.setCornerRadius(dp(10));
-        badgeBg.setStroke(Math.max(1, dp(1)), COLOR_BORDER);
+        badgeBox = new FrameLayout(context);
+        badgeBg = new GradientDrawable();
+        badgeBg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        badgeBg.setGradientRadius(dp(42));
+        badgeBg.setGradientCenter(0.5f, 0.5f);
+        badgeBg.setColors(new int[]{Color.rgb(38, 51, 31), Color.rgb(10, 14, 11)});
+        badgeBg.setCornerRadius(dp(7));
+        badgeBg.setStroke(Math.max(1, dp(1)), Color.argb(64, 157, 255, 59));
         badgeBox.setBackground(badgeBg);
         badgeBox.setClipToOutline(true);
 
         badgeImage = new ImageView(context);
         badgeImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
         badgeImage.setImageDrawable(new CartridgeDrawable(COLOR_NEON_GREEN));
-        FrameLayout.LayoutParams badgeImgLp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER);
+        FrameLayout.LayoutParams badgeImgLp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER);
         badgeBox.addView(badgeImage, badgeImgLp);
-        inner.addView(badgeBox, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        inner.addView(badgeBox, new LinearLayout.LayoutParams(dp(60), dp(60)));
 
         LinearLayout textCol = new LinearLayout(context);
         textCol.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams textColLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        textColLp.setMargins(dp(12), 0, dp(8), 0);
+        textColLp.setMargins(dp(12), 0, 0, 0);
+
+        LinearLayout headerRow = new LinearLayout(context);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        View statusDot = new View(context);
+        statusDotBg = new GradientDrawable();
+        statusDotBg.setShape(GradientDrawable.OVAL);
+        statusDotBg.setColor(COLOR_NEON_GREEN);
+        statusDot.setBackground(statusDotBg);
+        statusDot.setElevation(dp(2));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
+        dotLp.setMarginEnd(dp(6));
+        headerRow.addView(statusDot, dotLp);
 
         eyebrowView = new TextView(context);
         eyebrowView.setText("CONQUISTA DESBLOQUEADA");
         eyebrowView.setTextColor(COLOR_NEON_GREEN);
         eyebrowView.setTypeface(Typeface.DEFAULT_BOLD);
-        eyebrowView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        eyebrowView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        eyebrowView.setLetterSpacing(0.08f);
         eyebrowView.setSingleLine(true);
-        textCol.addView(eyebrowView);
-
-        titleView = new TextView(context);
-        titleView.setTextColor(Color.WHITE);
-        titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        titleView.setMaxLines(2);
-        titleView.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(titleView);
-
-        descriptionView = new TextView(context);
-        descriptionView.setTextColor(COLOR_MUTED);
-        descriptionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        descriptionView.setMaxLines(2);
-        descriptionView.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(descriptionView);
-        inner.addView(textCol, textColLp);
-
-        LinearLayout rightCol = new LinearLayout(context);
-        rightCol.setOrientation(LinearLayout.VERTICAL);
-        rightCol.setGravity(Gravity.END);
+        eyebrowView.setEllipsize(TextUtils.TruncateAt.END);
+        headerRow.addView(eyebrowView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         pointsView = new TextView(context);
         pointsView.setTextColor(COLOR_NEON_GREEN);
         pointsView.setTypeface(Typeface.DEFAULT_BOLD);
-        pointsView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setColor(COLOR_PILL);
-        pillBg.setCornerRadius(dp(12));
+        pointsView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        pillBg = new GradientDrawable();
+        pillBg.setColor(Color.argb(26, 157, 255, 59));
+        pillBg.setCornerRadius(dp(6));
+        pillBg.setStroke(Math.max(1, dp(1)), Color.argb(64, 157, 255, 59));
         pointsView.setBackground(pillBg);
-        pointsView.setPadding(dp(9), dp(4), dp(9), dp(4));
-        rightCol.addView(pointsView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        pointsView.setPadding(dp(7), dp(2), dp(7), dp(2));
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pillLp.setMarginStart(dp(8));
+        headerRow.addView(pointsView, pillLp);
 
-        View spacer = new View(context);
-        rightCol.addView(spacer, new LinearLayout.LayoutParams(dp(1), dp(14)));
+        textCol.addView(headerRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout brandRow = new LinearLayout(context);
-        brandRow.setOrientation(LinearLayout.HORIZONTAL);
-        brandRow.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView miniCartridge = new ImageView(context);
-        miniCartridge.setImageDrawable(new CartridgeDrawable(COLOR_NEON_GREEN));
-        brandRow.addView(miniCartridge, new LinearLayout.LayoutParams(dp(15), dp(15)));
+        titleView = new TextView(context);
+        titleView.setTextColor(COLOR_TITLE);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = dp(3);
+        textCol.addView(titleView, titleLp);
 
-        TextView brandText = new TextView(context);
-        brandText.setText("BRUMCLASSICS+");
-        brandText.setTextColor(Color.rgb(240, 245, 243));
-        brandText.setTypeface(Typeface.DEFAULT_BOLD);
-        brandText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        LinearLayout.LayoutParams brandTxtLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        brandTxtLp.setMarginStart(dp(5));
-        brandRow.addView(brandText, brandTxtLp);
+        descriptionView = new TextView(context);
+        descriptionView.setTextColor(COLOR_MUTED);
+        descriptionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        descriptionView.setMaxLines(2);
+        descriptionView.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        descLp.topMargin = dp(2);
+        textCol.addView(descriptionView, descLp);
 
-        rightCol.addView(brandRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        inner.addView(rightCol, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        inner.addView(textCol, textColLp);
 
-        int maxWidthPx = com.brumclassics.mobile.ui.ConfigurationMetrics.overlayWidth(
-            hostContainer.getWidth() > 0 ? hostContainer.getWidth() : context.getResources().getDisplayMetrics().widthPixels,
-            context.getResources().getDisplayMetrics().density);
-        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(maxWidthPx, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        int availableWidth = hostContainer.getWidth() > 0 ? hostContainer.getWidth() : context.getResources().getDisplayMetrics().widthPixels;
+        int maxWidthPx = com.brumclassics.mobile.ui.ConfigurationMetrics.overlayWidth(availableWidth, context.getResources().getDisplayMetrics().density);
+        int gravity = availableWidth > dp(520) ? (Gravity.TOP | Gravity.END) : (Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(maxWidthPx, FrameLayout.LayoutParams.WRAP_CONTENT, gravity);
         cardLp.setMargins(dp(12), dp(14), dp(12), 0);
         cardRoot.setOnApplyWindowInsetsListener((view, insets) -> {
             int topInset = 0;
@@ -379,34 +402,47 @@ public final class BrumAchievementOverlay {
         showing = true;
         currentEventId = next.eventId;
 
-        int activeAccent = next.isShinyDiscovery ? Color.rgb(255, 214, 64) : COLOR_NEON_GREEN;
-        if (accentStripe != null) accentStripe.setBackgroundColor(activeAccent);
+        final boolean shiny = next.isShinyDiscovery;
+        final int activeAccent = shiny ? COLOR_SHINY_GOLD : COLOR_NEON_GREEN;
+        if (cardBg != null) {
+            cardBg.setStroke(Math.max(1, dp(1)), shiny ? COLOR_BORDER_SHINY : COLOR_BORDER_GREEN);
+        }
+        if (badgeBg != null) {
+            badgeBg.setColors(shiny
+                    ? new int[]{Color.rgb(54, 44, 20), Color.rgb(14, 12, 8)}
+                    : new int[]{Color.rgb(38, 51, 31), Color.rgb(10, 14, 11)});
+            badgeBg.setStroke(Math.max(1, dp(1)), shiny ? Color.argb(128, 255, 214, 64) : Color.argb(64, 157, 255, 59));
+        }
+        if (statusDotBg != null) {
+            statusDotBg.setColor(activeAccent);
+        }
+        if (pillBg != null) {
+            pillBg.setColor(shiny ? Color.argb(38, 255, 214, 64) : Color.argb(26, 157, 255, 59));
+            pillBg.setStroke(Math.max(1, dp(1)), shiny ? Color.argb(115, 255, 214, 64) : Color.argb(64, 157, 255, 59));
+        }
         if (eyebrowView != null) {
-            eyebrowView.setText(next.eyebrow);
+            eyebrowView.setText(next.eyebrow.toUpperCase(Locale.ROOT));
             eyebrowView.setTextColor(activeAccent);
         }
         titleView.setText(next.title);
         descriptionView.setText(next.description);
         descriptionView.setVisibility(next.description.isEmpty() ? View.GONE : View.VISIBLE);
-        if (!next.pillText.isEmpty()) {
-            pointsView.setText(next.pillText);
+        String pill = BrumAchievementModel.formatPointsPill(next.pillText, next.points);
+        if (!pill.isEmpty()) {
+            pointsView.setText(pill);
             pointsView.setTextColor(activeAccent);
-            pointsView.setVisibility(View.VISIBLE);
-        } else if (next.points > 0) {
-            pointsView.setText("+" + next.points + " PTS");
-            pointsView.setTextColor(COLOR_NEON_GREEN);
             pointsView.setVisibility(View.VISIBLE);
         } else {
             pointsView.setVisibility(View.GONE);
         }
         badgeImage.setTag(null); // Invalidate an in-flight sprite from the preceding popup.
         if (next.pokedexNationalDexNumber > 0) {
-            int mode = next.isShinyDiscovery
+            int mode = shiny
                     ? com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_SHINY
                     : com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_NORMAL;
             com.brumclassics.mobile.extensions.PokedexSpriteRenderer.bind(badgeImage, next.pokedexNationalDexNumber, mode, true);
         } else {
-            badgeImage.setImageDrawable(new CartridgeDrawable(COLOR_NEON_GREEN));
+            badgeImage.setImageDrawable(new CartridgeDrawable(activeAccent));
             if (!next.badgeUrl.isEmpty()) {
                 loadBadgeAsync(next.eventId, next.badgeUrl);
             }
@@ -416,11 +452,13 @@ public final class BrumAchievementOverlay {
         cardRoot.setVisibility(View.VISIBLE);
         boolean reduceMotion = isReducedMotion();
         cardRoot.setAlpha(0f);
-        cardRoot.setTranslationY(reduceMotion ? 0f : -dp(14));
+        cardRoot.setTranslationY(0f);
+        cardRoot.setTranslationX(reduceMotion ? 0f : dp(24));
         cardRoot.animate()
             .alpha(1f)
-            .translationY(0f)
-            .setDuration(reduceMotion ? 120 : 220)
+            .translationX(0f)
+            .setInterpolator(new DecelerateInterpolator(1.8f))
+            .setDuration(reduceMotion ? 100 : 260)
             .start();
 
         mainHandler.postDelayed(this::hideCurrent, 4000);
@@ -431,11 +469,11 @@ public final class BrumAchievementOverlay {
         boolean reduceMotion = isReducedMotion();
         cardRoot.animate()
             .alpha(0f)
-            .translationY(reduceMotion ? 0f : -dp(10))
-            .setDuration(reduceMotion ? 120 : 200)
+            .translationX(reduceMotion ? 0f : dp(24))
+            .setDuration(reduceMotion ? 100 : 200)
             .withEndAction(() -> {
                 cardRoot.setVisibility(View.GONE);
-                cardRoot.setTranslationY(0f);
+                cardRoot.setTranslationX(0f);
                 showing = false;
                 showNext();
             })
@@ -444,7 +482,14 @@ public final class BrumAchievementOverlay {
 
     private boolean isReducedMotion() {
         try {
-            return Settings.Global.getFloat(context.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
+            if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) {
+                return true;
+            }
+            if (Settings.Global.getFloat(context.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) {
+                return true;
+            }
+            SharedPreferences prefs = context.getSharedPreferences("brum_mobile_prefs", Context.MODE_PRIVATE);
+            return !prefs.getBoolean("smooth_animations", true);
         } catch (Exception ignored) {
             return false;
         }
@@ -457,7 +502,7 @@ public final class BrumAchievementOverlay {
                 conn = (HttpURLConnection) new URL(urlString).openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(6000);
-                conn.setRequestProperty("User-Agent", "BRUMCLASSICSAndroid/0.34.0");
+                conn.setRequestProperty("User-Agent", BrumAchievementModel.formatUserAgent(BuildConfig.VERSION_NAME));
                 if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                     try (InputStream in = conn.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                         byte[] buf = new byte[8192];

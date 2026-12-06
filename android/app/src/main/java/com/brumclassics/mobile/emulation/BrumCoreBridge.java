@@ -1,5 +1,7 @@
 package com.brumclassics.mobile.emulation;
 
+import com.brumclassics.mobile.BuildConfig;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -13,6 +15,9 @@ public final class BrumCoreBridge implements AutoCloseable {
     public interface RetroAchievementsListener {
         void onAchievementConfirmed(String eventId, int gameId, int achievementId, String title, String description, int points, String badgeUrl);
         void onStatusChanged(String state, String message);
+        default void onStatusChanged(String state, String message, int gameId, String gameTitle, String hash, int unlockedCount, int totalAchievements) {
+            onStatusChanged(state, message);
+        }
     }
 
     static {
@@ -55,9 +60,35 @@ public final class BrumCoreBridge implements AutoCloseable {
     }
 
     public void configureRetroAchievements(int consoleId, String username, String runtimeToken, RetroAchievementsListener listener) {
+        configureRetroAchievements(
+            consoleId,
+            username,
+            runtimeToken,
+            BrumAchievementModel.formatUserAgent(BuildConfig.VERSION_NAME),
+            listener
+        );
+    }
+
+    public void configureRetroAchievements(int consoleId, String username, String runtimeToken, String userAgent, RetroAchievementsListener listener) {
         if (handle == 0) return;
         this.raListener = listener;
-        nativeConfigureRetroAchievements(handle, consoleId, username == null ? "" : username, runtimeToken == null ? "" : runtimeToken, this);
+        String ua = (userAgent == null || userAgent.trim().isEmpty())
+            ? BrumAchievementModel.formatUserAgent(BuildConfig.VERSION_NAME)
+            : userAgent.trim();
+        nativeConfigureRetroAchievements(
+            handle,
+            consoleId,
+            username == null ? "" : username,
+            runtimeToken == null ? "" : runtimeToken,
+            ua,
+            this
+        );
+    }
+
+    public static String hashRomForRetroAchievements(String romPath, int consoleId) {
+        if (romPath == null || romPath.isEmpty() || consoleId <= 0) return "";
+        String hash = nativeHashRomForRetroAchievements(romPath, consoleId);
+        return hash == null ? "" : hash;
     }
 
     @SuppressWarnings("unused")
@@ -85,7 +116,7 @@ public final class BrumCoreBridge implements AutoCloseable {
                     conn = (HttpURLConnection) url.openConnection();
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(15000);
-                    conn.setRequestProperty("User-Agent", "BRUMCLASSICSAndroid/0.34.0");
+                    conn.setRequestProperty("User-Agent", BrumAchievementModel.formatUserAgent(BuildConfig.VERSION_NAME));
                     if (postData != null && !postData.isEmpty()) {
                         conn.setRequestMethod("POST");
                         conn.setDoOutput(true);
@@ -139,11 +170,46 @@ public final class BrumCoreBridge implements AutoCloseable {
     }
 
     @SuppressWarnings("unused")
-    private void onNativeRetroAchievementsStatus(String state, String message) {
+    private void onNativeRetroAchievementsStatus(String state, String message, int gameId, String gameTitle, String hash, int unlockedCount, int totalAchievements) {
         RetroAchievementsListener listener = this.raListener;
         if (listener != null) {
-            listener.onStatusChanged(state, message);
+            listener.onStatusChanged(state, message, gameId, gameTitle == null ? "" : gameTitle, hash == null ? "" : hash, unlockedCount, totalAchievements);
         }
+    }
+
+    public void setVideoFilterMode(String mode) {
+        if (handle != 0) nativeSetVideoFilterMode(handle, mode == null ? "none" : mode);
+    }
+
+    public void setDisplaySurface(android.view.Surface surface) {
+        if (handle != 0) nativeSetDisplaySurface(handle, surface);
+    }
+
+    public void setDisplayOptions(boolean fillDisplay, boolean integerScaling) {
+        if (handle != 0) nativeSetDisplayOptions(handle, fillDisplay, integerScaling);
+    }
+
+    public void setScreenConfig(String systemId, int layoutOrdinal, int quarterTurns, float scale) {
+        if (handle != 0) {
+            nativeSetScreenConfig(handle, systemId == null ? "" : systemId, layoutOrdinal, quarterTurns, scale);
+        }
+    }
+
+    public float[] placeScreens(float viewWidth, float viewHeight) {
+        if (handle == 0 || viewWidth <= 0f || viewHeight <= 0f) return new float[0];
+        float[] res = nativePlaceScreens(handle, viewWidth, viewHeight);
+        return res != null ? res : new float[0];
+    }
+
+    public float[] hitTestScreen(float x, float y, float viewWidth, float viewHeight) {
+        if (handle == 0 || viewWidth <= 0f || viewHeight <= 0f) return new float[]{0f, 0f, 0f};
+        float[] res = nativeHitTestScreen(handle, x, y, viewWidth, viewHeight);
+        return (res != null && res.length >= 3) ? res : new float[]{0f, 0f, 0f};
+    }
+
+    public static int[] virtualControlProfile(String systemId) {
+        int[] res = nativeVirtualControlProfile(systemId == null ? "" : systemId);
+        return (res != null && res.length >= 7) ? res : new int[]{0, 0, 0, 0, 0, 0, 0};
     }
 
     public void runFrames(int count, int inputMask) { ensureOpen(); nativeRunFrames(handle, Math.max(1, count), inputMask); }
@@ -200,6 +266,13 @@ public final class BrumCoreBridge implements AutoCloseable {
     private static native void nativeSetPointer(long handle, int x, int y, boolean pressed);
     private static native void nativeSetAnalog(long handle, int port, int stick, int axis, int value);
     private static native long nativeCopyFrame(long handle, int[] target);
+    private static native void nativeSetVideoFilterMode(long handle, String mode);
+    private static native void nativeSetDisplaySurface(long handle, android.view.Surface surface);
+    private static native void nativeSetDisplayOptions(long handle, boolean fillDisplay, boolean integerScaling);
+    private static native void nativeSetScreenConfig(long handle, String systemId, int layoutOrdinal, int quarterTurns, float scale);
+    private static native float[] nativePlaceScreens(long handle, float viewWidth, float viewHeight);
+    private static native float[] nativeHitTestScreen(long handle, float x, float y, float viewWidth, float viewHeight);
+    private static native int[] nativeVirtualControlProfile(String systemId);
     private static native int nativeDrainAudio(long handle, short[] target);
     private static native void nativeClearAudio(long handle);
     private static native int nativeSampleRate(long handle);
@@ -207,7 +280,8 @@ public final class BrumCoreBridge implements AutoCloseable {
     private static native void nativePersist(long handle);
     private static native boolean nativeSaveState(long handle, String path);
     private static native boolean nativeLoadState(long handle, String path);
-    private static native void nativeConfigureRetroAchievements(long handle, int consoleId, String username, String token, Object callbackTarget);
+    private static native String nativeHashRomForRetroAchievements(String romPath, int consoleId);
+    private static native void nativeConfigureRetroAchievements(long handle, int consoleId, String username, String token, String userAgent, Object callbackTarget);
     private static native void nativeCompleteHttp(long requestId, int httpStatus, String responseBody);
     private static native String[] nativeDrainPokedexCaptures(long handle);
     private static native String[] nativeFlushAndDrainPokedexCaptures(long handle);
