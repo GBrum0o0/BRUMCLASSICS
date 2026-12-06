@@ -543,6 +543,7 @@ int main() {
             std::vector<uint8_t> ndsRam(0x400000u, 0u);
             constexpr uint32_t kSaveOffset = 0x120000u; // 0x02120000 in 4 MiB NDS Main RAM
             PlatinumRamLayout layout;
+            layout.boxStorageOffset = 0x20000u; // Explicit disjoint synthetic fixture, not a retail RAM layout.
             std::vector<NdsMemoryDescriptor> descs = {{ndsRam.data(), 0x02000000u, ndsRam.size()}};
             std::vector<PlatinumCaptureEvent> platEvents;
 

@@ -56,7 +56,7 @@ struct PlatinumRamLayout {
     uint32_t saveBlockPtrAddress = 0x02101D40u; // US Platinum (CPUE) SaveData global pointer
     uint32_t partyCountOffset = 0xD094u;        // Party count uint32 relative to SaveData
     uint32_t partyArrayOffset = 0xD098u;        // 6 * 236-byte Gen 4 Party structs relative to SaveData
-    uint32_t boxStorageOffset = 0x0CF04u;       // Optional PC storage base relative to SaveData (or 0 if disabled)
+    uint32_t boxStorageOffset = 0u; // Unverified RAM storage layout disabled; use Gen4 SaveRAM parser.
     uint32_t boxCount = 18u;
     uint32_t boxSlots = 30u;
 };
