@@ -55,6 +55,17 @@ static JNIEnv *attachCurrentThread(bool &didAttach) {
     return nullptr;
 }
 
+struct JniGlobalRefDeleter {
+    void operator()(jobject ref) const {
+        if (!ref) return;
+        bool didAttach = false;
+        if (JNIEnv *env = attachCurrentThread(didAttach)) {
+            env->DeleteGlobalRef(ref);
+            if (didAttach && g_jvm) g_jvm->DetachCurrentThread();
+        }
+    }
+};
+
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     g_jvm = vm;
     return JNI_VERSION_1_6;
@@ -385,14 +396,7 @@ public:
     ~CoreSession() {
         pokedexTracker.reset();
         raRuntime.reset();
-        if (raCallbackGlobalRef) {
-            bool didAttach = false;
-            if (JNIEnv *env = attachCurrentThread(didAttach)) {
-                env->DeleteGlobalRef(raCallbackGlobalRef);
-                if (didAttach && g_jvm) g_jvm->DetachCurrentThread();
-            }
-            raCallbackGlobalRef = nullptr;
-        }
+        raCallbackGlobalRef.reset();
         if (hardware.active()) hardware.makeCurrent();
         persist();
         hardware.destroyCore();
@@ -489,20 +493,30 @@ public:
 
     void configureRetroAchievements(JNIEnv *env, uint32_t consoleId, const std::string &username, const std::string &token, jobject callbackObj) {
         raRuntime.reset();
-        if (raCallbackGlobalRef) {
-            env->DeleteGlobalRef(raCallbackGlobalRef);
-            raCallbackGlobalRef = nullptr;
-        }
+        raCallbackGlobalRef.reset();
         if (consoleId == 0 || username.empty() || token.empty() || !callbackObj) return;
-        raCallbackGlobalRef = env->NewGlobalRef(callbackObj);
         jclass cls = env->GetObjectClass(callbackObj);
+        if (!cls || env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            return;
+        }
         jmethodID httpMid = env->GetMethodID(cls, "onNativeHttpRequest", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+        if (env->ExceptionCheck()) env->ExceptionClear();
         jmethodID unlockMid = env->GetMethodID(cls, "onNativeAchievementConfirmed", "(Ljava/lang/String;IILjava/lang/String;Ljava/lang/String;ILjava/lang/String;)V");
+        if (env->ExceptionCheck()) env->ExceptionClear();
         jmethodID statusMid = env->GetMethodID(cls, "onNativeRetroAchievementsStatus", "(Ljava/lang/String;Ljava/lang/String;)V");
+        if (env->ExceptionCheck()) env->ExceptionClear();
         env->DeleteLocalRef(cls);
         if (!httpMid || !unlockMid || !statusMid) return;
 
-        jobject targetRef = raCallbackGlobalRef;
+        jobject rawGlobal = env->NewGlobalRef(callbackObj);
+        if (!rawGlobal || env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            return;
+        }
+        std::shared_ptr<_jobject> targetRef(rawGlobal, JniGlobalRefDeleter{});
+        raCallbackGlobalRef = targetRef;
+
         brum::RetroAchievementsCallbacks cb;
         cb.userAgent = "BRUMCLASSICSAndroid/0.34.0";
         cb.httpPost = [targetRef, httpMid](const std::string &url, const std::string &postData, const std::string &contentType, brum::RetroAchievementsCallbacks::HttpDoneFn done) {
@@ -517,7 +531,7 @@ public:
                 completeRaHttpRequest(reqId, -2, "");
                 return;
             }
-            const bool dispatched = brum::android::dispatchRaHttpRequest(jenv, targetRef, httpMid,
+            const bool dispatched = brum::android::dispatchRaHttpRequest(jenv, targetRef.get(), httpMid,
                 reqId, url, postData, contentType);
             if (didAttach && g_jvm) g_jvm->DetachCurrentThread();
             if (!dispatched) completeRaHttpRequest(reqId, -2, "");
@@ -533,28 +547,58 @@ public:
             bool didAttach = false;
             JNIEnv *jenv = attachCurrentThread(didAttach);
             if (!jenv) return;
-            jstring jEvt = jenv->NewStringUTF(u.eventId.c_str());
-            jstring jTitle = jenv->NewStringUTF(u.title.c_str());
-            jstring jDesc = jenv->NewStringUTF(u.description.c_str());
-            jstring jBadge = jenv->NewStringUTF(u.badgeUrl.c_str());
-            jenv->CallVoidMethod(targetRef, unlockMid, jEvt, static_cast<jint>(u.gameId), static_cast<jint>(u.achievementId), jTitle, jDesc, static_cast<jint>(u.points), jBadge);
-            jenv->DeleteLocalRef(jEvt);
-            jenv->DeleteLocalRef(jTitle);
-            jenv->DeleteLocalRef(jDesc);
-            jenv->DeleteLocalRef(jBadge);
             if (jenv->ExceptionCheck()) jenv->ExceptionClear();
+            jstring jEvt = nullptr, jTitle = nullptr, jDesc = nullptr, jBadge = nullptr;
+            bool ok = true;
+            auto makeStr = [&](const std::string &s) -> jstring {
+                if (!ok) return nullptr;
+                jstring res = jenv->NewStringUTF(s.c_str());
+                if (!res || jenv->ExceptionCheck()) {
+                    if (jenv->ExceptionCheck()) jenv->ExceptionClear();
+                    if (res) { jenv->DeleteLocalRef(res); res = nullptr; }
+                    ok = false;
+                }
+                return res;
+            };
+            jEvt = makeStr(u.eventId);
+            jTitle = makeStr(u.title);
+            jDesc = makeStr(u.description);
+            jBadge = makeStr(u.badgeUrl);
+            if (ok && targetRef) {
+                jenv->CallVoidMethod(targetRef.get(), unlockMid, jEvt, static_cast<jint>(u.gameId), static_cast<jint>(u.achievementId), jTitle, jDesc, static_cast<jint>(u.points), jBadge);
+                if (jenv->ExceptionCheck()) jenv->ExceptionClear();
+            }
+            if (jEvt) jenv->DeleteLocalRef(jEvt);
+            if (jTitle) jenv->DeleteLocalRef(jTitle);
+            if (jDesc) jenv->DeleteLocalRef(jDesc);
+            if (jBadge) jenv->DeleteLocalRef(jBadge);
             if (didAttach && g_jvm) g_jvm->DetachCurrentThread();
         };
         cb.onStatusChanged = [targetRef, statusMid](const brum::RetroAchievementsStatus &st) {
             bool didAttach = false;
             JNIEnv *jenv = attachCurrentThread(didAttach);
             if (!jenv) return;
-            jstring jState = jenv->NewStringUTF(st.state.c_str());
-            jstring jMsg = jenv->NewStringUTF(st.message.c_str());
-            jenv->CallVoidMethod(targetRef, statusMid, jState, jMsg);
-            jenv->DeleteLocalRef(jState);
-            jenv->DeleteLocalRef(jMsg);
             if (jenv->ExceptionCheck()) jenv->ExceptionClear();
+            jstring jState = nullptr, jMsg = nullptr;
+            bool ok = true;
+            auto makeStr = [&](const std::string &s) -> jstring {
+                if (!ok) return nullptr;
+                jstring res = jenv->NewStringUTF(s.c_str());
+                if (!res || jenv->ExceptionCheck()) {
+                    if (jenv->ExceptionCheck()) jenv->ExceptionClear();
+                    if (res) { jenv->DeleteLocalRef(res); res = nullptr; }
+                    ok = false;
+                }
+                return res;
+            };
+            jState = makeStr(st.state);
+            jMsg = makeStr(st.message);
+            if (ok && targetRef) {
+                jenv->CallVoidMethod(targetRef.get(), statusMid, jState, jMsg);
+                if (jenv->ExceptionCheck()) jenv->ExceptionClear();
+            }
+            if (jState) jenv->DeleteLocalRef(jState);
+            if (jMsg) jenv->DeleteLocalRef(jMsg);
             if (didAttach && g_jvm) g_jvm->DetachCurrentThread();
         };
 
@@ -625,7 +669,7 @@ public:
     std::unique_ptr<brum::pokedex::FireRedCaptureTracker> pokedexTracker;
     std::mutex pokedexMutex;
     std::vector<brum::pokedex::FireRedCaptureEvent> pendingPokedexCaptures;
-    jobject raCallbackGlobalRef = nullptr;
+    std::shared_ptr<_jobject> raCallbackGlobalRef;
     HardwareContext hardware;
 
     void initPokedexCaptureSession() {

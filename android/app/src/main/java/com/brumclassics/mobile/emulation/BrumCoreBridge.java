@@ -68,19 +68,18 @@ public final class BrumCoreBridge implements AutoCloseable {
         }
         try {
             raHttpExecutor.execute(() -> {
-                if (handle == 0) {
-                    nativeCompleteHttp(requestId, -1, "");
-                    return;
-                }
-                int status = -1;
-                String body = "";
+                int finalStatus = -1;
+                String finalBody = "";
                 HttpURLConnection conn = null;
                 try {
+                    if (handle == 0) {
+                        return;
+                    }
                     URL url = new URL(urlString);
                     String host = url.getHost() == null ? "" : url.getHost().toLowerCase(java.util.Locale.ROOT);
                     if (!"https".equalsIgnoreCase(url.getProtocol())
                         || (!"retroachievements.org".equals(host) && !host.endsWith(".retroachievements.org"))) {
-                        nativeCompleteHttp(requestId, -3, "");
+                        finalStatus = -3;
                         return;
                     }
                     conn = (HttpURLConnection) url.openConnection();
@@ -99,27 +98,32 @@ public final class BrumCoreBridge implements AutoCloseable {
                     } else {
                         conn.setRequestMethod("GET");
                     }
-                    status = conn.getResponseCode();
-                    InputStream stream = status >= 200 && status < 400 ? conn.getInputStream() : conn.getErrorStream();
+                    int responseCode = conn.getResponseCode();
+                    InputStream stream = responseCode >= 200 && responseCode < 400 ? conn.getInputStream() : conn.getErrorStream();
+                    String responseText = "";
                     if (stream != null) {
-                        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-                        byte[] chunk = new byte[8192];
-                        int read;
-                        int total = 0;
-                        while ((read = stream.read(chunk)) >= 0) {
-                            total += read;
-                            if (total > 4 * 1024 * 1024) break;
-                            buffer.write(chunk, 0, read);
+                        try (InputStream in = stream) {
+                            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                            byte[] chunk = new byte[8192];
+                            int read;
+                            int total = 0;
+                            while ((read = in.read(chunk)) >= 0) {
+                                total += read;
+                                if (total > 4 * 1024 * 1024) break;
+                                buffer.write(chunk, 0, read);
+                            }
+                            responseText = new String(buffer.toByteArray(), StandardCharsets.UTF_8);
                         }
-                        body = new String(buffer.toByteArray(), StandardCharsets.UTF_8);
                     }
-                } catch (Exception ignored) {
-                    status = -1;
-                    body = "";
+                    finalStatus = responseCode;
+                    finalBody = responseText;
+                } catch (Throwable ignored) {
+                    finalStatus = -1;
+                    finalBody = "";
                 } finally {
                     if (conn != null) conn.disconnect();
+                    nativeCompleteHttp(requestId, finalStatus, finalBody);
                 }
-                nativeCompleteHttp(requestId, status, body);
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             nativeCompleteHttp(requestId, -1, "");
