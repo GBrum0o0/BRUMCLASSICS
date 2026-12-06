@@ -10,11 +10,18 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.database.Cursor;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.net.Uri;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
@@ -22,6 +29,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.DocumentsContract;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.InputFilter;
@@ -73,29 +81,45 @@ import com.brumclassics.mobile.classics.LocalClassic;
 import com.brumclassics.mobile.classics.LocalArtworkClient;
 import com.brumclassics.mobile.classics.RetroAchievementsClient;
 import com.brumclassics.mobile.emulation.BrumAchievementOverlay;
+import com.brumclassics.mobile.emulation.BrumCoreBridge;
 import com.brumclassics.mobile.emulation.GraphicsResolutionPack;
 import com.brumclassics.mobile.emulation.GraphicsResolutionRules;
 import com.brumclassics.mobile.emulation.IntegratedEmulatorActivity;
+import com.brumclassics.mobile.emulation.NativeAutoSaveQueue;
+import com.brumclassics.mobile.emulation.NativeSaveSync;
+import com.brumclassics.mobile.emulation.PspDiscIdentityReader;
+import com.brumclassics.mobile.emulation.PspTexturePackManager;
+import com.brumclassics.mobile.emulation.RetroAchievementsConsole;
 import com.brumclassics.mobile.murb.MurbRemoteClient;
 import com.brumclassics.mobile.murb.MurbRemoteGamepadActivity;
 import com.brumclassics.mobile.murb.MurbRemoteProtocol;
+import com.brumclassics.mobile.murb.MurbTokenStore;
 import com.brumclassics.mobile.emulation.IntegratedEmulatorLaunch;
 import com.brumclassics.mobile.sync.BridgeClient;
 import com.brumclassics.mobile.sync.PspSaveSyncClient;
 import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
 import com.brumclassics.mobile.emulation.PspAutoSaveSync;
 import com.brumclassics.mobile.sync.MobileSyncState;
+import com.brumclassics.mobile.ui.QrScannerActivity;
 import com.brumclassics.mobile.update.MobileUpdateManager;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.HttpURLConnection;
@@ -111,11 +135,18 @@ public final class MainActivity extends Activity {
     private static final String PSP_AUTO_PENDING = "psp_auto_pending_games_v1";
     private final Runnable pspAutoRetry = this::retryPendingPspSaves;
     private int pspAutoRetryCursor;
+    private final Runnable nativeAutoRetry = this::retryPendingNativeSaves;
+    private final java.util.concurrent.atomic.AtomicBoolean nativeAutoRetryQueued = new java.util.concurrent.atomic.AtomicBoolean();
     private static final int REQUEST_ROM_TREE = 7301;
     private static final int REQUEST_RUNTIME_TREE = 7302;
     private static final int REQUEST_INTEGRATED_EMULATOR = 7303;
     private static final int REQUEST_MYBRUM_QR_SCAN = 7304;
     private static final int REQUEST_CAMERA_PERMISSION = 7305;
+    private static final int REQUEST_QR_PAIR = 7306;
+    private static final int REQUEST_QR_MURB = 7307;
+    private static final int REQUEST_QR_GLOBAL = 7308;
+    private static final int REQUEST_PSP_TEXTURE_TREE = 7309;
+    private static final String PREFS_GAMING_FAVORITES_KEY = "gaming-mode-favorites-v1";
     private static final int BG = Color.rgb(9, 10, 12);
     private static final int SURFACE = Color.rgb(17, 19, 23);
     private static final int RAISED = Color.rgb(23, 26, 31);
@@ -126,6 +157,7 @@ public final class MainActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService modelExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService driveDownloadExecutor = Executors.newFixedThreadPool(2);
     private final ExecutorService badgeExecutor = new java.util.concurrent.ThreadPoolExecutor(
         2, 2, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
         new java.util.concurrent.ArrayBlockingQueue<>(32),
@@ -141,9 +173,12 @@ public final class MainActivity extends Activity {
     private RetroAchievementsClient retroAchievements;
     private LocalArtworkClient localArtwork;
     private BrumAchievementOverlay achievementOverlay;
+    private NativeAutoSaveQueue nativeAutoSaveQueue;
+    private MurbTokenStore murbTokenStore;
     private com.brumclassics.mobile.extensions.PokedexUniversalStore pokedexStore;
     private String gamingSection = "recent";
     private boolean pokedexDeviceOpen = false;
+    private boolean animatePokedexOpen = false;
     private String pokedexActiveTab = "pokemon";
     private String pokedexScope = "all";
     private int pokedexSelectedDex = 1;
@@ -154,6 +189,12 @@ public final class MainActivity extends Activity {
     private boolean pokedexSyncing = false;
     private String gamingSearchQuery = "";
     private String gamingConsoleFilter = "all";
+    private String currentGamingDescriptorKey = "";
+    private int selectedGamingDiscIndex = 0;
+    private String gamingAutoIdStatus = "";
+    private String pendingPspTextureDiscId = "";
+    private String pendingPspTextureDiscVersion = "";
+    private String pendingPspTextureGameId = "";
     private final java.util.Set<String> activeDriveDownloadIds = new java.util.HashSet<>();
     private final java.util.Map<String, Integer> driveDownloadPercentById = new java.util.HashMap<>();
     private String myBrumControlStatus = "";
@@ -168,6 +209,9 @@ public final class MainActivity extends Activity {
     private String currentClassicId = "";
     private String classicsReturnScreen = "home";
     private String classicDetailsReturnScreen = "classics";
+    private String settingsReturnScreen = "home";
+    private String classicSettingsReturnScreen = "settings";
+    private String statsReturnScreen = "home";
     private boolean launchingClassic;
     private boolean reopenGamingAfterFolderPick;
     private List<LocalClassic> verifiedGamingClassics = null;
@@ -181,11 +225,13 @@ public final class MainActivity extends Activity {
     private String mobileUpdateDetail = "Verifique se existe uma versão móvel mais recente.";
     private int mobileUpdatePercent = 0;
     private String query = "";
+    private MobileUiRules.LibraryScope libraryScope = MobileUiRules.LibraryScope.ALL;
     private String platformFilter = "TODAS";
     private String genreFilter = "TODOS";
     private String statusFilter = "TODOS";
     private String progressFilter = "TODOS";
     private boolean favoriteOnly = false;
+    private boolean achievementsClosestFirst = true;
     private org.json.JSONObject lifeHub = new org.json.JSONObject();
     private org.json.JSONObject sessionStatus = new org.json.JSONObject();
     private org.json.JSONObject companion = new org.json.JSONObject();
@@ -224,16 +270,22 @@ public final class MainActivity extends Activity {
         driveCloudService = new ClassicDriveCloudService(this, classicsRepository);
         retroAchievements = new RetroAchievementsClient();
         localArtwork = new LocalArtworkClient(this);
+        nativeAutoSaveQueue = new NativeAutoSaveQueue(new File(getFilesDir(), "native-autosave-queue.json"));
+        murbTokenStore = new MurbTokenStore(this);
         pokedexStore = new com.brumclassics.mobile.extensions.PokedexUniversalStore(this, "primary");
         bridgeClient = new BridgeClient(this, new BridgeClient.Listener() {
             @Override public void onStatus(String state, String detail) {
                 syncState = state; syncDetail = detail;
+                updateConnectionDots();
                 if ("offline".equals(state) || "connecting".equals(state)) {
                     performanceLive.disconnect();
                     activeRemoteGamepadSession = null;
                     if ("gaming".equals(currentScreen)) showGamingMode();
                 } else if ("connected".equals(state)) {
                     handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 700);
+                    handler.removeCallbacks(nativeAutoRetry); handler.postDelayed(nativeAutoRetry, 700);
+                    drainNativeSaveQueueAsync(false);
+                    if (pokedexStore != null) modelExecutor.execute(() -> pokedexStore.flushPendingCaptures());
                     bridgeClient.fetchActiveRemoteGamepad(new BridgeClient.BCardCallback() {
                         @Override public void onResult(org.json.JSONObject result) {
                             activeRemoteGamepadSession = (result != null && result.optBoolean("active", false)) ? result : null;
@@ -244,6 +296,7 @@ public final class MainActivity extends Activity {
                 }
                 if ("companion".equals(currentScreen)) refreshPerformanceValues();
                 if ("profile".equals(currentScreen)) showProfile();
+                if ("settings".equals(currentScreen)) showSettings();
             }
             @Override public void onSnapshot(String rawJson) {
                 modelExecutor.execute(() -> {
@@ -428,8 +481,13 @@ public final class MainActivity extends Activity {
             if (resultCode == RESULT_OK && data != null) {
                 String gameId = data.getStringExtra(IntegratedEmulatorActivity.RESULT_GAME_ID);
                 long elapsed = data.getLongExtra(IntegratedEmulatorActivity.RESULT_ELAPSED_SECONDS, 0L);
+                int detectedRaId = data.getIntExtra(IntegratedEmulatorActivity.RESULT_RA_GAME_ID, 0);
                 modelExecutor.execute(() -> {
                     try {
+                        if (detectedRaId > 0 && gameId != null && !gameId.trim().isEmpty()) {
+                            try { classicsRepository.recordAutoIdentifiedRaGameId(gameId, detectedRaId); }
+                            catch (Exception ignored) {}
+                        }
                         ClassicsRepository.SessionResult result = classicsRepository.finishIntegratedSession(gameId, elapsed);
                         LocalClassic game = result != null ? classicsRepository.find(result.gameId) : classicsRepository.find(gameId);
                         if (result != null) handler.post(() -> {
@@ -444,28 +502,20 @@ public final class MainActivity extends Activity {
                                 syncAutomaticPspSave(game, true);
                             }
                         }
-                        if (game != null && !"psp".equalsIgnoreCase(game.systemId) && prefs.getBoolean("auto_save_sync", true) && bridgeClient.isConfigured() && "connected".equals(syncState)) {
-                            try {
-                                IntegratedEmulatorLaunch target = classicsRepository.prepareSaveSyncTarget(game);
-                                Game linked = launcherGameFor(game);
-                                String linkedGameId = linked != null ? linked.id : game.launcherGameId;
-                                BridgeClient.NativeSaveSyncResult pushResult = bridgeClient.syncNativeSaveBlocking(target, linkedGameId, false, null, 5000);
-                                if ("synced".equals(pushResult.status) || "conflict".equals(pushResult.status) || "quarantined".equals(pushResult.status)) {
-                                    handler.post(() -> Toast.makeText(this, pushResult.message, Toast.LENGTH_LONG).show());
-                                }
-                            } catch (Exception ignored) {}
+                        if (game != null && !"psp".equalsIgnoreCase(game.systemId) && prefs.getBoolean("auto_save_sync", true)) {
+                            handlePostEmulatorNativeSaveSync(game);
                         }
                     } catch (Exception error) { handler.post(() -> Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show()); }
                 });
             }
             handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 1000);
+            handler.removeCallbacks(nativeAutoRetry); handler.postDelayed(nativeAutoRetry, 1000);
             return;
         }
         if (requestCode == REQUEST_MYBRUM_QR_SCAN) {
             if (resultCode == RESULT_OK && data != null) {
-                String scanned = data.getStringExtra("SCAN_RESULT");
-                if (scanned == null && data.getData() != null) scanned = data.getData().toString();
-                if (scanned != null && !scanned.trim().isEmpty()) {
+                String scanned = extractQrResult(data);
+                if (!scanned.isEmpty()) {
                     MurbRemoteProtocol.PairingPayload parsed = MurbRemoteProtocol.parseUserInput(scanned);
                     if (parsed != null) {
                         connectMyBrumControl(parsed);
@@ -478,13 +528,64 @@ public final class MainActivity extends Activity {
             }
             return;
         }
+        if (requestCode == REQUEST_QR_PAIR) {
+            if (resultCode == RESULT_OK && data != null) {
+                String scanned = extractQrResult(data);
+                if (!handleScannedPairUri(scanned)) {
+                    Toast.makeText(this, "O QR Code lido não contém um pareamento BRUMCLASSICS+ válido.", Toast.LENGTH_LONG).show();
+                    showPairDialog("", 46991, "", "");
+                }
+            }
+            return;
+        }
+        if (requestCode == REQUEST_QR_MURB) {
+            if (resultCode == RESULT_OK && data != null) {
+                String scanned = extractQrResult(data);
+                MurbRemoteProtocol.PairingPayload parsed = MurbRemoteProtocol.parseUserInput(scanned);
+                if (parsed != null) {
+                    murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, parsed.host, parsed.port, parsed.token, parsed.system, parsed.pcName);
+                    startActivity(MurbRemoteGamepadActivity.intent(this, parsed.host, parsed.port, parsed.token, parsed.system, parsed.pcName, 1, ""));
+                } else {
+                    Toast.makeText(this, "O QR Code lido não contém um link murb:// ou código MBC-... válido.", Toast.LENGTH_LONG).show();
+                    showMurbRemoteDialog();
+                }
+            }
+            return;
+        }
+        if (requestCode == REQUEST_QR_GLOBAL) {
+            if (resultCode == RESULT_OK && data != null) {
+                String scanned = extractQrResult(data);
+                if (handleScannedPairUri(scanned)) {
+                    return;
+                }
+                MurbRemoteProtocol.PairingPayload parsed = MurbRemoteProtocol.parseUserInput(scanned);
+                if (parsed != null) {
+                    gamingSection = "mybrumcontrol";
+                    connectMyBrumControl(parsed);
+                } else if (!scanned.isEmpty()) {
+                    Toast.makeText(this, "QR Code não reconhecido. Leia um QR de pareamento BRUMCLASSICS+ ou MURB.", Toast.LENGTH_LONG).show();
+                }
+            }
+            return;
+        }
+        if (requestCode == REQUEST_PSP_TEXTURE_TREE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri treeUri = data.getData();
+                String discId = pendingPspTextureDiscId;
+                String discVer = pendingPspTextureDiscVersion;
+                String gameId = pendingPspTextureGameId;
+                Toast.makeText(this, "Importando texturas HD PSP…", Toast.LENGTH_SHORT).show();
+                modelExecutor.execute(() -> importPspTexturePackFromTree(treeUri, discId, discVer, gameId));
+            }
+            return;
+        }
         if ((requestCode != REQUEST_ROM_TREE && requestCode != REQUEST_RUNTIME_TREE) || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri tree = data.getData();
         modelExecutor.execute(() -> {
             try {
                 if (requestCode == REQUEST_ROM_TREE) {
                     classicsRepository.configureRomTree(tree);
-                    verifiedGamingClassics = null;
+                    verifiedGamingClassics = classicsRepository.accessibleForGaming();
                 }
                 else classicsRepository.configureRuntimeTree(tree);
                 handler.post(() -> {
@@ -493,6 +594,8 @@ public final class MainActivity extends Activity {
                         if (reopenGamingAfterFolderPick) {
                             reopenGamingAfterFolderPick = false;
                             openGamingMode();
+                        } else if ("settings".equals(currentScreen)) {
+                            showSettings();
                         } else {
                             showClassics();
                         }
@@ -507,6 +610,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         pspAutoForeground = false;
         handler.removeCallbacks(pspAutoRetry);
+        handler.removeCallbacks(nativeAutoRetry);
         if (achievementOverlay != null) achievementOverlay.destroy();
         handler.removeCallbacks(performanceExpiry);
         bridgeClient.close();
@@ -514,6 +618,7 @@ public final class MainActivity extends Activity {
         retroAchievements.close();
         localArtwork.close();
         modelExecutor.shutdownNow();
+        driveDownloadExecutor.shutdownNow();
         badgeExecutor.shutdownNow();
         super.onDestroy();
     }
@@ -532,6 +637,9 @@ public final class MainActivity extends Activity {
         super.onResume();
         pspAutoForeground = true;
         handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 1000);
+        handler.removeCallbacks(nativeAutoRetry); handler.postDelayed(nativeAutoRetry, 1000);
+        drainNativeSaveQueueAsync(false);
+        if (pokedexStore != null) modelExecutor.execute(() -> pokedexStore.flushPendingCaptures());
         getSystemService(InputManager.class).registerInputDeviceListener(gamingInputListener, handler);
         updateGamingControllers();
         handler.removeCallbacks(performanceExpiry);
@@ -562,6 +670,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         pspAutoForeground = false;
         handler.removeCallbacks(pspAutoRetry);
+        handler.removeCallbacks(nativeAutoRetry);
         getSystemService(InputManager.class).unregisterInputDeviceListener(gamingInputListener);
         handler.removeCallbacks(performanceExpiry);
         if (launchingClassic && classicsRepository != null) classicsRepository.markSessionBackgrounded();
@@ -575,6 +684,21 @@ public final class MainActivity extends Activity {
         else if ("gaming-details".equals(currentScreen)) {
             Game game = gameById(gamingGameId);
             if (game != null) showGamingGame(game); else showGamingMode();
+        }
+        else if ("gaming-unified-details".equals(currentScreen)) {
+            GamingCatalogData data = buildGamingCatalogData(true);
+            GamingModeCatalog.Descriptor desc = data.byKey.get(currentGamingDescriptorKey);
+            if (desc != null) {
+                showGamingUnifiedGame(desc, data);
+            } else {
+                LocalClassic fallback = classicsRepository.find(currentClassicId);
+                if (fallback != null) showGamingClassicGame(fallback); else showGamingMode();
+            }
+        }
+        else if ("gaming-drive-details".equals(currentScreen)) {
+            GamingCatalogData data = buildGamingCatalogData(true);
+            GamingModeCatalog.Descriptor desc = data.byKey.get(currentGamingDescriptorKey);
+            if (desc != null) showGamingUnifiedGame(desc, data); else showGamingMode();
         }
         else if ("gaming-classic-details".equals(currentScreen)) {
             LocalClassic game = classicsRepository.find(currentClassicId);
@@ -591,6 +715,7 @@ public final class MainActivity extends Activity {
             if (classic != null) showClassicDetails(classic); else showClassics();
         }
         else if ("classic-settings".equals(currentScreen)) showClassicSettings();
+        else if ("settings".equals(currentScreen)) showSettings();
         else if ("notifications".equals(currentScreen)) showNotifications();
         else if ("bcard".equals(currentScreen)) {
             for (Game game : games) if (game.id.equals(bCardGameId)) { showBCard(game); return; }
@@ -619,7 +744,7 @@ public final class MainActivity extends Activity {
         bottomNavigation.addView(navButton("INÍCIO", "home"));
         bottomNavigation.addView(navButton("BIBLIOTECA", "library"));
         bottomNavigation.addView(gamingNavButton());
-        bottomNavigation.addView(navButton("ESTATÍSTICAS", "stats"));
+        bottomNavigation.addView(navButton("CONQUISTAS", "achievements"));
         bottomNavigation.addView(navButton("COMPANION", "companion"));
         shell.addView(bottomNavigation, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
         shell.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -689,7 +814,8 @@ public final class MainActivity extends Activity {
         if ("home".equals(screen)) showHome();
         else if ("library".equals(screen)) showLibrary();
         else if ("gaming".equals(screen)) openGamingMode();
-        else if ("gaming-details".equals(screen) || "gaming-classic-details".equals(screen)) {
+        else if ("gaming-details".equals(screen) || "gaming-classic-details".equals(screen)
+                || "gaming-unified-details".equals(screen) || "gaming-drive-details".equals(screen)) {
             gamingOrientationLocked = true;
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             currentScreen = screen;
@@ -700,6 +826,8 @@ public final class MainActivity extends Activity {
         else if ("companion".equals(screen)) showCompanion();
         else if ("moments".equals(screen)) showMoments();
         else if ("classics".equals(screen)) showClassics();
+        else if ("settings".equals(screen)) showSettings();
+        else if ("classic-settings".equals(screen)) showClassicSettings();
         else showProfile();
     }
 
@@ -727,13 +855,24 @@ public final class MainActivity extends Activity {
         String activeGameId = companion.optString("gameId", "");
         Game activeGame = null;
         for (Game candidate : games) if (candidate.id.equals(activeGameId)) { activeGame = candidate; break; }
-        boolean activeWithoutNotes = companion.optBoolean("active", false) && activeGame != null && !bridgeClient.hasCompanionNotes(activeGame);
+        boolean hasActiveSession = companion.optBoolean("active", false) && activeGame != null;
+        boolean activeWithoutNotes = hasActiveSession && !bridgeClient.hasCompanionNotes(activeGame);
         // Reserve a container even before the first sample; events only update it,
         // so a session can begin without rebuilding the user's note editor.
         performancePanel = column();
         page.addView(performancePanel);
         addPerformancePanel(performancePanel);
-        if (!companion.optBoolean("active", false) || activeGame == null || activeWithoutNotes) {
+        if (hasActiveSession) {
+            final Game captureTarget = activeGame;
+            LinearLayout momentActions = row();
+            Button capture = primaryButton("CAPTURAR MOMENTO");
+            capture.setOnClickListener(v -> captureMoment(captureTarget, capture));
+            momentActions.addView(capture, weightedMargins(0, 0, 5, 0));
+            Button gallery = button("GALERIA"); gallery.setTextSize(8); gallery.setTextColor(ACCENT); gallery.setBackground(background(SURFACE, 3, ACCENT, 1));
+            gallery.setOnClickListener(v -> showMoments()); momentActions.addView(gallery, weightedMargins(5, 0, 0, 0));
+            page.addView(momentActions, margins(-1, 14, -1, 10, 48));
+        }
+        if (!hasActiveSession || activeWithoutNotes) {
             LinearLayout idle = column(); idle.setPadding(dp(18), dp(20), dp(18), dp(20)); idle.setBackground(background(SURFACE, 4, LINE, 1));
             idle.addView(text(activeWithoutNotes ? "NENHUMA ANOTAÇÃO PARA EXIBIR" : "AGUARDANDO UMA SESSÃO", 8, MUTED, true));
             idle.addView(text(activeWithoutNotes ? "O jogo continua oculto; o desempenho permanece disponível." : "Abra um jogo pelo BRUMCLASSICS OFICIAL.", 17, TEXT, true), margins(-1, 9, -1, 0));
@@ -751,8 +890,10 @@ public final class MainActivity extends Activity {
                 page.addView(row, margins(-1, 5, -1, 0)); shown++;
             }
             if (shown == 0) page.addView(text("Nenhuma anotação criada ainda.", 10, MUTED, false));
-            Button gallery = primaryButton("ABRIR BRUMMOMENTS");
-            gallery.setOnClickListener(v -> showMoments()); page.addView(gallery, margins(-1, 20, -1, 0, 48));
+            if (!hasActiveSession) {
+                Button gallery = primaryButton("ABRIR BRUMMOMENTS");
+                gallery.setOnClickListener(v -> showMoments()); page.addView(gallery, margins(-1, 20, -1, 0, 48));
+            }
             page.addView(space(30)); setScreen("companion", scroll); return;
         }
 
@@ -761,14 +902,6 @@ public final class MainActivity extends Activity {
         hero.addView(cover(game, 78, 108), new LinearLayout.LayoutParams(dp(78), dp(108)));
         LinearLayout heroCopy = column(); heroCopy.addView(eyebrow("● JOGO ATIVO")); heroCopy.addView(text(game.title, 18, TEXT, true), margins(-1, 7, -1, 0)); heroCopy.addView(text(game.platform + (game.genre.isEmpty() ? "" : " · " + game.genre), 9, MUTED, false), margins(-1, 5, -1, 0)); hero.addView(heroCopy, weightedMargins(14, 0, 0, 0));
         page.addView(hero);
-
-        LinearLayout momentActions = row();
-        Button capture = primaryButton("CAPTURAR MOMENTO");
-        capture.setOnClickListener(v -> captureMoment(game, capture));
-        momentActions.addView(capture, weightedMargins(0, 0, 5, 0));
-        Button gallery = button("GALERIA"); gallery.setTextSize(8); gallery.setTextColor(ACCENT); gallery.setBackground(background(SURFACE, 3, ACCENT, 1));
-        gallery.setOnClickListener(v -> showMoments()); momentActions.addView(gallery, weightedMargins(5, 0, 0, 0));
-        page.addView(momentActions, margins(-1, 12, -1, 6, 48));
 
         org.json.JSONObject notes = bridgeClient.companionNotes(game);
         boolean pending = notes.optBoolean("pending", false);
@@ -801,7 +934,10 @@ public final class MainActivity extends Activity {
         boolean detailed = getSharedPreferences("brum_companion", MODE_PRIVATE).getBoolean("performance_detailed", false);
         page.addView(sectionHeading("DESEMPENHO AO VIVO", detailed ? "VISÃO SIMPLES" : "VER DETALHES", v -> {
             getSharedPreferences("brum_companion", MODE_PRIVATE).edit().putBoolean("performance_detailed", !detailed).apply(); showCompanion();
-        }), margins(-1, 8, -1, 10));
+        }), margins(-1, 8, -1, 6));
+        TextView perfStatus = text("Aguardando medições ao vivo do computador…", 9, MUTED, true);
+        performanceValues.put("perfStatus", perfStatus);
+        page.addView(perfStatus, margins(-1, 0, -1, 10));
         LinearLayout first = row();
         first.addView(performanceMetricCard("cpu", "CPU"), weightedMargins(0, 0, 5, 0));
         first.addView(performanceMetricCard("gpuTemp", "TEMP. GPU"), weightedMargins(5, 0, 0, 0));
@@ -835,9 +971,39 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshPerformanceValues() {
-        if (performancePanel != null) performancePanel.setVisibility(
-            performanceLive.isLive(companion.optString("gameId", ""), SystemClock.elapsedRealtime()) ? View.VISIBLE : View.GONE);
+        if (performancePanel != null) performancePanel.setVisibility(View.VISIBLE);
         if (performanceValues.isEmpty()) return;
+        boolean live = performanceLive.isLive(companion.optString("gameId", ""), SystemClock.elapsedRealtime());
+        TextView perfStatus = performanceValues.get("perfStatus");
+        if (perfStatus != null) {
+            if (live) {
+                perfStatus.setText("● RECEBENDO MEDIÇÕES AO VIVO");
+                perfStatus.setTextColor(ACCENT);
+            } else if ("connected".equals(syncState)) {
+                perfStatus.setText("Aguardando medições ao vivo do computador…");
+                perfStatus.setTextColor(MUTED);
+            } else {
+                perfStatus.setText("Offline / sessão ociosa");
+                perfStatus.setTextColor(MUTED);
+            }
+        }
+        if (!live) {
+            setPerformanceValue("cpu", "—");
+            setPerformanceValue("gpuTemp", "—");
+            setPerformanceValue("gpu", "—");
+            setPerformanceValue("fps", "—");
+            setPerformanceValue("ram", "—");
+            setPerformanceValue("vram", "—");
+            setPerformanceValue("gameCpu", "—");
+            setPerformanceValue("gameRam", "—");
+            TextView sessionDetail = performanceValues.get("sessionDetail");
+            if (sessionDetail != null) {
+                sessionDetail.setText("connected".equals(syncState)
+                        ? "Aguardando medições ao vivo do computador…"
+                        : "Offline / sessão ociosa");
+            }
+            return;
+        }
         org.json.JSONObject cpu = performance.optJSONObject("cpu"); org.json.JSONObject gpu = performance.optJSONObject("gpu");
         org.json.JSONObject memory = performance.optJSONObject("memory"); org.json.JSONObject process = performance.optJSONObject("process"); org.json.JSONObject fps = performance.optJSONObject("fps");
         setPerformanceValue("cpu", availableNumber(cpu, "usagePercent", "%"));
@@ -985,6 +1151,9 @@ public final class MainActivity extends Activity {
             Button favorite = button(moment.favorite ? "★ FAVORITO" : "☆ FAVORITAR"); favorite.setTextSize(7); favorite.setTextColor(ACCENT); favorite.setBackgroundColor(Color.TRANSPARENT);
             favorite.setOnClickListener(v -> { try { momentRepository.update(moment.id, moment.location, moment.note, moment.category, !moment.favorite); showMoments(); } catch (Exception ignored) { } });
             actions.addView(favorite, new LinearLayout.LayoutParams(0, dp(40), 1));
+            Button edit = button("EDITAR"); edit.setTextSize(7); edit.setTextColor(TEXT); edit.setBackgroundColor(Color.TRANSPARENT);
+            edit.setOnClickListener(v -> showEditMomentDialog(moment));
+            actions.addView(edit, new LinearLayout.LayoutParams(0, dp(40), 1));
             Button remove = button("EXCLUIR"); remove.setTextSize(7); remove.setTextColor(MUTED); remove.setBackgroundColor(Color.TRANSPARENT);
             remove.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Excluir este momento?").setMessage("A imagem será removida somente da galeria do celular.")
                 .setNegativeButton("CANCELAR", null).setPositiveButton("EXCLUIR", (d, w) -> { try { momentRepository.remove(moment.id); showMoments(); } catch (Exception ignored) { } }).show());
@@ -992,6 +1161,41 @@ public final class MainActivity extends Activity {
             page.addView(card, margins(-1, 8, -1, 0));
         }
         page.addView(space(32)); setScreen("moments", scroll);
+    }
+
+    private void showEditMomentDialog(Moment moment) {
+        if (moment == null) return;
+        LinearLayout form = column();
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText location = pairingField("LOCALIZAÇÃO · Ex.: Castelo, sala do chefe", moment.location);
+        EditText note = companionEditor("ANOTAÇÃO", moment.note, "O que aconteceu ou por que voltar aqui?");
+        EditText category = pairingField("CATEGORIA · Bonito, engraçado, segredo...", moment.category);
+        form.addView(location, margins(-1, 0, -1, 8, 48));
+        form.addView(note, margins(-1, 0, -1, 8));
+        form.addView(category, margins(-1, 0, -1, 0, 48));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("EDITAR BRUMMOMENT")
+                .setView(form)
+                .setNegativeButton("CANCELAR", null)
+                .setPositiveButton("SALVAR", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                momentRepository.update(
+                        moment.id,
+                        location.getText().toString(),
+                        note.getText().toString(),
+                        category.getText().toString(),
+                        moment.favorite
+                );
+                dialog.dismiss();
+                Toast.makeText(this, "Momento atualizado.", Toast.LENGTH_SHORT).show();
+                showMoments();
+            } catch (Exception error) {
+                note.setError("Não foi possível atualizar este momento.");
+            }
+        }));
+        dialog.show();
     }
 
     private android.graphics.Bitmap decodeMomentPreview(String path) {
@@ -1075,6 +1279,13 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
+    private boolean animationsEnabled() {
+        return MobileUiRules.shouldAnimate(
+            getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getBoolean("smooth_animations", true),
+            Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()
+        );
+    }
+
     private void setScreen(String name, View view) {
         currentScreen = name;
         boolean gamingScreen = name.startsWith("gaming");
@@ -1086,9 +1297,14 @@ public final class MainActivity extends Activity {
         }
         content.removeAllViews();
         content.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        view.setAlpha(0f);
-        view.setTranslationY(dp(9));
-        view.animate().alpha(1f).translationY(0).setDuration(220).setInterpolator(new DecelerateInterpolator()).start();
+        if (animationsEnabled()) {
+            view.setAlpha(0f);
+            view.setTranslationY(dp(9));
+            view.animate().alpha(1f).translationY(0).setDuration(220).setInterpolator(new DecelerateInterpolator()).start();
+        } else {
+            view.setAlpha(1f);
+            view.setTranslationY(0f);
+        }
         for (Button nav : navButtons) {
             String tag = String.valueOf(nav.getTag());
             boolean active = name.equals(tag) || ("gaming".equals(tag) && name.startsWith("gaming"));
@@ -1142,7 +1358,7 @@ public final class MainActivity extends Activity {
         scroll.addView(page);
         page.addView(brandHeader(bridgeClient.isConfigured() && "connected".equals(syncState) ? "CONECTADO" : "VISÃO GERAL"));
 
-        TextView greeting = text("Boa noite.", 12, ACCENT, true);
+        TextView greeting = text(MobileUiRules.greetingForHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)), 12, ACCENT, true);
         greeting.setLetterSpacing(.12f);
         page.addView(greeting, margins(-1, 28, -1, 7));
         TextView headline = text("Sua biblioteca,\nem qualquer lugar.", 31, TEXT, true);
@@ -1150,22 +1366,24 @@ public final class MainActivity extends Activity {
         page.addView(headline);
         page.addView(text("Continue de onde parou ou encontre a próxima história.", 12, MUTED, false), margins(-1, 12, -1, 27));
 
-        page.addView(syncSummaryCard(), margins(-1, 0, -1, 18));
+        if (MobileUiRules.SHOW_NOTIFICATION_CENTER) {
+            page.addView(syncSummaryCard(), margins(-1, 0, -1, 18));
 
-        LinearLayout notificationsAccess = row();
-        notificationsAccess.setGravity(Gravity.CENTER_VERTICAL);
-        notificationsAccess.setPadding(dp(16), dp(14), dp(14), dp(14));
-        notificationsAccess.setBackground(background(SURFACE, 5, LINE, 1));
-        LinearLayout notificationsCopy = column();
-        int unreadNotifications = Math.max(0, notificationSnapshot.optInt("unread", 0));
-        notificationsCopy.addView(text("NOTIFICAÇÕES" + (unreadNotifications > 0 ? " · " + unreadNotifications : ""), 15, TEXT, true));
-        notificationsCopy.addView(text(unreadNotifications > 0 ? "Avisos não lidos sincronizados com o launcher" : "Conquistas, sessões, saves e atualizações", 9, MUTED, false), margins(-1, 5, -1, 0));
-        notificationsAccess.addView(notificationsCopy, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView notificationsArrow = text(unreadNotifications > 0 ? "●" : "›", unreadNotifications > 0 ? 14 : 28, unreadNotifications > 0 ? ACCENT : MUTED, true);
-        notificationsArrow.setGravity(Gravity.CENTER);
-        notificationsAccess.addView(notificationsArrow, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        notificationsAccess.setOnClickListener(v -> showNotifications());
-        page.addView(notificationsAccess, margins(-1, 0, -1, 18));
+            LinearLayout notificationsAccess = row();
+            notificationsAccess.setGravity(Gravity.CENTER_VERTICAL);
+            notificationsAccess.setPadding(dp(16), dp(14), dp(14), dp(14));
+            notificationsAccess.setBackground(background(SURFACE, 5, LINE, 1));
+            LinearLayout notificationsCopy = column();
+            int unreadNotifications = Math.max(0, notificationSnapshot.optInt("unread", 0));
+            notificationsCopy.addView(text("NOTIFICAÇÕES" + (unreadNotifications > 0 ? " · " + unreadNotifications : ""), 15, TEXT, true));
+            notificationsCopy.addView(text(unreadNotifications > 0 ? "Avisos não lidos sincronizados com o launcher" : "Conquistas, sessões, saves e atualizações", 9, MUTED, false), margins(-1, 5, -1, 0));
+            notificationsAccess.addView(notificationsCopy, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView notificationsArrow = text(unreadNotifications > 0 ? "●" : "›", unreadNotifications > 0 ? 14 : 28, unreadNotifications > 0 ? ACCENT : MUTED, true);
+            notificationsArrow.setGravity(Gravity.CENTER);
+            notificationsAccess.addView(notificationsArrow, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            notificationsAccess.setOnClickListener(v -> showNotifications());
+            page.addView(notificationsAccess, margins(-1, 0, -1, 18));
+        }
 
         LinearLayout profileAccess = row();
         profileAccess.setGravity(Gravity.CENTER_VERTICAL);
@@ -1204,12 +1422,58 @@ public final class MainActivity extends Activity {
 
         LocalClassic recentClassic = null;
         for (LocalClassic item : classicsRepository.all()) if (item.lastPlayedAt > 0 && (recentClassic == null || item.lastPlayedAt > recentClassic.lastPlayedAt)) recentClassic = item;
-        if (recentClassic != null) {
+        Game featured = games.isEmpty() ? null : HomeLibrary.lastPlayed(games);
+        String latestSource = MobileUiRules.latestPlayedSource(
+                recentClassic != null ? recentClassic.lastPlayedAt : 0L,
+                featured != null ? MobileUiRules.parseIsoTimestampMs(featured.lastPlayedAt) : 0L
+        );
+
+        if ("local".equals(latestSource) && recentClassic != null) {
             final LocalClassic selectedClassic = recentClassic;
-            LinearLayout recent = column(); recent.setPadding(dp(15), dp(14), dp(15), dp(14)); recent.setBackground(background(SURFACE, 4, LINE, 1));
-            recent.addView(eyebrow("ÚLTIMO CLASSIC JOGADO NO CELULAR")); recent.addView(text(recentClassic.title, 17, TEXT, true), margins(-1, 7, -1, 4));
-            recent.addView(text(classicPlatform(recentClassic) + " · " + formatClassicTime(recentClassic.creditedSeconds), 8, MUTED, true));
-            recent.setOnClickListener(v -> { classicDetailsReturnScreen = "home"; showClassicDetails(selectedClassic); }); page.addView(recent, margins(-1, 0, -1, 18));
+            Game linkedPc = launcherGameFor(selectedClassic);
+            LinearLayout hero = row();
+            hero.setGravity(Gravity.CENTER_VERTICAL);
+            hero.setPadding(dp(14), dp(14), dp(14), dp(14));
+            hero.setBackground(background(SURFACE, 4, LINE, 1));
+            if (linkedPc != null) {
+                hero.addView(cover(linkedPc, 122, 172));
+            } else {
+                hero.addView(localClassicArtwork(selectedClassic, 172), new LinearLayout.LayoutParams(dp(122), dp(172)));
+            }
+            LinearLayout heroInfo = column();
+            heroInfo.setPadding(dp(16), 0, 0, 0);
+            heroInfo.addView(eyebrow("ÚLTIMO JOGO JOGADO · NO CELULAR"));
+            heroInfo.addView(text(selectedClassic.title, 20, TEXT, true), margins(-1, 8, -1, 4));
+            heroInfo.addView(text(classicPlatform(selectedClassic) + " · " + formatClassicTime(selectedClassic.creditedSeconds), 9, MUTED, false));
+            List<LocalClassic.Achievement> localAch = gamingRetroProgress(selectedClassic);
+            if (!localAch.isEmpty()) {
+                int pct = selectedClassic.progressPercent();
+                heroInfo.addView(progress(pct), margins(-1, 17, -1, 8));
+                heroInfo.addView(text(pct + "% CONCLUÍDO · RETROACHIEVEMENTS", 7, ACCENT, true));
+            } else {
+                heroInfo.addView(text("CLÁSSICO NO CELULAR", 7, ACCENT, true), margins(-1, 14, -1, 0));
+            }
+            hero.addView(heroInfo, new LinearLayout.LayoutParams(0, -2, 1));
+            hero.setOnClickListener(v -> { classicDetailsReturnScreen = "home"; showClassicDetails(selectedClassic); });
+            page.addView(hero, margins(-1, 0, -1, 18));
+        } else if (featured != null) {
+            LinearLayout hero = row();
+            hero.setGravity(Gravity.CENTER_VERTICAL);
+            hero.setPadding(dp(14), dp(14), dp(14), dp(14));
+            hero.setBackground(background(SURFACE, 4, LINE, 1));
+            CoverView heroCover = cover(featured, 122, 172);
+            hero.addView(heroCover);
+            LinearLayout heroInfo = column();
+            heroInfo.setPadding(dp(16), 0, 0, 0);
+            heroInfo.addView(eyebrow("pc".equals(latestSource) ? "ÚLTIMO JOGO JOGADO" : "DESTAQUE DA BIBLIOTECA"));
+            heroInfo.addView(text(featured.title, 20, TEXT, true), margins(-1, 8, -1, 4));
+            heroInfo.addView(text(featured.platform + " · " + featured.playedLabel(), 9, MUTED, false));
+            if (featured.achievementsAvailable) heroInfo.addView(progress(featured.progress), margins(-1, 17, -1, 8));
+            heroInfo.addView(text(featured.achievementsAvailable ? featured.progress + "% CONCLUÍDO" : "CONQUISTAS INDISPONÍVEIS", 7, ACCENT, true));
+            hero.addView(heroInfo, new LinearLayout.LayoutParams(0, -2, 1));
+            final Game featuredFinal = featured;
+            hero.setOnClickListener(v -> showDetails(featuredFinal));
+            page.addView(hero, margins(-1, 0, -1, 18));
         }
 
         if (games.isEmpty()) {
@@ -1226,24 +1490,6 @@ public final class MainActivity extends Activity {
             setScreen("home", scroll);
             return;
         }
-
-        Game featured = HomeLibrary.lastPlayed(games);
-        LinearLayout hero = row();
-        hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.setPadding(dp(14), dp(14), dp(14), dp(14));
-        hero.setBackground(background(SURFACE, 4, LINE, 1));
-        CoverView heroCover = cover(featured, 122, 172);
-        hero.addView(heroCover);
-        LinearLayout heroInfo = column();
-        heroInfo.setPadding(dp(16), 0, 0, 0);
-        heroInfo.addView(eyebrow(featured.lastPlayedAt.isEmpty() ? "DESTAQUE DA BIBLIOTECA" : "ÚLTIMO JOGO JOGADO"));
-        heroInfo.addView(text(featured.title, 20, TEXT, true), margins(-1, 8, -1, 4));
-        heroInfo.addView(text(featured.platform + " · " + featured.playedLabel(), 9, MUTED, false));
-        if (featured.achievementsAvailable) heroInfo.addView(progress(featured.progress), margins(-1, 17, -1, 8));
-        heroInfo.addView(text(featured.achievementsAvailable ? featured.progress + "% CONCLUÍDO" : "CONQUISTAS INDISPONÍVEIS", 7, ACCENT, true));
-        hero.addView(heroInfo, new LinearLayout.LayoutParams(0, -2, 1));
-        hero.setOnClickListener(v -> showDetails(featured));
-        page.addView(hero);
 
         LinearLayout recentAchievements = recentAchievementsCard();
         if (recentAchievements != null) page.addView(recentAchievements, margins(-1, 26, -1, 0));
@@ -1284,21 +1530,36 @@ public final class MainActivity extends Activity {
         LinearLayout header = row();
         header.setGravity(Gravity.CENTER_VERTICAL);
         Button back = gamingAction(details ? "‹ Biblioteca" : "‹ Sair", false,
-                v -> { if (details) showGamingMode(); else showHome(); });
-        header.addView(back, new LinearLayout.LayoutParams(-2, dp(44)));
-        TextView brand = text("BRUMCLASSICS+", 14, TEXT, true);
-        brand.setLetterSpacing(.11f);
+                v -> {
+                    if (details) showGamingMode();
+                    else showHome();
+                });
+        header.addView(back, new LinearLayout.LayoutParams(-2, dp(40)));
+        TextView brand = text("BRUMCLASSICS+", 12, TEXT, true);
+        brand.setLetterSpacing(.08f);
+        brand.setSingleLine(true);
+        brand.setEllipsize(android.text.TextUtils.TruncateAt.END);
         brand.setGravity(Gravity.CENTER_VERTICAL);
-        brand.setPadding(dp(12), 0, 0, 0);
-        header.addView(brand, new LinearLayout.LayoutParams(0, dp(44), 1));
-        boolean pc = "connected".equals(syncState);
-        TextView connection = text(pc ? "● PC conectado" : "○ PC offline", 12, pc ? ACCENT : MUTED, true);
-        configurationLayout.wideOnly(connection, 600);
-        header.addView(connection, margins(-2, 0, 10, 0));
+        brand.setPadding(dp(8), 0, dp(4), 0);
+        header.addView(brand, new LinearLayout.LayoutParams(0, dp(40), 1));
+
+        header.addView(connectionDotView(), margins(18, 0, 6, 0, 18));
+        TextView connection = text(connectionDotDescription(), 11,
+                "connected".equals(syncState) ? ACCENT : ("connecting".equals(syncState) ? Color.rgb(250, 204, 21) : MUTED), true);
+        connection.setTag("brum_connection_label");
+        configurationLayout.wideOnly(connection, 720);
+        header.addView(connection, margins(-2, 0, 8, 0));
+
+        float density = getResources().getDisplayMetrics().density;
+        header.addView(topBarIconButton(new TopBarGlyphDrawable(TopBarGlyphDrawable.GLYPH_PROFILE, TEXT, density),
+                "Perfil", v -> showProfile()), margins(38, 0, 6, 0, 38));
+        header.addView(topBarIconButton(new TopBarGlyphDrawable(TopBarGlyphDrawable.GLYPH_QR, TEXT, density),
+                "Ler QR Code", v -> launchQrScanner(REQUEST_QR_GLOBAL, "mybrum")), margins(38, 0, 6, 0, 38));
         gamingControllerButton = gamingIcon(R.drawable.ic_gaming_gamepad, "Controles", v -> showGamingControllers());
-        header.addView(gamingControllerButton, margins(46, 0, 8, 0, 46));
-        header.addView(gamingIcon(R.drawable.ic_gaming_settings, "Configurações", v -> showGamingSettings()),
-                new LinearLayout.LayoutParams(dp(46), dp(46)));
+        header.addView(gamingControllerButton, margins(38, 0, 6, 0, 38));
+        header.addView(gamingIcon(R.drawable.ic_gaming_settings, "Configurações",
+                v -> openSettingsFrom(details ? currentScreen : "gaming")),
+                new LinearLayout.LayoutParams(dp(38), dp(38)));
         updateGamingControllers();
         return header;
     }
@@ -1306,6 +1567,8 @@ public final class MainActivity extends Activity {
     private ImageButton gamingIcon(int resource, String label, View.OnClickListener action) {
         ImageButton icon = new ImageButton(this);
         icon.setImageResource(resource);
+        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        icon.setPadding(dp(7), dp(7), dp(7), dp(7));
         icon.setContentDescription(label);
         icon.setBackground(background(SURFACE, 9, LINE, 1));
         icon.setColorFilter(TEXT);
@@ -1317,11 +1580,28 @@ public final class MainActivity extends Activity {
         if (gamingControllerButton == null && gamingControllerList == null) return;
         List<String> controllers = new ArrayList<>();
         InputManager manager = getSystemService(InputManager.class);
-        for (int id : manager.getInputDeviceIds()) {
-            InputDevice device = manager.getInputDevice(id);
-            if (device == null || device.isVirtual() || (Build.VERSION.SDK_INT >= 27 && !device.isEnabled())) continue;
-            if (device.supportsSource(InputDevice.SOURCE_GAMEPAD) || device.supportsSource(InputDevice.SOURCE_JOYSTICK))
-                controllers.add(device.getName());
+        if (manager != null) {
+            for (int id : manager.getInputDeviceIds()) {
+                InputDevice device = manager.getInputDevice(id);
+                if (device == null || device.isVirtual() || (Build.VERSION.SDK_INT >= 27 && !device.isEnabled())) continue;
+                if (device.supportsSource(InputDevice.SOURCE_GAMEPAD) || device.supportsSource(InputDevice.SOURCE_JOYSTICK)) {
+                    String entry = device.getName();
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        try {
+                            android.hardware.BatteryState battery = device.getBatteryState();
+                            if (battery != null && battery.isPresent()) {
+                                float cap = battery.getCapacity();
+                                if (!Float.isNaN(cap) && cap >= 0f && cap <= 1f) {
+                                    int pct = Math.round(cap * 100f);
+                                    boolean charging = battery.getStatus() == android.hardware.BatteryState.STATUS_CHARGING;
+                                    entry += " · Bateria " + pct + "%" + (charging ? " (carregando)" : "");
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                    controllers.add(entry);
+                }
+            }
         }
         if (gamingControllerButton != null) {
             gamingControllerButton.setColorFilter(controllers.isEmpty() ? MUTED : ACCENT);
@@ -1353,102 +1633,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showGamingSettings() {
-        LinearLayout panel = gamingDialogPanel();
-        ScrollView scroll = scroll();
-        scroll.addView(panel);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Configurações").setView(scroll)
-                .setPositiveButton("Fechar", null).create();
-
-        panel.addView(text("Pasta de ROMs no celular", 18, TEXT, true));
-        panel.addView(text(classicsRepository.romFolderConfigured()
-                ? "Pasta selecionada: " + classicsRepository.romFolderName()
-                : "Nenhuma pasta definida. Selecione uma pasta para colocar suas ROMs lá.",
-                13, Color.rgb(173, 180, 190), false), margins(-1, 5, -1, 8));
-        panel.addView(gamingAction(classicsRepository.romFolderConfigured() ? "Alterar pasta de ROMs" : "Selecionar pasta de ROMs", true, v -> {
-            dialog.dismiss();
-            reopenGamingAfterFolderPick = true;
-            chooseTree(REQUEST_ROM_TREE);
-        }), margins(-1, 2, -1, 6, 44));
-        if (classicsRepository.romFolderConfigured()) {
-            panel.addView(gamingAction("Verificar pasta de ROMs agora", false, v -> {
-                dialog.dismiss();
-                Toast.makeText(this, "Verificando pasta de ROMs…", Toast.LENGTH_SHORT).show();
-                modelExecutor.execute(() -> {
-                    try {
-                        classicsRepository.scan();
-                        verifiedGamingClassics = null;
-                        handler.post(() -> {
-                            Toast.makeText(this, "Pasta de ROMs atualizada.", Toast.LENGTH_SHORT).show();
-                            openGamingMode();
-                        });
-                    } catch (Exception error) {
-                        handler.post(() -> Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show());
-                    }
-                });
-            }), margins(-1, 0, -1, 10, 44));
-        }
-
-        String username = classicsRepository.raUsername();
-        boolean configured = !username.isEmpty() && !classicsRepository.raKey().isEmpty();
-        android.content.SharedPreferences prefs = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE);
-        panel.addView(text("RetroAchievements", 18, TEXT, true), margins(-1, 10, -1, 0));
-        panel.addView(text(configured ? "Conta configurada · " + username : "Conecte a conta para consultar conquistas.",
-                13, Color.rgb(173, 180, 190), false), margins(-1, 5, -1, 6));
-        panel.addView(gamingAction(configured ? "Gerenciar conta RetroAchievements" : "Configurar conta RetroAchievements", false, v -> {
-            dialog.dismiss();
-            showGamingRetroAccount();
-        }), margins(-1, 2, -1, 8, 44));
-
-        ClassicDriveCloudRules.ScanCheckpoint driveCp = driveCloudService.getCheckpoint();
-        String freeSpaceText = Formatter.formatFileSize(this, driveCloudService.getAvailableFreeSpaceBytes());
-        panel.addView(text("Biblioteca em nuvem — Google Drive", 18, TEXT, true), margins(-1, 10, -1, 0));
-        panel.addView(text(driveCp.rootFolderId.isEmpty()
-                ? "Acesse e baixe seus clássicos direto do Drive · Espaço livre: " + freeSpaceText
-                : driveCp.itemsById.size() + " jogo(s) catalogados · Espaço livre: " + freeSpaceText,
-                13, Color.rgb(173, 180, 190), false), margins(-1, 5, -1, 6));
-        panel.addView(gamingAction("Configurar Google Drive", false, v -> {
-            dialog.dismiss();
-            showGamingDriveDialog();
-        }), margins(-1, 2, -1, 8, 44));
-
-        GraphicsResolutionRules.Settings gfxSettings = GraphicsResolutionPack.load(this);
-        panel.addView(text("Pacote de Melhoria de Resolução", 18, TEXT, true), margins(-1, 10, -1, 0));
-        panel.addView(text("Perfil ativo: " + gfxSettings.profile + " · escala inteira 2D, filtros e multiplicador 3D.",
-                13, Color.rgb(173, 180, 190), false), margins(-1, 5, -1, 6));
-        panel.addView(gamingAction("Configurar resolução e filtros", false, v -> {
-            dialog.dismiss();
-            showGamingGraphicsDialog();
-        }), margins(-1, 2, -1, 8, 44));
-
-        Switch haptics = new Switch(this);
-        haptics.setText("Vibração tátil nos botões virtuais");
-        haptics.setTextColor(TEXT);
-        haptics.setChecked(prefs.getBoolean("virtual_haptics", true));
-        haptics.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("virtual_haptics", checked).apply());
-        panel.addView(haptics, margins(-1, 8, -1, 4));
-
-        Switch autoHide = new Switch(this);
-        autoHide.setText("Ocultar controle na tela com joystick conectado");
-        autoHide.setTextColor(TEXT);
-        autoHide.setChecked(prefs.getBoolean("auto_hide_pad_with_controller", false));
-        autoHide.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("auto_hide_pad_with_controller", checked).apply());
-        panel.addView(autoHide, margins(-1, 6, -1, 4));
-
-        Switch defaultFill = new Switch(this);
-        defaultFill.setText("Preencher tela por padrão ao abrir jogo");
-        defaultFill.setTextColor(TEXT);
-        defaultFill.setChecked(prefs.getBoolean("default_fill_display", false));
-        defaultFill.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("default_fill_display", checked).apply());
-        panel.addView(defaultFill, margins(-1, 6, -1, 4));
-
-        Switch autoSaveSync = new Switch(this);
-        autoSaveSync.setText("Auto Save Sync com o PC (ao abrir/sair)");
-        autoSaveSync.setTextColor(TEXT);
-        autoSaveSync.setChecked(prefs.getBoolean("auto_save_sync", true));
-        autoSaveSync.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("auto_save_sync", checked).apply());
-        panel.addView(autoSaveSync, margins(-1, 6, -1, 8));
-
-        dialog.show();
+        openSettingsFrom("gaming");
     }
 
     private void showGamingDriveDialog() {
@@ -1535,14 +1720,15 @@ public final class MainActivity extends Activity {
                 } else {
                     row.addView(gamingAction("Baixar para jogar offline", true, v -> {
                         statusText.setText("Baixando " + item.title + "…");
-                        modelExecutor.execute(() -> {
+                        driveDownloadExecutor.execute(() -> {
                             try {
                                 driveCloudService.downloadGameSync(item.id, (id, recv, total, st) -> handler.post(() -> {
                                     if (total > 0) statusText.setText("Baixando " + item.title + ": " + (recv * 100 / total) + "%");
                                     else statusText.setText("Baixando " + item.title + ": " + Formatter.formatFileSize(this, recv));
                                 }));
-                                verifiedGamingClassics = null;
+                                List<LocalClassic> nextVerified = classicsRepository.accessibleForGaming();
                                 handler.post(() -> {
+                                    verifiedGamingClassics = nextVerified;
                                     statusText.setText(item.title + " pronto para jogar offline!");
                                     Toast.makeText(this, item.title + " baixado com sucesso.", Toast.LENGTH_SHORT).show();
                                     rebuildListHolder[0].run();
@@ -1712,6 +1898,54 @@ public final class MainActivity extends Activity {
         panel.addView(previewLabel, margins(-1, 4, -1, 10));
         syncUi.run();
 
+        GraphicsResolutionRules.PspGraphicsEnhancements pspCfg = (settings.pspEnhancements == null
+                ? new GraphicsResolutionRules.PspGraphicsEnhancements() : settings.pspEnhancements).sanitized();
+        String[] afKeys = {"auto", "off", "1x", "2x", "4x", "8x", "16x"};
+        String[] afLabels = {"Automático (Tier)", "Desligado", "1x", "2x", "4x", "8x", "16x"};
+        String[] scaleLvlKeys = {"auto", "1", "2", "3", "4", "5", "0"};
+        String[] scaleLvlLabels = {"Automático", "1x (Nativo)", "2x", "3x", "4x", "5x", "Desligado"};
+        String[] scaleTypeKeys = {"hybrid_bicubic", "xbrz", "hybrid", "bicubic"};
+        String[] scaleTypeLabels = {"Híbrido + Bicúbico", "xBRZ", "Híbrido", "Bicúbico"};
+        String[] depostKeys = {"auto", "enabled", "disabled"};
+        String[] depostLabels = {"Automático", "Ativado", "Desativado"};
+        String[] pspFilterKeys = {"auto", "nearest", "linear", "linear(FMV)"};
+        String[] pspFilterLabels = {"Automático", "Mais próximo (nítido)", "Linear", "Linear (FMV)"};
+        String[] bloomKeys = {"auto", "disabled", "Safe", "Balanced", "Aggressive"};
+        String[] bloomLabels = {"Automático", "Desativado", "Safe", "Balanced", "Aggressive"};
+
+        Spinner afSpinner = new Spinner(this);
+        afSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, afLabels));
+        afSpinner.setSelection(Math.max(0, java.util.Arrays.asList(afKeys).indexOf(pspCfg.anisotropicFiltering)));
+        Spinner texScaleLvlSpinner = new Spinner(this);
+        texScaleLvlSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, scaleLvlLabels));
+        texScaleLvlSpinner.setSelection(Math.max(0, java.util.Arrays.asList(scaleLvlKeys).indexOf(pspCfg.textureScalingLevel)));
+        Spinner texScaleTypeSpinner = new Spinner(this);
+        texScaleTypeSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, scaleTypeLabels));
+        texScaleTypeSpinner.setSelection(Math.max(0, java.util.Arrays.asList(scaleTypeKeys).indexOf(pspCfg.textureScalingType)));
+        Spinner depostSpinner = new Spinner(this);
+        depostSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, depostLabels));
+        depostSpinner.setSelection(Math.max(0, java.util.Arrays.asList(depostKeys).indexOf(pspCfg.textureDeposterize)));
+        Spinner texFilterSpinner = new Spinner(this);
+        texFilterSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, pspFilterLabels));
+        texFilterSpinner.setSelection(Math.max(0, java.util.Arrays.asList(pspFilterKeys).indexOf(pspCfg.textureFiltering)));
+        Spinner bloomSpinner = new Spinner(this);
+        bloomSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, bloomLabels));
+        bloomSpinner.setSelection(Math.max(0, java.util.Arrays.asList(bloomKeys).indexOf(pspCfg.lowerResolutionForEffects)));
+
+        panel.addView(text("MELHORIAS GRÁFICAS · PSP", 11, ACCENT, true), margins(-1, 8, -1, 6));
+        panel.addView(text("Filtragem anisotrópica", 12, TEXT, true));
+        panel.addView(afSpinner, margins(-1, 2, -1, 8, 44));
+        panel.addView(text("Nível de escala de texturas", 12, TEXT, true));
+        panel.addView(texScaleLvlSpinner, margins(-1, 2, -1, 8, 44));
+        panel.addView(text("Tipo de upscaling", 12, TEXT, true));
+        panel.addView(texScaleTypeSpinner, margins(-1, 2, -1, 8, 44));
+        panel.addView(text("Deposterize", 12, TEXT, true));
+        panel.addView(depostSpinner, margins(-1, 2, -1, 8, 44));
+        panel.addView(text("Filtro de texturas PSP", 12, TEXT, true));
+        panel.addView(texFilterSpinner, margins(-1, 2, -1, 8, 44));
+        panel.addView(text("Reduzir resolução para efeitos (Bloom Hack)", 12, TEXT, true));
+        panel.addView(bloomSpinner, margins(-1, 2, -1, 10, 44));
+
         ScrollView scroll = new ScrollView(this);
         scroll.addView(panel);
         AlertDialog dialog = new AlertDialog.Builder(this)
@@ -1741,6 +1975,14 @@ public final class MainActivity extends Activity {
                         ov.videoFilter = chosenFilter;
                         settings.systems.put(selSys, ov);
                     }
+                    settings.pspEnhancements = new GraphicsResolutionRules.PspGraphicsEnhancements(
+                            afKeys[Math.max(0, afSpinner.getSelectedItemPosition())],
+                            scaleLvlKeys[Math.max(0, texScaleLvlSpinner.getSelectedItemPosition())],
+                            scaleTypeKeys[Math.max(0, texScaleTypeSpinner.getSelectedItemPosition())],
+                            depostKeys[Math.max(0, depostSpinner.getSelectedItemPosition())],
+                            pspFilterKeys[Math.max(0, texFilterSpinner.getSelectedItemPosition())],
+                            bloomKeys[Math.max(0, bloomSpinner.getSelectedItemPosition())]
+                    );
                     GraphicsResolutionPack.save(this, settings);
                     Toast.makeText(this, "Melhoria de resolução salva para as próximas sessões.", Toast.LENGTH_SHORT).show();
                 })
@@ -1774,8 +2016,7 @@ public final class MainActivity extends Activity {
         String token = target != null ? target.token : remote.optString("token", "");
         String sys = target != null ? target.system : com.brumclassics.mobile.murb.MurbRemoteClient.normalizeSystem(remote.optString("system", "gamepad"));
         if (host != null && !host.isEmpty() && token != null && !token.isEmpty()) {
-            getSharedPreferences("brum_murb_remote", MODE_PRIVATE).edit()
-                    .putString("host", host).putInt("port", port).putString("token", token).putString("sys", sys).apply();
+            murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, host, port, token, sys, title);
             startActivity(com.brumclassics.mobile.murb.MurbRemoteGamepadActivity.intent(
                     this, host, port, token, sys, title, assignedPlayer, p2Qr));
         } else {
@@ -1784,63 +2025,32 @@ public final class MainActivity extends Activity {
     }
 
     private void showMurbRemoteDialog() {
-        android.content.SharedPreferences prefs = getSharedPreferences("brum_murb_remote", MODE_PRIVATE);
+        MurbTokenStore.Target saved = murbTokenStore.load(MurbTokenStore.NAMESPACE_REMOTE);
         LinearLayout panel = gamingDialogPanel();
         panel.addView(text("Depende do PC · Rede Local (WebSocket 8089)", 13, ACCENT, true));
+        AlertDialog[] dialogRef = new AlertDialog[1];
         if (activeRemoteGamepadSession != null && activeRemoteGamepadSession.optBoolean("active", false)) {
             String activeTitle = activeRemoteGamepadSession.optString("gameTitle", "Jogo ativo no PC");
             int activePlayer = Math.max(1, Math.min(4, activeRemoteGamepadSession.optInt("assignedPlayer", 1)));
             panel.addView(text("Sessão ativa detectada no PC pareado: " + activeTitle + " (P" + activePlayer + ")",
                     12, Color.rgb(188, 224, 255), true), margins(-1, 6, -1, 6));
-            AlertDialog[] dialogRef = new AlertDialog[1];
             panel.addView(gamingAction("CONECTAR À SESSÃO ATIVA (SEM QR)", true, v -> {
                 if (dialogRef[0] != null) dialogRef[0].dismiss();
                 launchActiveRemoteSession(activeRemoteGamepadSession);
             }), margins(-1, 0, -1, 10, 44));
-            panel.addView(text("Ou cole `murb://...` / informe manualmente:", 11, Color.rgb(173, 180, 190), false), margins(-1, 2, -1, 6));
-            EditText uriOrIp = pairingField("murb://... ou IP do PC", prefs.getString("host", ""));
-            EditText portField = pairingField("Porta", String.valueOf(prefs.getInt("port", 8089)));
-            portField.setInputType(InputType.TYPE_CLASS_NUMBER);
-            EditText tokenField = pairingField("Token MURB", prefs.getString("token", ""));
-            EditText sysField = pairingField("Sistema (ds, 3ds, wiiu, gamepad)", prefs.getString("sys", "ds"));
-            panel.addView(uriOrIp, margins(-1, 0, -1, 8, 46));
-            panel.addView(portField, margins(-1, 0, -1, 8, 46));
-            panel.addView(tokenField, margins(-1, 0, -1, 8, 46));
-            panel.addView(sysField, new LinearLayout.LayoutParams(-1, dp(46)));
-            ScrollView scroll = new ScrollView(this);
-            scroll.addView(panel);
-            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Gamepad MURB para PC")
-                    .setView(scroll).setNegativeButton("Cancelar", null).setPositiveButton("Conectar", null).create();
-            dialogRef[0] = dialog;
-            dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String raw = uriOrIp.getText().toString().trim();
-                MurbRemoteClient.PairingTarget parsed = MurbRemoteClient.parseUri(raw);
-                String host = parsed != null ? parsed.host : raw;
-                int port = parsed != null ? parsed.port : 8089;
-                String token = parsed != null ? parsed.token : tokenField.getText().toString().trim().toUpperCase(Locale.ROOT);
-                String sys = parsed != null ? parsed.system : MurbRemoteClient.normalizeSystem(sysField.getText().toString());
-                if (parsed == null) {
-                    try { port = Integer.parseInt(portField.getText().toString().trim()); }
-                    catch (Exception e) { portField.setError("Porta inválida."); return; }
-                }
-                if (host.isEmpty() || token.isEmpty() || port < 1 || port > 65535) {
-                    uriOrIp.setError("Informe link `murb://` ou IP e token válidos.");
-                    return;
-                }
-                prefs.edit().putString("host", host).putInt("port", port).putString("token", token).putString("sys", sys).apply();
-                dialog.dismiss();
-                startActivity(MurbRemoteGamepadActivity.intent(this, host, port, token, sys));
-            }));
-            dialog.show();
-            return;
         }
-        panel.addView(text("Cole o link `murb://...` do QR Code ou informe IP, porta e token exibidos no PC.",
-                12, Color.rgb(173, 180, 190), false), margins(-1, 4, -1, 10));
-        EditText uriOrIp = pairingField("murb://... ou IP do PC", prefs.getString("host", ""));
-        EditText portField = pairingField("Porta", String.valueOf(prefs.getInt("port", 8089)));
+        panel.addView(gamingAction("LER QR CODE", false, v -> {
+            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            launchQrScanner(REQUEST_QR_MURB, "murb");
+        }), margins(-1, 4, -1, 10, 44));
+        panel.addView(text("Ou cole `murb://...` / informe IP, porta e token exibidos no PC:",
+                11, Color.rgb(173, 180, 190), false), margins(-1, 0, -1, 8));
+
+        EditText uriOrIp = pairingField("murb://... ou IP do PC", saved.host);
+        EditText portField = pairingField("Porta", String.valueOf(saved.port > 0 ? saved.port : 8089));
         portField.setInputType(InputType.TYPE_CLASS_NUMBER);
-        EditText tokenField = pairingField("Token MURB", prefs.getString("token", ""));
-        EditText sysField = pairingField("Sistema (ds, 3ds, wiiu, gamepad)", prefs.getString("sys", "ds"));
+        EditText tokenField = pairingField("Token MURB", saved.token);
+        EditText sysField = pairingField("Sistema (ds, 3ds, wiiu, gamepad)", saved.system.isEmpty() ? "ds" : saved.system);
         panel.addView(uriOrIp, margins(-1, 0, -1, 8, 46));
         panel.addView(portField, margins(-1, 0, -1, 8, 46));
         panel.addView(tokenField, margins(-1, 0, -1, 8, 46));
@@ -1849,6 +2059,7 @@ public final class MainActivity extends Activity {
         scroll.addView(panel);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Gamepad MURB para PC")
                 .setView(scroll).setNegativeButton("Cancelar", null).setPositiveButton("Conectar", null).create();
+        dialogRef[0] = dialog;
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String raw = uriOrIp.getText().toString().trim();
             MurbRemoteClient.PairingTarget parsed = MurbRemoteClient.parseUri(raw);
@@ -1864,7 +2075,7 @@ public final class MainActivity extends Activity {
                 uriOrIp.setError("Informe link `murb://` ou IP e token válidos.");
                 return;
             }
-            prefs.edit().putString("host", host).putInt("port", port).putString("token", token).putString("sys", sys).apply();
+            murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, host, port, token, sys, "");
             dialog.dismiss();
             startActivity(MurbRemoteGamepadActivity.intent(this, host, port, token, sys));
         }));
@@ -1873,25 +2084,73 @@ public final class MainActivity extends Activity {
 
     private void showGamingRetroAccount() {
         LinearLayout panel = gamingDialogPanel();
-        boolean hasToken = !classicsRepository.raRuntimeToken().isEmpty();
-        TextView runtimeNote = text("A Web API Key consulta catálogo. Para desbloqueio em tempo real no BRUM Core, entre abaixo com a senha (apenas o token fica salvo no Android Keystore). Status: " + (hasToken ? "token ativo (Softcore)" : "não autenticado"), 9, MUTED, false);
+        boolean hasToken = classicsRepository.hasRaRuntimeToken();
+        boolean webApiOnly = classicsRepository.hasRaWebApiKeyOnly();
+
+        LinearLayout statusBox = column();
+        statusBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        if (hasToken) {
+            statusBox.setBackground(background(Color.rgb(20, 34, 24), 8, ACCENT, 1));
+            statusBox.addView(text("TOKEN DE RUNTIME ATIVO (SOFTCORE)", 10, ACCENT, true));
+            statusBox.addView(text("Popups no jogo e desbloqueio em tempo real no BRUM Core estão habilitados (token protegido no Android Keystore).",
+                    11, TEXT, false), margins(-1, 3, -1, 0));
+        } else if (webApiOnly) {
+            statusBox.setBackground(background(Color.rgb(42, 30, 16), 8, Color.rgb(255, 196, 102), 1));
+            statusBox.addView(text("SOMENTE WEB API KEY SALVA", 10, Color.rgb(255, 196, 102), true));
+            statusBox.addView(text("Popups no jogo desativados: apenas Web API Key salva. Entre com sua senha para ativar popups em tempo real.",
+                    11, TEXT, false), margins(-1, 3, -1, 0));
+        } else {
+            statusBox.setBackground(background(SURFACE, 8, LINE, 1));
+            statusBox.addView(text("CONTA NÃO AUTENTICADA", 10, MUTED, true));
+            statusBox.addView(text("Informe usuário e senha para gerar o token de runtime no Keystore e exibir popups de conquistas durante os jogos.",
+                    11, MUTED, false), margins(-1, 3, -1, 0));
+        }
+        panel.addView(statusBox, margins(-1, 0, -1, 10));
+
         EditText username = pairingField("Usuário RetroAchievements", classicsRepository.raUsername());
-        EditText key = pairingField("Web API Key", "");
+        EditText key = pairingField("Web API Key (opcional — consulta catálogo)", "");
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         EditText runtimePass = pairingField("Senha RetroAchievements (não salva)", "");
         runtimePass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         String storedKey = classicsRepository.raKey();
         if (!storedKey.isEmpty()) key.setHint("Nova Web API Key (opcional para a mesma conta)");
-        Button runtimeLogin = gamingAction(hasToken ? "Renovar token do runtime" : "Entrar para conquistas no jogo", false, v -> {});
-        panel.addView(runtimeNote, margins(-1, 0, -1, 10));
+        Button runtimeLogin = gamingAction(hasToken ? "Renovar token do runtime" : "Entrar para conquistas no jogo", !hasToken, v -> {});
         panel.addView(username, margins(-1, 0, -1, 8, 48));
         panel.addView(key, margins(-1, 0, -1, 8, 48));
         panel.addView(runtimePass, margins(-1, 0, -1, 10, 48));
-        panel.addView(runtimeLogin, new LinearLayout.LayoutParams(-1, dp(46)));
+        panel.addView(runtimeLogin, margins(-1, 0, -1, 8, 46));
+        AlertDialog[] dialogRef = new AlertDialog[1];
+        if (hasToken) {
+            panel.addView(gamingAction("Desconectar token do runtime", false, v -> {
+                try {
+                    classicsRepository.clearRetroAchievementsRuntimeToken();
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    Toast.makeText(this, "Token de runtime RetroAchievements removido.", Toast.LENGTH_SHORT).show();
+                    refreshCurrentScreen();
+                    showGamingRetroAccount();
+                } catch (Exception error) {
+                    Toast.makeText(this, error.getMessage() != null ? error.getMessage() : "Falha ao remover token do runtime.", Toast.LENGTH_LONG).show();
+                }
+            }), margins(-1, 0, -1, 8, 42));
+        }
+        panel.addView(gamingAction("Testar popup de conquista (design BRUM)", false, v -> {
+            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            if (achievementOverlay != null) {
+                achievementOverlay.enqueuePreview(new BrumAchievementOverlay.Payload(
+                        "preview-" + System.currentTimeMillis(),
+                        "preview-0",
+                        "Conquista de Demonstração",
+                        "Popup BRUMCLASSICS+ pronto para desbloqueios em tempo real.",
+                        10,
+                        ""
+                ));
+            }
+        }), margins(-1, 0, -1, 4, 42));
         ScrollView fields = new ScrollView(this);
         fields.addView(panel);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("RetroAchievements").setView(fields)
                 .setNegativeButton("Cancelar", null).setPositiveButton("Salvar", null).create();
+        dialogRef[0] = dialog;
         runtimeLogin.setOnClickListener(v -> {
             String account = username.getText().toString().trim();
             String password = runtimePass.getText().toString();
@@ -2090,90 +2349,14 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        if (verifiedGamingClassics == null && !classicsRepository.all().isEmpty()) {
-            verifyGamingLocalAvailability();
-        } else if (verifiedGamingClassics == null) {
-            verifiedGamingClassics = new ArrayList<>();
-        }
-        List<LocalClassic> localGames = verifiedGamingClassics != null
-                ? new ArrayList<>(verifiedGamingClassics)
-                : new ArrayList<>();
-        localGames.sort((left, right) -> left.title.compareToIgnoreCase(right.title));
-        java.util.Set<String> matchedPcIds = new java.util.HashSet<>();
-        for (LocalClassic local : localGames) {
-            if (!local.launcherGameId.isEmpty()) matchedPcIds.add(local.launcherGameId);
-            Game linked = launcherGameFor(local);
-            if (linked != null) matchedPcIds.add(linked.id);
-        }
-        java.util.Set<String> seenPcKeys = new java.util.HashSet<>();
-        List<Game> installedGames = new ArrayList<>();
-        for (Game game : games) {
-            if (!GamingModeRules.includes(game) || matchedPcIds.contains(game.id)) continue;
-            boolean duplicatedByLocal = false;
-            for (LocalClassic local : localGames) {
-                if (ClassicsRules.sameClassicGame(local.title, local.systemId, game.title, game.platform)) {
-                    duplicatedByLocal = true;
-                    break;
-                }
-            }
-            if (duplicatedByLocal) continue;
-            String pcTitleKey = ClassicsRules.normalizedTitle(game.title);
-            if (!pcTitleKey.isEmpty() && !seenPcKeys.add(pcTitleKey + "|" + ClassicsRules.normalizedPlatform(game.platform))) {
-                continue;
-            }
-            installedGames.add(game);
-        }
-        installedGames.sort((left, right) -> left.title.compareToIgnoreCase(right.title));
+        GamingCatalogData catalogData = buildGamingCatalogData(false);
+        List<GamingModeCatalog.Descriptor> allDescriptors = catalogData.descriptors;
+        GamingModeCatalog.Favorites favorites = loadGamingFavorites();
 
-        ClassicDriveCloudRules.ScanCheckpoint driveCp = driveCloudService.getCheckpoint();
-        List<ClassicDriveCloudRules.CloudGameEntry> cloudOnlyGames = new ArrayList<>();
-        java.util.Map<String, ClassicDriveCloudRules.CloudGameEntry> driveByPcId = new java.util.HashMap<>();
-        java.util.Map<String, Game> matchedPcByDriveId = new java.util.HashMap<>();
-        for (ClassicDriveCloudRules.CloudGameEntry entry : driveCp.sortedItems()) {
-            if (ClassicDriveCloudRules.isAvailabilityPlayableLocally(entry.downloadedLocalPath)) continue;
-            if (classicsRepository.find("drive:" + entry.id) != null) continue;
-            boolean duplicatedByLocal = false;
-            for (LocalClassic local : localGames) {
-                if (("drive:" + entry.id).equals(local.id)
-                        || ClassicsRules.sameClassicGame(local.title, local.systemId, entry.title, entry.systemHint)) {
-                    duplicatedByLocal = true;
-                    break;
-                }
-            }
-            if (duplicatedByLocal) continue;
-            Game matchedPc = null;
-            for (Game g : installedGames) {
-                if (ClassicsRules.sameClassicGame(entry.title, entry.systemHint, g.title, g.platform)) {
-                    matchedPc = g;
-                    if (!driveByPcId.containsKey(g.id)) driveByPcId.put(g.id, entry);
-                    break;
-                }
-            }
-            if (matchedPc != null && driveByPcId.get(matchedPc.id) == entry) continue;
-            if (matchedPc == null) {
-                for (Game g : games) {
-                    if (GamingModeRules.includes(g) && ClassicsRules.sameClassicGame(entry.title, entry.systemHint, g.title, g.platform)) {
-                        matchedPc = g;
-                        break;
-                    }
-                }
-            }
-            if (matchedPc != null) matchedPcByDriveId.put(entry.id, matchedPc);
-            cloudOnlyGames.add(entry);
-        }
-
-        if (!localGames.isEmpty() || !installedGames.isEmpty() || !cloudOnlyGames.isEmpty()) {
+        if (!allDescriptors.isEmpty()) {
             java.util.Map<String, Integer> consoleCounts = new java.util.LinkedHashMap<>();
-            for (LocalClassic local : localGames) {
-                String ck = GamingModeRules.canonicalConsoleKey(local.systemId);
-                consoleCounts.put(ck, (consoleCounts.containsKey(ck) ? consoleCounts.get(ck) : 0) + 1);
-            }
-            for (Game g : installedGames) {
-                String ck = GamingModeRules.canonicalConsoleKey(g.platform);
-                consoleCounts.put(ck, (consoleCounts.containsKey(ck) ? consoleCounts.get(ck) : 0) + 1);
-            }
-            for (ClassicDriveCloudRules.CloudGameEntry entry : cloudOnlyGames) {
-                String ck = GamingModeRules.canonicalConsoleKey(entry.systemHint);
+            for (GamingModeCatalog.Descriptor d : allDescriptors) {
+                String ck = (d.consoleKey == null || d.consoleKey.isEmpty()) ? "unidentified" : d.consoleKey;
                 consoleCounts.put(ck, (consoleCounts.containsKey(ck) ? consoleCounts.get(ck) : 0) + 1);
             }
             if (!"all".equals(gamingConsoleFilter) && !consoleCounts.containsKey(gamingConsoleFilter)) {
@@ -2218,28 +2401,17 @@ public final class MainActivity extends Activity {
             final Runnable[] renderCatalogHolder = new Runnable[1];
             renderCatalogHolder[0] = () -> {
                 gamingCatalogContainer.removeAllViews();
-                List<LocalClassic> filteredLocal = new ArrayList<>();
-                for (LocalClassic local : localGames) {
-                    if (GamingModeRules.matchesFilter(local.title, local.systemId, gamingSearchQuery, gamingConsoleFilter)) {
-                        filteredLocal.add(local);
-                    }
-                }
-                List<Game> filteredPc = new ArrayList<>();
-                for (Game game : installedGames) {
-                    if (GamingModeRules.matchesFilter(game.title, game.platform, gamingSearchQuery, gamingConsoleFilter)) {
-                        filteredPc.add(game);
-                    }
-                }
-                List<ClassicDriveCloudRules.CloudGameEntry> filteredCloud = new ArrayList<>();
-                for (ClassicDriveCloudRules.CloudGameEntry entry : cloudOnlyGames) {
-                    if (GamingModeRules.matchesFilter(entry.title, entry.systemHint, gamingSearchQuery, gamingConsoleFilter)) {
-                        filteredCloud.add(entry);
+                GamingModeCatalog.Favorites currentFavorites = loadGamingFavorites();
+                List<GamingModeCatalog.Descriptor> filteredDescriptors = new ArrayList<>();
+                for (GamingModeCatalog.Descriptor d : allDescriptors) {
+                    if (GamingModeRules.matchesFilter(d.title, d.consoleKey, gamingSearchQuery, gamingConsoleFilter)) {
+                        filteredDescriptors.add(d);
                     }
                 }
                 boolean hasFilter = !gamingSearchQuery.trim().isEmpty() || !"all".equals(gamingConsoleFilter);
                 clearBtn.setVisibility(hasFilter ? View.VISIBLE : View.GONE);
 
-                if (filteredLocal.isEmpty() && filteredPc.isEmpty() && filteredCloud.isEmpty()) {
+                if (filteredDescriptors.isEmpty()) {
                     LinearLayout empty = column();
                     empty.setPadding(dp(18), dp(20), dp(18), dp(20));
                     empty.setBackground(background(SURFACE, 10, LINE, 1));
@@ -2257,66 +2429,53 @@ public final class MainActivity extends Activity {
                     return;
                 }
 
-                LocalClassic recentLocal = null;
-                for (LocalClassic local : filteredLocal)
-                    if (local.lastPlayedAt > 0 && (recentLocal == null || local.lastPlayedAt > recentLocal.lastPlayedAt))
-                        recentLocal = local;
-                Game recentComputer = HomeLibrary.lastPlayed(filteredPc);
-                if (recentLocal != null || !filteredLocal.isEmpty()) {
-                    LocalClassic featured = recentLocal != null ? recentLocal : filteredLocal.get(0);
-                    Game linked = launcherGameFor(featured);
-                    Button open = gamingAction("Detalhes", true, v -> showGamingClassicGame(featured));
-                    gamingCatalogContainer.addView(gamingHero(featured.title, classicPlatform(featured), linked, featured,
-                            formatClassicTime(featured.creditedSeconds), null, open), margins(-1, 6, -1, 0));
-                } else if (recentComputer != null) {
-                    ClassicDriveCloudRules.CloudGameEntry linkedDrive = driveByPcId.get(recentComputer.id);
-                    Button open = linkedDrive != null
-                            ? gamingAction("↓ Baixar / Detalhes", true, v -> showGamingGame(recentComputer))
-                            : gamingAction("Detalhes", true, v -> showGamingGame(recentComputer));
-                    gamingCatalogContainer.addView(gamingHero(recentComputer.title, recentComputer.platform, recentComputer, null,
-                            recentComputer.playedLabel(), null, open), margins(-1, 6, -1, 0));
-                } else if (!filteredCloud.isEmpty()) {
-                    ClassicDriveCloudRules.CloudGameEntry featuredDrive = filteredCloud.get(0);
-                    Game matchedPc = matchedPcByDriveId.get(featuredDrive.id);
-                    boolean busy = isDriveDownloading(featuredDrive);
-                    Button open = gamingAction(busy ? "Baixando…" : "↓ Baixar do Drive", true, v -> {
-                        if (busy) {
-                            showGamingDriveGame(featuredDrive, matchedPc);
-                        } else {
-                            triggerGamingDriveDownload(featuredDrive, null, () -> showGamingMode(), null);
-                        }
-                    });
-                    String plat = featuredDrive.systemHint.isEmpty() ? "GOOGLE DRIVE" : featuredDrive.systemHint.toUpperCase(Locale.ROOT);
-                    gamingCatalogContainer.addView(gamingHero(featuredDrive.title, plat, matchedPc, null,
-                            "Na nuvem (Google Drive)", null, open), margins(-1, 6, -1, 0));
-                }
-
-                if (!filteredLocal.isEmpty()) {
-                    gamingCatalogContainer.addView(sectionHeading("NO CELULAR", filteredLocal.size() + " JOGOS", null), margins(-1, 20, -1, 10));
-                    HorizontalScrollView localScroll = new HorizontalScrollView(this); localScroll.setHorizontalScrollBarEnabled(false);
-                    LinearLayout localShelf = row();
-                    for (LocalClassic game : filteredLocal) localShelf.addView(gamingClassicCard(game), margins(138, 0, 12, 0));
-                    localScroll.addView(localShelf); gamingCatalogContainer.addView(localScroll);
-                }
-
-                if (!filteredCloud.isEmpty()) {
-                    gamingCatalogContainer.addView(sectionHeading("NA NUVEM · GOOGLE DRIVE", filteredCloud.size() + " JOGOS", null),
-                            margins(-1, filteredLocal.isEmpty() ? 20 : 24, -1, 10));
-                    HorizontalScrollView cloudScroll = new HorizontalScrollView(this); cloudScroll.setHorizontalScrollBarEnabled(false);
-                    LinearLayout cloudShelf = row();
-                    for (ClassicDriveCloudRules.CloudGameEntry item : filteredCloud) {
-                        cloudShelf.addView(gamingDriveCard(item, matchedPcByDriveId.get(item.id)), margins(138, 0, 12, 0));
+                if ("recent".equals(gamingSection)) {
+                    List<GamingModeCatalog.Descriptor> recentList = GamingModeCatalog.recent(filteredDescriptors, currentFavorites.keys, 24);
+                    if (recentList.isEmpty()) {
+                        LinearLayout emptyRecent = column();
+                        emptyRecent.setPadding(dp(18), dp(22), dp(18), dp(22));
+                        emptyRecent.setBackground(background(SURFACE, 12, LINE, 1));
+                        emptyRecent.addView(text("NENHUM FAVORITO OU JOGO RECENTE", 13, TEXT, true));
+                        emptyRecent.addView(text("Favorite jogos na estrela ★ ou abra qualquer título em Biblioteca para que ele apareça aqui.",
+                                11, MUTED, false), margins(-1, 6, -1, 12));
+                        emptyRecent.addView(gamingAction("Explorar Biblioteca", true, v -> {
+                            gamingSection = "library";
+                            showGamingMode();
+                        }), new LinearLayout.LayoutParams(-2, dp(44)));
+                        gamingCatalogContainer.addView(emptyRecent, margins(-1, 14, -1, 0));
+                        return;
                     }
-                    cloudScroll.addView(cloudShelf); gamingCatalogContainer.addView(cloudScroll);
-                }
 
-                if (!filteredPc.isEmpty()) {
-                    gamingCatalogContainer.addView(sectionHeading("CLASSICS NO COMPUTADOR", filteredPc.size() + " JOGOS", null),
-                            margins(-1, (filteredLocal.isEmpty() && filteredCloud.isEmpty()) ? 20 : 24, -1, 10));
-                    HorizontalScrollView pcScroll = new HorizontalScrollView(this); pcScroll.setHorizontalScrollBarEnabled(false);
-                    LinearLayout pcShelf = row();
-                    for (Game game : filteredPc) pcShelf.addView(gamingGameCard(game, driveByPcId.get(game.id)), margins(138, 0, 12, 0));
-                    pcScroll.addView(pcShelf); gamingCatalogContainer.addView(pcScroll);
+                    GamingModeCatalog.Descriptor heroDesc = recentList.get(0);
+                    LocalClassic heroLocal = primaryLocal(heroDesc, catalogData);
+                    Game heroPc = primaryPc(heroDesc, catalogData);
+                    ClassicDriveCloudRules.CloudGameEntry heroDrive = primaryDrive(heroDesc, catalogData);
+                    String heroSub = heroLocal != null
+                            ? formatClassicTime(heroLocal.creditedSeconds)
+                            : (heroPc != null ? heroPc.playedLabel() : "Na nuvem (Google Drive)");
+                    Button heroCta = gamingAction(heroLocal == null && heroDrive != null && isDriveDownloading(heroDrive)
+                            ? "Baixando…" : (heroLocal == null && heroDrive != null ? "↓ Baixar / Detalhes" : "Detalhes"),
+                            true, v -> openGamingDescriptor(heroDesc, catalogData));
+                    gamingCatalogContainer.addView(gamingHero(
+                            heroDesc.title,
+                            gamingConsoleLabel(heroDesc.consoleKey),
+                            heroPc,
+                            heroLocal,
+                            heroSub,
+                            null,
+                            heroCta
+                    ), margins(-1, 6, -1, 0));
+
+                    gamingCatalogContainer.addView(
+                            sectionHeading("FAVORITOS E JOGADOS RECENTEMENTE", recentList.size() + " JOGOS", null),
+                            margins(-1, 20, -1, 10));
+                    renderDescriptorGrid(gamingCatalogContainer, recentList, catalogData, currentFavorites, renderCatalogHolder[0]);
+                } else {
+                    List<GamingModeCatalog.Descriptor> libraryList = GamingModeCatalog.library(filteredDescriptors);
+                    gamingCatalogContainer.addView(
+                            sectionHeading("CATÁLOGO COMPLETO", libraryList.size() + " JOGOS", null),
+                            margins(-1, 14, -1, 10));
+                    renderDescriptorGrid(gamingCatalogContainer, libraryList, catalogData, currentFavorites, renderCatalogHolder[0]);
                 }
             };
 
@@ -2368,7 +2527,7 @@ public final class MainActivity extends Activity {
             renderCatalogHolder[0].run();
         }
 
-        if (localGames.isEmpty() && installedGames.isEmpty() && cloudOnlyGames.isEmpty()) {
+        if (allDescriptors.isEmpty()) {
             LinearLayout empty = column(); empty.setPadding(dp(20), dp(24), dp(20), dp(24)); empty.setBackground(background(SURFACE, 8, LINE, 1));
             empty.addView(text(verifyingGamingClassics ? "VERIFICANDO JOGOS..." : "NENHUM JOGO PRONTO", 13, TEXT, true));
             empty.addView(text(verifyingGamingClassics
@@ -2378,6 +2537,242 @@ public final class MainActivity extends Activity {
         }
         page.addView(space(22));
         setScreen("gaming", scroll);
+    }
+
+    private static final class GamingCatalogData {
+        final List<GamingModeCatalog.Descriptor> descriptors;
+        final Map<String, GamingModeCatalog.Descriptor> byKey = new LinkedHashMap<>();
+        final Map<String, LocalClassic> localById = new HashMap<>();
+        final Map<String, Game> pcById = new HashMap<>();
+        final Map<String, ClassicDriveCloudRules.CloudGameEntry> driveById = new HashMap<>();
+
+        GamingCatalogData(List<GamingModeCatalog.Descriptor> descriptors) {
+            this.descriptors = descriptors;
+            if (descriptors != null) {
+                for (GamingModeCatalog.Descriptor d : descriptors) byKey.put(d.key, d);
+            }
+        }
+    }
+
+    private GamingCatalogData buildGamingCatalogData(boolean includeFallbackLocal) {
+        if (verifiedGamingClassics == null && !classicsRepository.all().isEmpty()) {
+            verifyGamingLocalAvailability();
+        } else if (verifiedGamingClassics == null) {
+            verifiedGamingClassics = new ArrayList<>();
+        }
+        List<LocalClassic> localGames = verifiedGamingClassics != null && !verifiedGamingClassics.isEmpty()
+                ? new ArrayList<>(verifiedGamingClassics)
+                : (includeFallbackLocal ? new ArrayList<>(classicsRepository.all()) : new ArrayList<>());
+
+        List<Game> installedGames = new ArrayList<>();
+        for (Game g : games) {
+            if (GamingModeRules.includes(g)) installedGames.add(g);
+        }
+
+        ClassicDriveCloudRules.ScanCheckpoint driveCp = driveCloudService.getCheckpoint();
+        List<ClassicDriveCloudRules.CloudGameEntry> cloudOnlyGames = new ArrayList<>();
+        for (ClassicDriveCloudRules.CloudGameEntry entry : driveCp.sortedItems()) {
+            if (ClassicDriveCloudRules.isAvailabilityPlayableLocally(entry.downloadedLocalPath)) continue;
+            if (classicsRepository.find("drive:" + entry.id) != null) continue;
+            cloudOnlyGames.add(entry);
+        }
+
+        List<GamingModeCatalog.Source> sources = new ArrayList<>(localGames.size() + installedGames.size() + cloudOnlyGames.size());
+        Map<String, LocalClassic> localMap = new HashMap<>();
+        for (LocalClassic local : localGames) {
+            localMap.put(local.id, local);
+            sources.add(new GamingModeCatalog.Source(
+                    "local", local.id, local.title, local.systemId,
+                    local.filename, local.relativePath, local.lastPlayedAt, local.fileSize));
+        }
+        Map<String, Game> pcMap = new HashMap<>();
+        for (Game game : installedGames) {
+            pcMap.put(game.id, game);
+            sources.add(new GamingModeCatalog.Source(
+                    "pc", game.id, game.title, game.platform,
+                    "", "", MobileUiRules.parseIsoTimestampMs(game.lastPlayedAt), 0L));
+        }
+        Map<String, ClassicDriveCloudRules.CloudGameEntry> driveMap = new HashMap<>();
+        for (ClassicDriveCloudRules.CloudGameEntry entry : cloudOnlyGames) {
+            driveMap.put(entry.id, entry);
+            sources.add(new GamingModeCatalog.Source(
+                    "drive", entry.id, entry.title, entry.systemHint,
+                    entry.name, entry.parentRelativePath, 0L, entry.sizeBytes));
+        }
+        List<GamingModeCatalog.Descriptor> descriptors = GamingModeCatalog.build(sources);
+        GamingCatalogData data = new GamingCatalogData(descriptors);
+        data.localById.putAll(localMap);
+        data.pcById.putAll(pcMap);
+        data.driveById.putAll(driveMap);
+        return data;
+    }
+
+    private GamingModeCatalog.Descriptor findDescriptorByKey(GamingCatalogData data, String key) {
+        if (data == null || key == null || key.isEmpty()) return null;
+        for (GamingModeCatalog.Descriptor d : data.descriptors) {
+            if (key.equals(d.key)) return d;
+        }
+        return null;
+    }
+
+    private LocalClassic primaryLocal(GamingModeCatalog.Descriptor d, GamingCatalogData data) {
+        if (d == null || d.local.isEmpty()) return null;
+        return data.localById.get(d.local.get(0).id);
+    }
+
+    private Game primaryPc(GamingModeCatalog.Descriptor d, GamingCatalogData data) {
+        if (d == null) return null;
+        if (!d.pc.isEmpty()) {
+            Game g = data.pcById.get(d.pc.get(0).id);
+            if (g != null) return g;
+        }
+        LocalClassic local = primaryLocal(d, data);
+        return local != null ? launcherGameFor(local) : null;
+    }
+
+    private ClassicDriveCloudRules.CloudGameEntry primaryDrive(GamingModeCatalog.Descriptor d, GamingCatalogData data) {
+        if (d == null || d.drive.isEmpty()) return null;
+        return data.driveById.get(d.drive.get(0).id);
+    }
+
+    private String gamingConsoleLabel(String consoleKey) {
+        if (consoleKey == null || consoleKey.isEmpty() || "unidentified".equals(consoleKey)) return "CLASSICS";
+        return GamingModeRules.consoleDisplayName(consoleKey).toUpperCase(Locale.ROOT);
+    }
+
+    private int gamingGridColumns() {
+        int sw = getResources().getConfiguration().screenWidthDp;
+        if (sw >= 840) return 4;
+        if (sw >= 600) return 3;
+        return 2;
+    }
+
+    private void renderDescriptorGrid(LinearLayout container,
+                                      List<GamingModeCatalog.Descriptor> items,
+                                      GamingCatalogData data,
+                                      GamingModeCatalog.Favorites favorites,
+                                      Runnable onStarChanged) {
+        int cols = gamingGridColumns();
+        int rowCount = (items.size() + cols - 1) / cols;
+        for (int r = 0; r < rowCount; r++) {
+            LinearLayout rowLayout = row();
+            rowLayout.setBaselineAligned(false);
+            for (int c = 0; c < cols; c++) {
+                int idx = r * cols + c;
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (c < cols - 1) lp.rightMargin = dp(10);
+                if (idx < items.size()) {
+                    rowLayout.addView(gamingDescriptorCard(items.get(idx), data, favorites, onStarChanged), lp);
+                } else {
+                    rowLayout.addView(new Space(this), lp);
+                }
+            }
+            container.addView(rowLayout, margins(-1, 0, -1, 14));
+        }
+    }
+
+    private View gamingDescriptorCard(GamingModeCatalog.Descriptor d,
+                                        GamingCatalogData data,
+                                        GamingModeCatalog.Favorites favorites,
+                                        Runnable onStarChanged) {
+        LinearLayout card = column();
+        FrameLayout media = new FrameLayout(this);
+        Game pcGame = primaryPc(d, data);
+        LocalClassic localGame = primaryLocal(d, data);
+        ClassicDriveCloudRules.CloudGameEntry driveEntry = primaryDrive(d, data);
+        int mediaH = 186;
+        if (pcGame != null) {
+            media.addView(cover(pcGame, -1, mediaH), new FrameLayout.LayoutParams(-1, dp(mediaH)));
+        } else if (localGame != null) {
+            media.addView(localClassicArtwork(localGame, mediaH), new FrameLayout.LayoutParams(-1, dp(mediaH)));
+        } else {
+            FrameLayout placeholder = new FrameLayout(this);
+            placeholder.setBackground(background(Color.rgb(18, 28, 38), 5, Color.argb(95, 56, 189, 248), 1));
+            TextView fallback = text(d.title, 14, TEXT, true);
+            fallback.setGravity(Gravity.CENTER);
+            fallback.setPadding(dp(10), dp(10), dp(10), dp(10));
+            placeholder.addView(fallback, new FrameLayout.LayoutParams(-1, -1));
+            media.addView(placeholder, new FrameLayout.LayoutParams(-1, dp(mediaH)));
+        }
+
+        if (d.multiDisc && d.discs.size() > 1) {
+            TextView discBadge = text(d.discs.size() + " DISCOS", 8, BG, true);
+            discBadge.setBackground(background(ACCENT, 8, Color.TRANSPARENT, 0));
+            discBadge.setPadding(dp(6), dp(3), dp(6), dp(3));
+            FrameLayout.LayoutParams discLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+            discLp.leftMargin = dp(6);
+            discLp.topMargin = dp(6);
+            media.addView(discBadge, discLp);
+        }
+
+        boolean fav = GamingModeCatalog.isFavorite(d, favorites.keys);
+        Button starBtn = button(fav ? "★" : "☆");
+        starBtn.setTextSize(15);
+        starBtn.setTextColor(fav ? ACCENT : TEXT);
+        starBtn.setPadding(0, 0, 0, 0);
+        starBtn.setBackground(background(Color.argb(175, 9, 10, 12), 14,
+                fav ? ACCENT : Color.argb(90, 255, 255, 255), 1));
+        starBtn.setContentDescription(fav ? "Remover dos favoritos" : "Adicionar aos favoritos");
+        starBtn.setOnClickListener(v -> {
+            toggleGamingDescriptorFavorite(d.key);
+            if (onStarChanged != null) onStarChanged.run();
+        });
+        FrameLayout.LayoutParams starLp = new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP | Gravity.END);
+        starLp.rightMargin = dp(6);
+        starLp.topMargin = dp(6);
+        media.addView(starBtn, starLp);
+
+        if (!d.playableLocally && driveEntry != null) {
+            FrameLayout.LayoutParams dlLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM | Gravity.END);
+            dlLp.rightMargin = dp(6);
+            dlLp.bottomMargin = dp(6);
+            media.addView(createDriveDownloadBadge(driveEntry, true), dlLp);
+        }
+
+        card.addView(media, new LinearLayout.LayoutParams(-1, dp(mediaH)));
+        card.addView(text(gamingConsoleLabel(d.consoleKey), 7, Color.rgb(173, 180, 190), true), margins(-1, 7, -1, 2));
+        TextView titleView = text(d.title, 11, TEXT, true);
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(titleView);
+
+        boolean hasDrive = driveEntry != null;
+        boolean driveBusy = hasDrive && isDriveDownloading(driveEntry);
+        GamingModeRules.AvailabilityState availability = GamingModeRules.resolveAvailability(
+                !d.local.isEmpty() || hasDrive, d.playableLocally, hasDrive, driveBusy, true);
+        String statusText;
+        int statusColor;
+        if (availability == GamingModeRules.AvailabilityState.AVAILABLE) {
+            statusText = GamingModeRules.LABEL_AVAILABLE + (hasDrive && d.multiDisc ? " · Drive" : "");
+            statusColor = ACCENT;
+        } else if (availability == GamingModeRules.AvailabilityState.DOWNLOADING) {
+            Integer pct = driveEntry != null ? driveDownloadPercentById.get(driveEntry.id) : null;
+            statusText = pct != null ? "Baixando " + pct + "%" : GamingModeRules.LABEL_DOWNLOADING;
+            statusColor = Color.rgb(251, 146, 60);
+        } else if (availability == GamingModeRules.AvailabilityState.IN_CLOUD) {
+            statusText = GamingModeRules.LABEL_IN_CLOUD;
+            statusColor = Color.rgb(56, 189, 248);
+        } else {
+            statusText = GamingModeRules.LABEL_ON_COMPUTER;
+            statusColor = MUTED;
+        }
+        card.addView(text(statusText, 9, statusColor, true), margins(-1, 3, -1, 0));
+        card.setOnClickListener(v -> openGamingDescriptor(d, data));
+        card.setFocusable(true);
+        return card;
+    }
+
+    private void openGamingDescriptor(GamingModeCatalog.Descriptor d, GamingCatalogData data) {
+        if (d == null) { showGamingMode(); return; }
+        if (!d.local.isEmpty() || !d.drive.isEmpty()) {
+            selectedGamingDiscIndex = 0;
+            gamingAutoIdStatus = "";
+            showGamingUnifiedGame(d, data);
+            return;
+        }
+        Game pc = primaryPc(d, data);
+        if (pc != null) showGamingGame(pc);
+        else showGamingMode();
     }
 
     private Button gamingSectionTab(String label, String sectionKey) {
@@ -2481,7 +2876,8 @@ public final class MainActivity extends Activity {
     }
 
     private void renderGamingExtensionsSection(LinearLayout page) {
-        com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedView view = pokedexStore.projectView(pokedexScope);
+        pokedexScope = "all";
+        com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedView view = pokedexStore.projectView("all");
         boolean enabled = pokedexStore.isExtensionEnabled();
         float density = getResources().getDisplayMetrics().density;
         int shinyGold = com.brumclassics.mobile.extensions.KantoPokedexUiHelper.SHINY_GOLD;
@@ -2519,6 +2915,13 @@ public final class MainActivity extends Activity {
         actionsRow.setGravity(Gravity.CENTER_VERTICAL);
         if (enabled) {
             Button toggleDevice = gamingAction(pokedexDeviceOpen ? "FECHAR POKÉDEX" : "ABRIR POKÉDEX", true, v -> {
+                if (!pokedexDeviceOpen) {
+                    if (Build.VERSION.SDK_INT >= 30) v.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
+                    else v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    animatePokedexOpen = animationsEnabled();
+                } else {
+                    animatePokedexOpen = false;
+                }
                 pokedexDeviceOpen = !pokedexDeviceOpen;
                 showGamingMode();
             });
@@ -2569,7 +2972,8 @@ public final class MainActivity extends Activity {
             closedShell.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoRedBody(dp(18), dp(2)));
 
             closedShell.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoOpticalBlueLens(this, 48, density), margins(-2, 0, 12, 0));
-            closedShell.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoStatusLeds(this, 8, density), margins(-2, 0, 12, 0));
+            LinearLayout closedLeds = com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoStatusLeds(this, 8, density);
+            closedShell.addView(closedLeds, margins(-2, 0, 12, 0));
             closedShell.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoLatchTriangle(this, density), margins(-2, 0, 10, 0));
 
             View closedHinge = new View(this);
@@ -2592,16 +2996,35 @@ public final class MainActivity extends Activity {
             openCta.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoIvoryButtonBg(false, dp(9), dp(1)));
             closedShell.addView(openCta, new LinearLayout.LayoutParams(-2, dp(44)));
 
-            View.OnClickListener openAction = v -> closedShell.animate()
-                    .scaleX(1.04f)
-                    .scaleY(0.92f)
-                    .alpha(0f)
-                    .setDuration(220)
-                    .withEndAction(() -> {
-                        pokedexDeviceOpen = true;
-                        showGamingMode();
-                    })
-                    .start();
+            View.OnClickListener openAction = v -> {
+                if (Build.VERSION.SDK_INT >= 30) v.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
+                else v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                if (!animationsEnabled()) {
+                    pokedexDeviceOpen = true;
+                    animatePokedexOpen = false;
+                    showGamingMode();
+                    return;
+                }
+                for (int i = 0; i < closedLeds.getChildCount(); i++) {
+                    View led = closedLeds.getChildAt(i);
+                    led.animate().scaleX(1.38f).scaleY(1.38f).setStartDelay(i * 60L).setDuration(90L)
+                            .withEndAction(() -> led.animate().scaleX(1f).scaleY(1f).setDuration(100L).start()).start();
+                }
+                closedShell.setCameraDistance(8000f * density);
+                closedShell.setPivotX(0f);
+                closedShell.animate()
+                        .rotationY(-18f)
+                        .scaleX(1.03f)
+                        .alpha(0f)
+                        .setStartDelay(90L)
+                        .setDuration(220L)
+                        .withEndAction(() -> {
+                            pokedexDeviceOpen = true;
+                            animatePokedexOpen = true;
+                            showGamingMode();
+                        })
+                        .start();
+            };
             closedShell.setOnClickListener(openAction);
             openCta.setOnClickListener(openAction);
             page.addView(closedShell, margins(-1, 14, -1, 0));
@@ -2656,7 +3079,8 @@ public final class MainActivity extends Activity {
         leftStepHead.setGravity(Gravity.CENTER_VERTICAL);
         leftStepHead.setPadding(dp(2), 0, dp(2), dp(8));
         leftStepHead.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoOpticalBlueLens(this, 34, density), margins(-2, 0, 10, 0));
-        leftStepHead.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoStatusLeds(this, 8, density), margins(-2, 0, 8, 0));
+        LinearLayout openLeds = com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoStatusLeds(this, 8, density);
+        leftStepHead.addView(openLeds, margins(-2, 0, 8, 0));
         leftStepHead.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1));
         Button foldTopBtn = button("TAMPA ✕");
         foldTopBtn.setTextSize(10);
@@ -2991,37 +3415,6 @@ public final class MainActivity extends Activity {
         rightDarkLcd.setPadding(dp(9), dp(9), dp(9), dp(9));
         rightDarkLcd.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoDarkLcdPanel(dp(10), dp(2)));
 
-        // Region chips bar inside the dark electronic screen
-        android.widget.HorizontalScrollView scopeScroll = new android.widget.HorizontalScrollView(this);
-        scopeScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout scopeRow = row();
-        java.util.List<String[]> scopeOpts = new java.util.ArrayList<>();
-        scopeOpts.add(new String[]{"all", "Todas"});
-        for (int i = 0; i < com.brumclassics.mobile.extensions.PokedexUniversalEngine.CATALOG_GENERATIONS.size(); i++) {
-            int generation = com.brumclassics.mobile.extensions.PokedexUniversalEngine.CATALOG_GENERATIONS.get(i);
-            scopeOpts.add(new String[]{"gen" + generation, com.brumclassics.mobile.extensions.PokedexUniversalEngine.CATALOG_REGION_NAMES.get(i)});
-        }
-        for (String[] opt : scopeOpts) {
-            boolean active = opt[0].equals(pokedexScope);
-            Button chip = button(opt[1].toUpperCase(Locale.ROOT));
-            chip.setTextSize(9);
-            chip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            chip.setTextColor(active ? Color.WHITE : Color.rgb(136, 181, 166));
-            chip.setPadding(dp(8), dp(4), dp(8), dp(4));
-            chip.setBackground(background(
-                    active ? Color.rgb(23, 51, 45) : Color.argb(90, 0, 0, 0),
-                    5,
-                    active ? Color.rgb(56, 189, 248) : Color.rgb(36, 54, 58),
-                    1));
-            chip.setOnClickListener(v -> {
-                pokedexScope = opt[0];
-                showGamingMode();
-            });
-            scopeRow.addView(chip, margins(-2, 0, 5, 0, 30));
-        }
-        scopeScroll.addView(scopeRow);
-        rightDarkLcd.addView(scopeScroll, margins(-1, 0, -1, 6));
-
         LinearLayout searchRow = row();
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
         EditText searchInput = pairingField("Buscar por #025 ou espécie capturada…", pokedexSearchQuery);
@@ -3216,16 +3609,42 @@ public final class MainActivity extends Activity {
             splitContainer.addView(rightKantoHalf, new LinearLayout.LayoutParams(-1, -2));
         }
         page.addView(splitContainer, margins(-1, 14, -1, 0));
+        if (animatePokedexOpen) {
+            animatePokedexOpen = false;
+            if (animationsEnabled()) {
+                for (int i = 0; i < openLeds.getChildCount(); i++) {
+                    View led = openLeds.getChildAt(i);
+                    led.animate().scaleX(1.38f).scaleY(1.38f).setStartDelay(i * 65L).setDuration(95L)
+                            .withEndAction(() -> led.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()).start();
+                }
+                rightKantoHalf.setCameraDistance(8000f * density);
+                if (splitHorizontal) {
+                    rightKantoHalf.setPivotX(0f);
+                    rightKantoHalf.setRotationY(-78f);
+                } else {
+                    rightKantoHalf.setPivotY(0f);
+                    rightKantoHalf.setRotationX(-24f);
+                }
+                rightKantoHalf.setAlpha(0f);
+                rightKantoHalf.animate()
+                        .rotationY(0f)
+                        .rotationX(0f)
+                        .alpha(1f)
+                        .setDuration(320L)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .start();
+            }
+        }
     }
 
     private void renderMyBrumControlSection(LinearLayout page) {
-        android.content.SharedPreferences prefs = getSharedPreferences("brum_mybrumcontrol", MODE_PRIVATE);
-        String savedHost = prefs.getString("host", "");
-        int savedPort = prefs.getInt("port", 8089);
-        String savedToken = prefs.getString("token", "");
-        String savedSys = prefs.getString("system", "gamepad");
-        String savedPcName = prefs.getString("pcName", "");
-        boolean hasSavedTarget = !savedHost.isEmpty() && !savedToken.isEmpty() && savedPort > 0 && savedPort <= 65535;
+        MurbTokenStore.Target savedTarget = murbTokenStore.load(MurbTokenStore.NAMESPACE_MYBRUM);
+        String savedHost = savedTarget.host;
+        int savedPort = savedTarget.port;
+        String savedToken = savedTarget.token;
+        String savedSys = savedTarget.system.isEmpty() ? "gamepad" : savedTarget.system;
+        String savedPcName = savedTarget.pcName;
+        boolean hasSavedTarget = savedTarget.isComplete();
 
         LinearLayout headerCard = column();
         headerCard.setPadding(dp(16), dp(14), dp(16), dp(14));
@@ -3266,7 +3685,7 @@ public final class MainActivity extends Activity {
                     openMyBrumGamepad(new MurbRemoteProtocol.PairingPayload(savedHost, savedPort, savedToken, savedSys, "", savedPcName)));
             btnRow.addView(openPad, weightedMargins(0, 0, 6, 0));
             Button disconnectBtn = gamingAction("Encerrar conexão", false, v -> {
-                prefs.edit().clear().apply();
+                murbTokenStore.clear(MurbTokenStore.NAMESPACE_MYBRUM);
                 myBrumControlError = "";
                 myBrumControlStatus = "Sessão MYbrumCONTROL encerrada com segurança. PC principal intacto.";
                 showGamingMode();
@@ -3350,26 +3769,13 @@ public final class MainActivity extends Activity {
     }
 
     private void launchMyBrumQrIntentOrHint() {
-        Intent zxing = new Intent("com.google.zxing.client.android.SCAN");
-        zxing.putExtra("SCAN_MODE", "QR_CODE_MODE");
-        if (zxing.resolveActivity(getPackageManager()) != null) {
-            startActivityForResult(zxing, REQUEST_MYBRUM_QR_SCAN);
-            return;
-        }
-        myBrumControlError = "";
-        myBrumControlStatus = "Câmera autorizada! Aponte o leitor de QR Code nativo do celular para o QR do PC (abre murb:// direto no BRUMCLASSICS+) ou cole o código MBC-... abaixo.";
-        showGamingMode();
+        launchQrScanner(REQUEST_MYBRUM_QR_SCAN, "mybrum");
     }
 
     private void connectMyBrumControl(MurbRemoteProtocol.PairingPayload target) {
         if (target == null) return;
-        getSharedPreferences("brum_mybrumcontrol", MODE_PRIVATE).edit()
-                .putString("host", target.host)
-                .putInt("port", target.port)
-                .putString("token", target.token)
-                .putString("system", target.system)
-                .putString("pcName", target.pcName == null ? "" : target.pcName)
-                .apply();
+        murbTokenStore.save(MurbTokenStore.NAMESPACE_MYBRUM, target.host, target.port, target.token,
+                target.system, target.pcName == null ? "" : target.pcName);
         myBrumControlError = "";
         myBrumControlStatus = "Conectando ao controle virtual em " + target.host + ":" + target.port + "…";
         openMyBrumGamepad(target);
@@ -3472,7 +3878,7 @@ public final class MainActivity extends Activity {
         } else {
             Toast.makeText(this, "Baixando " + item.title + "…", Toast.LENGTH_SHORT).show();
         }
-        modelExecutor.execute(() -> {
+        driveDownloadExecutor.execute(() -> {
             try {
                 driveCloudService.downloadGameSync(item.id, (id, recv, total, st) -> {
                     int pct = total > 0 ? (int) Math.min(100L, (recv * 100L) / total) : -1;
@@ -3485,8 +3891,9 @@ public final class MainActivity extends Activity {
                         }
                     });
                 });
-                verifiedGamingClassics = null;
+                List<LocalClassic> nextVerified = classicsRepository.accessibleForGaming();
                 handler.post(() -> {
+                    verifiedGamingClassics = nextVerified;
                     activeDriveDownloadIds.remove(item.id);
                     driveDownloadPercentById.remove(item.id);
                     Toast.makeText(this, item.title + " pronto para jogar offline!", Toast.LENGTH_SHORT).show();
@@ -3671,75 +4078,452 @@ public final class MainActivity extends Activity {
     }
 
     private void showGamingClassicGame(LocalClassic game) {
+        if (game == null) { showGamingMode(); return; }
         currentClassicId = game.id;
+        GamingCatalogData data = buildGamingCatalogData(true);
+        for (GamingModeCatalog.Descriptor d : data.descriptors) {
+            for (GamingModeCatalog.Source src : d.local) {
+                if (game.id.equals(src.id)) {
+                    for (int i = 0; i < d.discs.size(); i++) {
+                        GamingModeCatalog.Disc disc = d.discs.get(i);
+                        if (disc.local != null && game.id.equals(disc.local.id)) {
+                            selectedGamingDiscIndex = i;
+                            break;
+                        }
+                    }
+                    showGamingUnifiedGame(d, data);
+                    return;
+                }
+            }
+        }
+        GamingModeCatalog.Source src = new GamingModeCatalog.Source(
+                "local", game.id, game.title, game.systemId,
+                game.filename, game.relativePath, game.lastPlayedAt, game.fileSize);
+        GamingModeCatalog.Disc disc = new GamingModeCatalog.Disc(0, src, null, null, "");
+        GamingModeCatalog.Descriptor fallback = new GamingModeCatalog.Descriptor(
+                "local:" + game.id,
+                game.title,
+                GamingModeRules.canonicalConsoleKey(game.systemId),
+                Collections.singletonList(src),
+                Collections.emptyList(),
+                Collections.emptyList(),
+                Collections.singletonList(disc),
+                game.lastPlayedAt,
+                true,
+                false);
+        data.localById.put(game.id, game);
+        data.byKey.put(fallback.key, fallback);
+        selectedGamingDiscIndex = 0;
+        showGamingUnifiedGame(fallback, data);
+    }
+
+    private void showGamingUnifiedGame(GamingModeCatalog.Descriptor descriptor, GamingCatalogData data) {
+        if (descriptor == null) { showGamingMode(); return; }
+        currentGamingDescriptorKey = descriptor.key;
+        int discCount = descriptor.discs.size();
+        if (discCount == 0 || selectedGamingDiscIndex < 0 || selectedGamingDiscIndex >= discCount) {
+            selectedGamingDiscIndex = 0;
+        }
+        GamingModeCatalog.Disc activeDisc = discCount > 0 ? descriptor.discs.get(selectedGamingDiscIndex) : null;
+        LocalClassic activeLocal = activeDisc != null
+                ? (activeDisc.local != null ? data.localById.get(activeDisc.local.id) : null)
+                : primaryLocal(descriptor, data);
+        ClassicDriveCloudRules.CloudGameEntry activeDrive = activeDisc != null
+                ? (activeDisc.drive != null ? data.driveById.get(activeDisc.drive.id) : null)
+                : primaryDrive(descriptor, data);
+        Game linked = (activeDisc != null && activeDisc.pc != null)
+                ? data.pcById.get(activeDisc.pc.id)
+                : primaryPc(descriptor, data);
+        if (linked == null && activeLocal != null) linked = launcherGameFor(activeLocal);
+        if (activeLocal != null) currentClassicId = activeLocal.id;
+        final Game linkedFinal = linked;
+
         ScrollView scroll = scroll();
         LinearLayout page = page();
         scroll.addView(page);
+        currentScreen = "gaming-unified-details";
         page.addView(gamingHeader(true));
-        Game linked = launcherGameFor(game);
-        List<LocalClassic.Achievement> earned = gamingRetroProgress(game);
-        String summary = earned.isEmpty() ? null : game.unlockedCount() + " de " + earned.size() + " conquistas";
-        Button play = gamingAction("Jogar", true, v -> launchLocalClassic(game));
-        page.addView(gamingHero(game.title, classicPlatform(game), linked, game,
-                formatClassicTime(game.creditedSeconds), summary, play), margins(-1, 10, -1, 0));
-        String pathHint = classicPathHint(game);
-        CoreRegistry.Descriptor core = CoreRegistry.integratedCore(game.systemId, pathHint);
-        boolean isPsp = isPspClassic(game);
-        TextView availability = text(GamingModeRules.LABEL_AVAILABLE, 10, ACCENT, true);
-        availability.setGravity(Gravity.CENTER);
-        page.addView(availability, margins(-1, 12, -1, 6));
-        page.addView(gamingActionTriplet(
-                "JOGAR",
-                v -> launchLocalClassic(game),
-                "GAMEPAD",
-                v -> launchGamepadOnPC(linked, game.filename, game.title, 1, "mobile1-pc2", 1, null),
-                "MULTIJOGADOR LOCAL",
-                v -> showLocalMultiplayerDialog(game.title, linked, game, game.filename, core != null)
-        ), margins(-1, 4, -1, 4));
-        if (core != null && !isPsp) {
-            TextView syncSaveStatus = text("", 12, Color.rgb(173, 180, 190), false);
-            syncSaveStatus.setVisibility(View.GONE);
-            Button syncSave = gamingAction("SINCRONIZAR SAVE COM PC", false, null);
-            syncSave.setEnabled("connected".equals(syncState));
-            syncSave.setAlpha(syncSave.isEnabled() ? 1f : .42f);
-            syncSave.setOnClickListener(v -> triggerManualSaveSync(game, linked, syncSave, syncSaveStatus, null));
-            page.addView(syncSave, margins(-1, 6, -1, 4, 44));
-            page.addView(syncSaveStatus, margins(-1, 0, -1, 6));
-        }
-        if (isPsp) {
-            Button pspSave = gamingAction("SAVE PSP · ENVIAR / RECEBER", false, null);
-            String pspSummary = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getString(pspAutoStatusKey(game.id, bridgeClient.serverFingerprint()),
-                    "Vincule a pasta uma vez. O Save Sync automático funciona ao abrir, encerrar e reconectar.");
-            if (!getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getBoolean("auto_save_sync", true))
-                pspSummary = "Save Sync automático desativado nas configurações. A transferência manual continua disponível.";
-            TextView pspStatus = text(pspSummary, 11, MUTED, false);
-            pspSave.setEnabled("connected".equals(syncState) && !pspSaveBusy);
-            pspSave.setOnClickListener(v -> openPspSaves(game, linked, pspSave, pspStatus));
-            page.addView(pspSave, margins(-1, 6, -1, 4, 44));
-            page.addView(pspStatus, margins(-1, 0, -1, 6));
-        }
-        String infoText = isPsp
-                ? "Disponível neste celular.\nSave PSP manual: associe uma pasta antes de enviar ou receber do PC.\nArquivo: " + game.filename
-                : "Disponível neste celular.\nArquivo: " + game.filename;
-        page.addView(noteCard("INFORMAÇÕES DO JOGO", infoText), margins(-1, 12, -1, 0));
-        String unavailable = game.raGameId <= 0 ? "Vincule o ID oficial do jogo para carregar as conquistas."
-                : classicsRepository.raUsername().isEmpty() || classicsRepository.raKey().isEmpty()
-                ? "Configure a conta RetroAchievements na engrenagem." : "Nenhuma conquista carregada. Use Atualizar para consultar o progresso.";
-        LinearLayout achievements = gamingAchievements("RetroAchievements", game.unlockedCount(), earned.size(),
-                unavailable, v -> syncClassic(game, true));
-        LinearLayout shelf = gamingBadgeShelf(achievements, earned.size());
-        for (int i = 0; i < Math.min(4, earned.size()); i++) {
-            LocalClassic.Achievement item = earned.get(i);
-            shelf.addView(gamingBadgeCard(item.title, item.unlocked, achievementBadge(item.unlocked, item.badgeUrl())),
-                    margins(166, 0, 10, 0));
-        }
-        Button details = gamingAction(earned.isEmpty() ? "Editar vínculo do jogo" : "Ver todas as conquistas", false, v -> {
-            if (earned.isEmpty()) editClassicLinks(game);
-            else showGamingClassicAchievements(game, earned);
+
+        String platLabel = activeLocal != null ? classicPlatform(activeLocal) : gamingConsoleLabel(descriptor.consoleKey);
+        String heroPlaytime = activeLocal != null
+                ? formatClassicTime(activeLocal.creditedSeconds)
+                : (linked != null ? linked.playedLabel() : "Na nuvem (Google Drive)");
+        List<LocalClassic.Achievement> earned = activeLocal != null ? gamingRetroProgress(activeLocal) : Collections.emptyList();
+        String summary = (activeLocal != null && !earned.isEmpty())
+                ? activeLocal.unlockedCount() + " de " + earned.size() + " conquistas"
+                : null;
+        Button heroCta = activeLocal != null
+                ? gamingAction("Jogar", true, v -> launchLocalClassic(activeLocal))
+                : null;
+        page.addView(gamingHero(descriptor.title, platLabel, linked, activeLocal, heroPlaytime, summary, heroCta),
+                margins(-1, 10, -1, 0));
+
+        GamingModeCatalog.Favorites favs = loadGamingFavorites();
+        boolean isFav = GamingModeCatalog.isFavorite(descriptor, favs.keys);
+        Button favToggle = gamingAction(isFav ? "★ Favorito no Gaming Mode" : "☆ Favoritar no Gaming Mode", false, v -> {
+            toggleGamingDescriptorFavorite(descriptor.key);
+            showGamingUnifiedGame(descriptor, data);
         });
-        achievements.addView(details, margins(-1, 10, -1, 0, 44));
-        page.addView(achievements, margins(-1, 16, -1, 16));
-        setScreen("gaming-classic-details", scroll);
+        page.addView(favToggle, margins(-1, 10, -1, 4, 42));
+
+        if (descriptor.multiDisc && discCount > 1) {
+            page.addView(sectionHeading("DISCOS DO JOGO", discCount + " DISCOS", null), margins(-1, 10, -1, 6));
+            HorizontalScrollView discScroll = new HorizontalScrollView(this);
+            discScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout discRow = row();
+            for (int i = 0; i < discCount; i++) {
+                final int discIdx = i;
+                GamingModeCatalog.Disc disc = descriptor.discs.get(i);
+                String discTitle = (disc.label != null && !disc.label.isEmpty())
+                        ? disc.label
+                        : "Disco " + (disc.number > 0 ? disc.number : (i + 1));
+                String discTag = disc.local != null ? "Local" : (disc.drive != null ? "Drive" : "PC");
+                Button discChip = gamingAction(discTitle + " · " + discTag, i == selectedGamingDiscIndex, v -> {
+                    selectedGamingDiscIndex = discIdx;
+                    gamingAutoIdStatus = "";
+                    showGamingUnifiedGame(descriptor, data);
+                });
+                discChip.setTextSize(11);
+                discChip.setPadding(dp(12), 0, dp(12), 0);
+                discRow.addView(discChip, margins(-2, 0, 8, 0, 38));
+            }
+            discScroll.addView(discRow);
+            page.addView(discScroll, margins(-1, 0, -1, 8));
+        }
+
+        if (activeLocal != null) {
+            final LocalClassic targetLocal = activeLocal;
+            String pathHint = classicPathHint(targetLocal);
+            CoreRegistry.Descriptor core = CoreRegistry.integratedCore(targetLocal.systemId, pathHint);
+            boolean isPsp = isPspClassic(targetLocal);
+            TextView availability = text(GamingModeRules.LABEL_AVAILABLE, 10, ACCENT, true);
+            availability.setGravity(Gravity.CENTER);
+            page.addView(availability, margins(-1, 10, -1, 6));
+            page.addView(gamingActionTriplet(
+                    "JOGAR",
+                    v -> launchLocalClassic(targetLocal),
+                    "GAMEPAD",
+                    v -> launchGamepadOnPC(linkedFinal, targetLocal.filename, targetLocal.title, 1, "mobile1-pc2", 1, null),
+                    "MULTIJOGADOR LOCAL",
+                    v -> showLocalMultiplayerDialog(targetLocal.title, linkedFinal, targetLocal, targetLocal.filename, core != null)
+            ), margins(-1, 4, -1, 4));
+            if (core != null && !isPsp) {
+                TextView syncSaveStatus = text("", 12, Color.rgb(173, 180, 190), false);
+                NativeAutoSaveQueue.Entry queuedEntry = nativeAutoSaveQueue != null && targetLocal.canonicalGameId != null
+                        ? nativeAutoSaveQueue.get(targetLocal.canonicalGameId) : null;
+                if (queuedEntry != null) {
+                    syncSaveStatus.setVisibility(View.VISIBLE);
+                    syncSaveStatus.setTextColor(queuedEntry.conflict ? Color.rgb(255, 196, 102) : MUTED);
+                    syncSaveStatus.setText(queuedEntry.conflict
+                            ? "Conflito na fila offline: " + queuedEntry.lastError
+                            : "Save .srm na fila para sincronizar ao reconectar.");
+                } else {
+                    syncSaveStatus.setVisibility(View.GONE);
+                }
+                Button syncSave = gamingAction("SINCRONIZAR SAVE COM PC", false, null);
+                syncSave.setEnabled("connected".equals(syncState));
+                syncSave.setAlpha(syncSave.isEnabled() ? 1f : .42f);
+                syncSave.setOnClickListener(v -> triggerManualSaveSync(targetLocal, linkedFinal, syncSave, syncSaveStatus, null));
+                page.addView(syncSave, margins(-1, 6, -1, 4, 44));
+                page.addView(syncSaveStatus, margins(-1, 0, -1, 6));
+            }
+            if (isPsp) {
+                Button pspSave = gamingAction("SAVE PSP · ENVIAR / RECEBER", false, null);
+                String pspSummary = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getString(pspAutoStatusKey(targetLocal.id, bridgeClient.serverFingerprint()),
+                        "Vincule a pasta uma vez. O Save Sync automático funciona ao abrir, encerrar e reconectar.");
+                if (!getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getBoolean("auto_save_sync", true))
+                    pspSummary = "Save Sync automático desativado nas configurações. A transferência manual continua disponível.";
+                TextView pspStatus = text(pspSummary, 11, MUTED, false);
+                pspSave.setEnabled("connected".equals(syncState) && !pspSaveBusy);
+                pspSave.setOnClickListener(v -> openPspSaves(targetLocal, linkedFinal, pspSave, pspStatus));
+                page.addView(pspSave, margins(-1, 6, -1, 4, 44));
+                page.addView(pspStatus, margins(-1, 0, -1, 6));
+
+                Button pspTexturesBtn = gamingAction("TEXTURAS HD · PSP", false, v -> openPspTexturesForClassic(targetLocal));
+                page.addView(pspTexturesBtn, margins(-1, 4, -1, 6, 44));
+            }
+            String infoText = isPsp
+                    ? "Disponível neste celular.\nSave PSP manual: associe uma pasta antes de enviar ou receber do PC.\nArquivo: " + targetLocal.filename
+                    : "Disponível neste celular.\nArquivo: " + targetLocal.filename;
+            page.addView(noteCard("INFORMAÇÕES DO JOGO", infoText), margins(-1, 10, -1, 0));
+
+            boolean hasCreds = classicsRepository.hasRaRuntimeToken()
+                    || (!classicsRepository.raUsername().isEmpty() && !classicsRepository.raKey().isEmpty());
+            String unavailable = targetLocal.raGameId <= 0
+                    ? "ID RetroAchievements ainda não identificado. Use Auto-ID abaixo para detectar pelo hash oficial da ROM."
+                    : (!hasCreds
+                    ? "Configure a conta RetroAchievements nas configurações para carregar as conquistas."
+                    : "Nenhuma conquista carregada. Use Atualizar para consultar o progresso.");
+            LinearLayout achievements = gamingAchievements("RetroAchievements", targetLocal.unlockedCount(), earned.size(),
+                    unavailable, v -> syncClassic(targetLocal, true));
+            LinearLayout shelf = gamingBadgeShelf(achievements, earned.size());
+            for (int i = 0; i < Math.min(4, earned.size()); i++) {
+                LocalClassic.Achievement item = earned.get(i);
+                shelf.addView(gamingBadgeCard(item.title, item.unlocked, achievementBadge(item.unlocked, item.badgeUrl())),
+                        margins(166, 0, 10, 0));
+            }
+            String autoIdInfo = !gamingAutoIdStatus.isEmpty()
+                    ? gamingAutoIdStatus
+                    : (targetLocal.raGameId > 0
+                    ? "RA ID #" + targetLocal.raGameId + (targetLocal.raAutoIdentified ? " · identificado automaticamente" : " · vinculado")
+                    : "Use o hash nativo BRUM Core para identificar automaticamente no RetroAchievements.");
+            TextView autoIdLabel = text(autoIdInfo, 10, targetLocal.raGameId > 0 ? ACCENT : MUTED, false);
+            achievements.addView(autoIdLabel, margins(-1, 10, -1, 6));
+            Button autoIdBtn = gamingAction(
+                    targetLocal.raGameId > 0 ? "Re-identificar RetroAchievements (Auto-ID)" : "Identificar automaticamente (RA)",
+                    targetLocal.raGameId <= 0, null);
+            autoIdBtn.setOnClickListener(v -> runGamingAutoIdentifyRa(targetLocal, autoIdBtn, autoIdLabel, descriptor));
+            achievements.addView(autoIdBtn, margins(-1, 0, -1, 8, 42));
+
+            Button details = gamingAction(earned.isEmpty() ? "Editar vínculo do jogo" : "Ver todas as conquistas", false, v -> {
+                if (earned.isEmpty()) editClassicLinks(targetLocal);
+                else showGamingClassicAchievements(targetLocal, earned);
+            });
+            achievements.addView(details, margins(-1, 2, -1, 0, 44));
+            page.addView(achievements, margins(-1, 16, -1, 16));
+        } else if (activeDrive != null) {
+            final ClassicDriveCloudRules.CloudGameEntry driveTarget = activeDrive;
+            TextView statusLabel = text(isDriveDownloading(driveTarget)
+                            ? "BAIXANDO DO GOOGLE DRIVE…"
+                            : "ESTE DISCO ESTÁ DISPONÍVEL NO GOOGLE DRIVE",
+                    10, isDriveDownloading(driveTarget) ? Color.rgb(251, 146, 60) : Color.rgb(56, 189, 248), true);
+            statusLabel.setGravity(Gravity.CENTER);
+            page.addView(statusLabel, margins(-1, 12, -1, 8));
+
+            LinearLayout actionBox = column();
+            page.addView(actionBox, margins(-1, 4, -1, 10));
+            Runnable[] rebuildDriveBox = new Runnable[1];
+            rebuildDriveBox[0] = () -> {
+                actionBox.removeAllViews();
+                LocalClassic downloaded = classicsRepository.find("drive:" + driveTarget.id);
+                if (downloaded != null && classicsRepository.isAccessible(downloaded)) {
+                    Button playBtn = primaryButton("▶ JOGAR AGORA");
+                    playBtn.setOnClickListener(v -> launchLocalClassic(downloaded));
+                    actionBox.addView(playBtn, new LinearLayout.LayoutParams(-1, dp(50)));
+                    return;
+                }
+                if (isDriveDownloading(driveTarget)) {
+                    Button cancelBtn = gamingAction("✕ CANCELAR DOWNLOAD", false, v -> {
+                        driveCloudService.cancelDownload(driveTarget.id);
+                        activeDriveDownloadIds.remove(driveTarget.id);
+                        driveDownloadPercentById.remove(driveTarget.id);
+                        statusLabel.setText("Download cancelado.");
+                        statusLabel.setTextColor(MUTED);
+                        rebuildDriveBox[0].run();
+                    });
+                    actionBox.addView(cancelBtn, new LinearLayout.LayoutParams(-1, dp(48)));
+                    return;
+                }
+                Button dlBtn = gamingAction("↓ BAIXAR DO GOOGLE DRIVE", true, v -> {
+                    triggerGamingDriveDownload(driveTarget, statusLabel, () -> {
+                        GamingCatalogData nextData = buildGamingCatalogData(true);
+                        GamingModeCatalog.Descriptor refreshedDesc = findDescriptorByKey(nextData, descriptor.key);
+                        if (refreshedDesc != null) showGamingUnifiedGame(refreshedDesc, nextData);
+                        else showGamingMode();
+                    }, () -> rebuildDriveBox[0].run());
+                    rebuildDriveBox[0].run();
+                });
+                actionBox.addView(dlBtn, new LinearLayout.LayoutParams(-1, dp(50)));
+            };
+            rebuildDriveBox[0].run();
+            String info = "Arquivo: " + driveTarget.name
+                    + (driveTarget.parentRelativePath.isEmpty() ? "" : "\nPasta no Drive: " + driveTarget.parentRelativePath)
+                    + (driveTarget.sizeBytes > 0 ? "\nTamanho: " + Formatter.formatFileSize(this, driveTarget.sizeBytes) : "");
+            page.addView(noteCard("INFORMAÇÕES DO DISCO · GOOGLE DRIVE", info), margins(-1, 10, -1, 20));
+        }
+
+        setScreen("gaming-unified-details", scroll);
+    }
+
+    private void runGamingAutoIdentifyRa(LocalClassic game, Button actionBtn, TextView statusLabel,
+                                         GamingModeCatalog.Descriptor descriptor) {
+        if (game == null) return;
+        actionBtn.setEnabled(false);
+        actionBtn.setText("IDENTIFICANDO HASH OFICIAL…");
+        statusLabel.setTextColor(Color.rgb(56, 189, 248));
+        statusLabel.setText("Calculando hash oficial RetroAchievements via BRUM Core…");
+        modelExecutor.execute(() -> {
+            try {
+                ClassicsRepository.AutoIdentifyResult result = classicsRepository.autoIdentifyRetroAchievementsBlocking(
+                        game,
+                        retroAchievements,
+                        (classic, systemId, localRomFile) -> BrumCoreBridge.hashRomForRetroAchievements(
+                                localRomFile.getAbsolutePath(),
+                                RetroAchievementsConsole.idForSystem(systemId)),
+                        true);
+                if (result.identified && result.gameId > 0) {
+                    String username = classicsRepository.raUsername();
+                    if (!username.isEmpty() && classicsRepository.hasRaRuntimeToken()) {
+                        try {
+                            RetroAchievementsClient.ProgressResult prog = retroAchievements.fetchProgressViaRuntimeBlocking(
+                                    result.gameId, username, classicsRepository.raRuntimeToken());
+                            classicsRepository.updateProgress(game.id, result.gameId, username, prog.title, prog.achievements);
+                        } catch (Exception ignored) {}
+                    } else if (!username.isEmpty() && !classicsRepository.raKey().isEmpty()) {
+                        try {
+                            RetroAchievementsClient.ProgressResult prog = retroAchievements.fetchProgressBlocking(
+                                    result.gameId, username, classicsRepository.raKey());
+                            classicsRepository.updateProgress(game.id, result.gameId, username, prog.title, prog.achievements);
+                        } catch (Exception ignored) {}
+                    }
+                    gamingAutoIdStatus = "Identificado automaticamente · RA ID #" + result.gameId;
+                } else {
+                    gamingAutoIdStatus = result.note.isEmpty() ? "Nenhuma correspondência encontrada no RetroAchievements." : result.note;
+                }
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if ("gaming-unified-details".equals(currentScreen) || "gaming-classic-details".equals(currentScreen)) {
+                        GamingCatalogData nextData = buildGamingCatalogData(true);
+                        GamingModeCatalog.Descriptor refreshed = findDescriptorByKey(nextData, descriptor != null ? descriptor.key : currentGamingDescriptorKey);
+                        if (refreshed != null) showGamingUnifiedGame(refreshed, nextData);
+                        else showGamingClassicGame(game);
+                    }
+                });
+            } catch (Exception error) {
+                String safeMsg = error.getMessage() == null ? "Falha ao calcular hash RetroAchievements." : error.getMessage();
+                gamingAutoIdStatus = safeMsg;
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    actionBtn.setEnabled(true);
+                    actionBtn.setText("Identificar automaticamente (RA)");
+                    statusLabel.setTextColor(Color.rgb(255, 118, 118));
+                    statusLabel.setText(safeMsg);
+                });
+            }
+        });
+    }
+
+    private void openPspTexturesForClassic(LocalClassic game) {
+        if (game == null) return;
+        Toast.makeText(this, "Lendo PARAM.SFO e pacote de texturas PSP…", Toast.LENGTH_SHORT).show();
+        modelExecutor.execute(() -> {
+            try {
+                File romFile = resolveLocalRomFile(game);
+                PspDiscIdentityReader.PspDiscIdentity identity = PspDiscIdentityReader.inspect(romFile);
+                PspTexturePackManager mgr = PspTexturePackManager.forAppFilesDir(getFilesDir());
+                PspTexturePackManager.StatusSnapshot status = identity != null
+                        ? mgr.statusForDiscId(identity.discId, identity.discVersion)
+                        : mgr.status(romFile);
+                handler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        showPspTexturesDialog(game, identity, status);
+                    }
+                });
+            } catch (Exception error) {
+                handler.post(() -> Toast.makeText(this,
+                        error.getMessage() != null ? error.getMessage() : "Não foi possível inspecionar a ISO/CSO do PSP.",
+                        Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void showPspTexturesDialog(LocalClassic game) {
+        openPspTexturesForClassic(game);
+    }
+
+    private void showPspTexturesDialog(LocalClassic game,
+                                       PspDiscIdentityReader.PspDiscIdentity identity,
+                                       PspTexturePackManager.StatusSnapshot status) {
+        LinearLayout panel = gamingDialogPanel();
+        PspTexturePackManager mgr = PspTexturePackManager.forAppFilesDir(getFilesDir());
+        String discId = (identity != null && !identity.discId.isEmpty()) ? identity.discId : status.discId;
+        String discVer = (identity != null && !identity.discVersion.isEmpty()) ? identity.discVersion : status.discVersion;
+        String discTitle = (identity != null && !identity.title.isEmpty()) ? identity.title : game.title;
+
+        LinearLayout idCard = column();
+        idCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        idCard.setBackground(background(SURFACE, 8, LINE, 1));
+        idCard.addView(text("DISC_ID: " + (discId.isEmpty() ? "NÃO DETECTADO" : discId)
+                + (discVer.isEmpty() ? "" : " · v" + discVer), 12, ACCENT, true));
+        idCard.addView(text(discTitle + (identity != null && !identity.format.isEmpty() ? " (" + identity.format.toUpperCase(Locale.ROOT) + ")" : ""),
+                12, TEXT, false), margins(-1, 3, -1, 0));
+        idCard.addView(text("Estado: " + status.label, 11,
+                status.active ? ACCENT : (status.installed ? Color.rgb(255, 196, 102) : MUTED), true), margins(-1, 4, -1, 0));
+        if (!status.incompatibleReason.isEmpty()) {
+            idCard.addView(text(status.incompatibleReason, 10, Color.rgb(255, 118, 118), false), margins(-1, 4, -1, 0));
+        }
+        panel.addView(idCard, margins(-1, 0, -1, 10));
+
+        if (status.catalogEntry != null) {
+            PspTexturePackManager.CatalogEntry cat = status.catalogEntry;
+            panel.addView(noteCard("CATÁLOGO VERIFICADO · " + cat.gameTitle,
+                    "Autor: " + cat.author + "\nLicença: " + cat.license
+                            + "\nFonte: " + cat.officialSource
+                            + (cat.notes.isEmpty() ? "" : "\n" + cat.notes)),
+                    margins(-1, 0, -1, 10));
+        }
+
+        if (status.record != null) {
+            String proofLine = "";
+            if (status.record.lastRuntimeProof != null && !status.record.lastRuntimeProof.status.isEmpty()) {
+                proofLine = "\nProva de runtime PPSSPP: " + status.record.lastRuntimeProof.status
+                        + (status.record.lastRuntimeProof.detail.isEmpty() ? "" : " — " + status.record.lastRuntimeProof.detail);
+            }
+            String recInfo = "Arquivos: " + status.record.textureCount + " · Tamanho: "
+                    + Formatter.formatFileSize(this, status.record.totalBytes)
+                    + (status.record.hasTexturesIni ? " · textures.ini OK" : " · sem textures.ini")
+                    + proofLine;
+            panel.addView(noteCard("PACOTE INSTALADO", recInfo), margins(-1, 0, -1, 10));
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Texturas HD · PSP")
+                .setView(scroll)
+                .setNegativeButton("Fechar", null)
+                .create();
+
+        if (!discId.isEmpty()) {
+            panel.addView(gamingAction("Importar pacote PNG + textures.ini (pasta)", true, v -> {
+                pendingPspTextureDiscId = discId;
+                pendingPspTextureDiscVersion = discVer;
+                pendingPspTextureGameId = game.id;
+                dialog.dismiss();
+                Intent treeIntent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                treeIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(treeIntent, REQUEST_PSP_TEXTURE_TREE);
+            }), margins(-1, 0, -1, 8, 44));
+        }
+
+        if (status.installed && !discId.isEmpty()) {
+            final boolean targetEnable = !status.enabled;
+            panel.addView(gamingAction(targetEnable ? "Ativar texturas HD" : "Desativar texturas HD", false, v -> {
+                dialog.dismiss();
+                modelExecutor.execute(() -> {
+                    try {
+                        PspTexturePackManager.StatusSnapshot next = mgr.setEnabled(targetEnable, discId, discVer);
+                        handler.post(() -> {
+                            Toast.makeText(this, next.label, Toast.LENGTH_SHORT).show();
+                            showPspTexturesDialog(game, identity, next);
+                        });
+                    } catch (Exception err) {
+                        handler.post(() -> Toast.makeText(this, err.getMessage(), Toast.LENGTH_LONG).show());
+                    }
+                });
+            }), margins(-1, 0, -1, 8, 44));
+
+            panel.addView(gamingAction("Remover pacote de texturas", false, v -> {
+                dialog.dismiss();
+                new AlertDialog.Builder(this)
+                        .setTitle("Remover pacote HD?")
+                        .setMessage("Remove as texturas HD de " + discTitle + " (" + discId + ") deste aparelho.")
+                        .setPositiveButton("Remover", (d, w) -> modelExecutor.execute(() -> {
+                            try {
+                                PspTexturePackManager.StatusSnapshot next = mgr.removePack(discId, discVer);
+                                handler.post(() -> {
+                                    Toast.makeText(this, "Pacote de texturas removido.", Toast.LENGTH_SHORT).show();
+                                    showPspTexturesDialog(game, identity, next);
+                                });
+                            } catch (Exception err) {
+                                handler.post(() -> Toast.makeText(this, err.getMessage(), Toast.LENGTH_LONG).show());
+                            }
+                        }))
+                        .setNegativeButton("Cancelar", null)
+                        .show();
+            }), margins(-1, 0, -1, 4, 42));
+        }
+        dialog.show();
     }
 
     private void showGamingClassicAchievements(LocalClassic game, List<LocalClassic.Achievement> items) {
@@ -4030,7 +4814,7 @@ public final class MainActivity extends Activity {
 
     private void showClassicSettings() {
         ScrollView scroll = scroll(); LinearLayout page = page(); scroll.addView(page);
-        page.addView(backHeader("CLASSICS NO ANDROID", this::showProfile));
+        page.addView(backHeader("CLASSICS NO ANDROID", () -> navigate(classicSettingsReturnScreen)));
         page.addView(text("RetroArch e RetroAchievements", 25, TEXT, true), margins(-1, 22, -1, 6));
         page.addView(text("Configuração equivalente ao CLASSICS Everywhere do iPhone, adaptada ao armazenamento do Android.", 10, MUTED, false));
 
@@ -4267,8 +5051,7 @@ public final class MainActivity extends Activity {
                 String sys = target != null ? target.system : com.brumclassics.mobile.murb.MurbRemoteClient.normalizeSystem(remote == null ? "gamepad" : remote.optString("system", "gamepad"));
                 if (host != null && !host.isEmpty() && token != null && !token.isEmpty()) {
                     if (statusTarget != null) statusTarget.setText("JOGO ABERTO NO COMPUTADOR");
-                    getSharedPreferences("brum_murb_remote", MODE_PRIVATE).edit()
-                            .putString("host", host).putInt("port", port).putString("token", token).putString("sys", sys).apply();
+                    murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, host, port, token, sys, title);
                     startActivity(com.brumclassics.mobile.murb.MurbRemoteGamepadActivity.intent(
                             MainActivity.this, host, port, token, sys, title, myPlayerNumber, p2Qr));
                 } else {
@@ -4374,6 +5157,461 @@ public final class MainActivity extends Activity {
         }
         if (!pendingPspSaveIds().isEmpty() && pspAutoForeground) handler.postDelayed(pspAutoRetry, 30_000);
     }
+
+    /** Enqueues or pushes the native battery save (.srm) right after integrated emulation exits. */
+    private void handlePostEmulatorNativeSaveSync(LocalClassic game) {
+        if (game == null || "psp".equalsIgnoreCase(game.systemId) || nativeAutoSaveQueue == null) return;
+        try {
+            IntegratedEmulatorLaunch target = classicsRepository.prepareSaveSyncTarget(game);
+            if (target.saveFile == null || !target.saveFile.isFile() || target.saveFile.length() <= 0) return;
+            Game linked = launcherGameFor(game);
+            String linkedGameId = linked != null ? linked.id : game.launcherGameId;
+            String saveSha = "";
+            try { saveSha = NativeSaveSync.sha256Hex(target.saveFile); } catch (Exception ignored) {}
+            NativeAutoSaveQueue.Entry entry = new NativeAutoSaveQueue.Entry(
+                    target.canonicalGameId,
+                    linkedGameId,
+                    target.title,
+                    target.systemId,
+                    target.coreId,
+                    target.coreVersion,
+                    target.saveFile.getAbsolutePath(),
+                    target.manifestFile == null ? "" : target.manifestFile.getAbsolutePath(),
+                    saveSha,
+                    System.currentTimeMillis(),
+                    0, 0L, 0L, false, ""
+            );
+            if (bridgeClient == null || !bridgeClient.isConfigured() || !"connected".equals(syncState)) {
+                nativeAutoSaveQueue.enqueue(entry);
+                return;
+            }
+            try {
+                BridgeClient.NativeSaveSyncResult pushResult = bridgeClient.syncNativeSaveBlocking(target, linkedGameId, false, null, 3000);
+                String status = pushResult == null || pushResult.status == null ? "" : pushResult.status;
+                if ("synced".equals(status) || "up-to-date".equals(status)) {
+                    nativeAutoSaveQueue.remove(entry.canonicalGameId);
+                } else if ("conflict".equals(status) || "quarantined".equals(status)) {
+                    nativeAutoSaveQueue.enqueue(entry);
+                    nativeAutoSaveQueue.markConflict(entry.canonicalGameId, pushResult.message, System.currentTimeMillis());
+                    handler.post(() -> Toast.makeText(this, "Conflito no Auto Save Sync — resolva no Perfil ou nos detalhes do jogo.", Toast.LENGTH_LONG).show());
+                } else {
+                    nativeAutoSaveQueue.enqueue(entry);
+                    nativeAutoSaveQueue.markFailed(entry.canonicalGameId, pushResult == null ? "Resposta inesperada." : pushResult.message, System.currentTimeMillis());
+                }
+            } catch (Exception pushError) {
+                nativeAutoSaveQueue.enqueue(entry);
+                nativeAutoSaveQueue.markFailed(entry.canonicalGameId,
+                        pushError.getMessage() == null ? "Falha ao sincronizar save nativo." : pushError.getMessage(),
+                        System.currentTimeMillis());
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void retryPendingNativeSaves() {
+        handler.removeCallbacks(nativeAutoRetry);
+        if (!pspAutoForeground || isFinishing() || isDestroyed() || nativeAutoSaveQueue == null || bridgeClient == null
+                || !getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getBoolean("auto_save_sync", true)) return;
+        if (!integratedLaunchPending && bridgeClient.isConfigured() && "connected".equals(syncState)
+                && !nativeAutoSaveQueue.dueEntries(System.currentTimeMillis()).isEmpty()) {
+            drainNativeSaveQueueAsync(false);
+        }
+        if (nativeAutoSaveQueue.pendingCount() > 0 && pspAutoForeground) {
+            handler.postDelayed(nativeAutoRetry, 30_000);
+        }
+    }
+
+    private void drainNativeSaveQueueAsync(boolean announce) {
+        if (nativeAutoSaveQueue == null || bridgeClient == null || !bridgeClient.isConfigured() || !"connected".equals(syncState)) {
+            if (announce) Toast.makeText(this, "Conecte ao PC para sincronizar a fila de saves.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!nativeAutoRetryQueued.compareAndSet(false, true)) return;
+        bridgeClient.syncPendingNativeSaves(nativeAutoSaveQueue, new BridgeClient.NativeSaveQueueCallback() {
+            @Override public void onComplete(int syncedCount, int conflictCount, int failedCount) {
+                nativeAutoRetryQueued.set(false);
+                if (announce) {
+                    if (syncedCount == 0 && conflictCount == 0 && failedCount == 0) {
+                        Toast.makeText(MainActivity.this, "Nenhum save nativo pendente na fila.", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(MainActivity.this,
+                                "Saves: " + syncedCount + " sincronizado(s), " + conflictCount + " conflito(s), " + failedCount + " pendente(s).",
+                                Toast.LENGTH_LONG).show();
+                    }
+                }
+                if ("settings".equals(currentScreen)) showSettings();
+                else if ("profile".equals(currentScreen)) showProfile();
+            }
+
+            @Override public void onError(String safeMessage) {
+                nativeAutoRetryQueued.set(false);
+                if (announce && safeMessage != null && !safeMessage.isEmpty()) {
+                    Toast.makeText(MainActivity.this, safeMessage, Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
+    private void launchQrScanner(int requestCode, String mode) {
+        startActivityForResult(QrScannerActivity.intent(this, mode), requestCode);
+    }
+
+    private String extractQrResult(Intent data) {
+        if (data == null) return "";
+        String value = data.getStringExtra(QrScannerActivity.EXTRA_RESULT);
+        if (value == null || value.trim().isEmpty()) value = data.getStringExtra("SCAN_RESULT");
+        return value == null ? "" : value.trim();
+    }
+
+    private boolean handleScannedPairUri(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(raw.trim());
+            if (!"brumclassics".equalsIgnoreCase(uri.getScheme()) || !"pair".equalsIgnoreCase(uri.getHost())) {
+                return false;
+            }
+            String host = uri.getQueryParameter("host");
+            String code = uri.getQueryParameter("code");
+            String pin = uri.getQueryParameter("pin");
+            int port = 46991;
+            try { port = Integer.parseInt(uri.getQueryParameter("port")); } catch (Exception ignored) {}
+            showPairDialog(host == null ? "" : host, uri.getQueryParameters("alt"), port,
+                    code == null ? "" : code, pin == null ? "" : pin);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private int connectionDotColor() {
+        MobileSyncState.ConnectionDotState dotState = MobileSyncState.resolveConnectionDot(
+                syncState, bridgeClient != null && bridgeClient.isConfigured());
+        if (dotState == MobileSyncState.ConnectionDotState.GREEN) return ACCENT;
+        if (dotState == MobileSyncState.ConnectionDotState.AMBER) return Color.rgb(250, 204, 21);
+        return Color.rgb(239, 68, 68);
+    }
+
+    private String connectionDotDescription() {
+        MobileSyncState.ConnectionDotState dotState = MobileSyncState.resolveConnectionDot(
+                syncState, bridgeClient != null && bridgeClient.isConfigured());
+        if (dotState == MobileSyncState.ConnectionDotState.GREEN) return "PC conectado";
+        if (dotState == MobileSyncState.ConnectionDotState.AMBER) return "Reconectando ao PC";
+        return "PC offline";
+    }
+
+    private View connectionDotView() {
+        int color = connectionDotColor();
+        FrameLayout box = new FrameLayout(this);
+        box.setTag("brum_connection_dot");
+        box.setContentDescription(connectionDotDescription());
+        int outerPx = dp(16);
+        int innerPx = dp(8);
+        View halo = new View(this);
+        android.graphics.drawable.GradientDrawable haloBg = new android.graphics.drawable.GradientDrawable();
+        haloBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        haloBg.setColor(Color.argb(68, Color.red(color), Color.green(color), Color.blue(color)));
+        halo.setBackground(haloBg);
+        FrameLayout.LayoutParams haloLp = new FrameLayout.LayoutParams(outerPx, outerPx, Gravity.CENTER);
+        box.addView(halo, haloLp);
+
+        View core = new View(this);
+        android.graphics.drawable.GradientDrawable coreBg = new android.graphics.drawable.GradientDrawable();
+        coreBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        coreBg.setColor(color);
+        core.setBackground(coreBg);
+        FrameLayout.LayoutParams coreLp = new FrameLayout.LayoutParams(innerPx, innerPx, Gravity.CENTER);
+        box.addView(core, coreLp);
+        return box;
+    }
+
+    private void updateConnectionDots() {
+        if (content == null) return;
+        updateConnectionDotsInTree(content, connectionDotColor(), connectionDotDescription());
+    }
+
+    private void updateConnectionDotsInTree(View view, int color, String desc) {
+        if (view == null) return;
+        Object tag = view.getTag();
+        if ("brum_connection_dot".equals(tag) && view instanceof FrameLayout) {
+            FrameLayout box = (FrameLayout) view;
+            box.setContentDescription(desc);
+            if (box.getChildCount() >= 2) {
+                android.graphics.drawable.GradientDrawable haloBg = new android.graphics.drawable.GradientDrawable();
+                haloBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                haloBg.setColor(Color.argb(68, Color.red(color), Color.green(color), Color.blue(color)));
+                box.getChildAt(0).setBackground(haloBg);
+
+                android.graphics.drawable.GradientDrawable coreBg = new android.graphics.drawable.GradientDrawable();
+                coreBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                coreBg.setColor(color);
+                box.getChildAt(1).setBackground(coreBg);
+            }
+        } else if ("brum_connection_label".equals(tag) && view instanceof TextView) {
+            TextView tv = (TextView) view;
+            tv.setText(desc);
+            tv.setTextColor("connected".equals(syncState) ? ACCENT : ("connecting".equals(syncState) ? Color.rgb(250, 204, 21) : MUTED));
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                updateConnectionDotsInTree(vg.getChildAt(i), color, desc);
+            }
+        }
+    }
+
+    private ImageButton topBarIconButton(Drawable drawable, String description, View.OnClickListener listener) {
+        ImageButton btn = new ImageButton(this);
+        btn.setImageDrawable(drawable);
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btn.setContentDescription(description);
+        btn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        btn.setBackground(background(SURFACE, 9, LINE, 1));
+        btn.setColorFilter(TEXT);
+        btn.setOnClickListener(listener);
+        return btn;
+    }
+
+    private static final class TopBarGlyphDrawable extends Drawable {
+        static final int GLYPH_PROFILE = 1;
+        static final int GLYPH_QR = 2;
+        private final int kind;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        TopBarGlyphDrawable(int kind, int color, float density) {
+            this.kind = kind;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1.5f, 1.8f * density));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override public void draw(Canvas canvas) {
+            android.graphics.Rect b = getBounds();
+            float w = b.width();
+            float h = b.height();
+            if (w <= 0 || h <= 0) return;
+            float l = b.left;
+            float t = b.top;
+            if (kind == GLYPH_PROFILE) {
+                canvas.drawCircle(l + w * 0.5f, t + h * 0.34f, Math.min(w, h) * 0.19f, paint);
+                android.graphics.RectF arc = new android.graphics.RectF(
+                        l + w * 0.2f, t + h * 0.56f, l + w * 0.8f, t + h * 1.02f);
+                canvas.drawArc(arc, 185f, 170f, false, paint);
+            } else if (kind == GLYPH_QR) {
+                float pad = w * 0.16f;
+                float q = w * 0.24f;
+                canvas.drawRect(l + pad, t + pad, l + pad + q, t + pad + q, paint);
+                canvas.drawRect(l + w - pad - q, t + pad, l + w - pad, t + pad + q, paint);
+                canvas.drawRect(l + pad, t + h - pad - q, l + pad + q, t + h - pad, paint);
+                canvas.drawPoint(l + w - pad - q * 0.5f, t + h - pad - q * 0.5f, paint);
+                canvas.drawLine(l + w * 0.55f, t + h * 0.56f, l + w - pad, t + h - pad, paint);
+            }
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter colorFilter) { paint.setColorFilter(colorFilter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    private boolean hasConnectedPhysicalController() {
+        InputManager manager = getSystemService(InputManager.class);
+        if (manager == null) return false;
+        for (int id : manager.getInputDeviceIds()) {
+            InputDevice device = manager.getInputDevice(id);
+            if (device == null || device.isVirtual() || (Build.VERSION.SDK_INT >= 27 && !device.isEnabled())) continue;
+            if (device.supportsSource(InputDevice.SOURCE_GAMEPAD) || device.supportsSource(InputDevice.SOURCE_JOYSTICK)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private GamingModeCatalog.Favorites loadGamingFavorites() {
+        String raw = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getString(PREFS_GAMING_FAVORITES_KEY, "");
+        return GamingModeCatalog.Favorites.parse(raw);
+    }
+
+    private void saveGamingFavorites(GamingModeCatalog.Favorites favorites) {
+        getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).edit()
+                .putString(PREFS_GAMING_FAVORITES_KEY, favorites == null ? "" : favorites.serialize())
+                .apply();
+    }
+
+    private void toggleGamingDescriptorFavorite(String key) {
+        if (key == null || key.isEmpty()) return;
+        GamingModeCatalog.Favorites updated = loadGamingFavorites().toggled(key);
+        saveGamingFavorites(updated);
+    }
+
+    private File resolveLocalRomFile(LocalClassic game) throws Exception {
+        if (game == null || game.uri == null || game.uri.isEmpty()) {
+            throw new IllegalStateException("ROM local indisponível.");
+        }
+        if (game.uri.startsWith("file://")) {
+            String path = Uri.parse(game.uri).getPath();
+            if (path != null) {
+                File f = new File(path);
+                if (f.isFile()) return f;
+            }
+        } else if (game.uri.startsWith("/")) {
+            File f = new File(game.uri);
+            if (f.isFile()) return f;
+        }
+        LocalClassic resolved = game;
+        if (resolved.contentSha256 == null || resolved.contentSha256.isEmpty()) {
+            if ("psp".equalsIgnoreCase(resolved.systemId)) {
+                classicsRepository.preparePspSaveSyncIdentity(resolved);
+            } else {
+                classicsRepository.prepareSaveSyncTarget(resolved);
+            }
+            LocalClassic reloaded = classicsRepository.find(game.id);
+            if (reloaded != null) resolved = reloaded;
+        }
+        String sha = resolved.contentSha256;
+        if (sha == null || sha.isEmpty()) throw new IllegalStateException("Identidade SHA-256 da ROM ainda não preparada.");
+        File playDir = new File(getCacheDir(), "integrated-play");
+        if (!playDir.isDirectory() && !playDir.mkdirs()) throw new IllegalStateException("Falha ao criar cache temporário da ROM.");
+        String ext = ClassicsRules.extension(resolved.filename);
+        File target = new File(playDir, sha + (ext.isEmpty() ? "" : "." + ext));
+        if (target.isFile() && (resolved.fileSize <= 0 || target.length() == resolved.fileSize)) {
+            return target;
+        }
+        File temp = new File(playDir, sha + ".inspect.tmp");
+        try (InputStream in = getContentResolver().openInputStream(Uri.parse(resolved.uri));
+             FileOutputStream out = new FileOutputStream(temp)) {
+            if (in == null) throw new IllegalStateException("O Android não liberou a leitura da ROM.");
+            byte[] buf = new byte[512 * 1024];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                if (n > 0) out.write(buf, 0, n);
+            }
+            out.getFD().sync();
+        } catch (Exception error) {
+            temp.delete();
+            throw error;
+        }
+        if (target.exists() && !target.delete()) { temp.delete(); throw new IllegalStateException("Falha ao atualizar cache da ROM."); }
+        if (!temp.renameTo(target)) { temp.delete(); throw new IllegalStateException("Falha ao finalizar cópia local da ROM."); }
+        return target;
+    }
+
+    private void copyDocumentTreeToTempDir(Uri treeUri, File stagingRoot) throws Exception {
+        String rootId = DocumentsContract.getTreeDocumentId(treeUri);
+        ArrayDeque<String[]> queue = new ArrayDeque<>();
+        queue.add(new String[]{rootId, ""});
+        String[] projection = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE
+        };
+        long totalBytes = 0L;
+        int fileCount = 0;
+        byte[] buf = new byte[64 * 1024];
+        java.util.Set<String> visited = new java.util.HashSet<>();
+        while (!queue.isEmpty()) {
+            String[] node = queue.removeFirst();
+            if (!visited.add(node[0])) continue;
+            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, node[0]);
+            try (Cursor cursor = getContentResolver().query(childrenUri, projection, null, null, null)) {
+                if (cursor == null) continue;
+                while (cursor.moveToNext()) {
+                    String docId = cursor.getString(0);
+                    String name = cursor.getString(1);
+                    String mime = cursor.getString(2);
+                    long size = cursor.isNull(3) ? 0L : cursor.getLong(3);
+                    if (name == null || name.isEmpty() || name.contains("..") || name.contains("/") || name.contains("\\")) continue;
+                    String rel = node[1].isEmpty() ? name : node[1] + "/" + name;
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        queue.addLast(new String[]{docId, rel});
+                        continue;
+                    }
+                    fileCount++;
+                    if (fileCount > PspTexturePackManager.MAX_FILE_COUNT) {
+                        throw new IllegalStateException("Pasta excede o limite de " + PspTexturePackManager.MAX_FILE_COUNT + " arquivos.");
+                    }
+                    if (size > 0) totalBytes += size;
+                    if (totalBytes > PspTexturePackManager.MAX_PACK_BYTES) {
+                        throw new IllegalStateException("Pacote excede o limite máximo de 600 MB.");
+                    }
+                    File dest = new File(stagingRoot, rel);
+                    if (!dest.getCanonicalPath().startsWith(stagingRoot.getCanonicalPath() + File.separator)) {
+                        throw new IllegalStateException("Caminho inválido no pacote de texturas.");
+                    }
+                    File parent = dest.getParentFile();
+                    if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                        throw new IllegalStateException("Falha ao criar pasta temporária de importação.");
+                    }
+                    Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+                    try (InputStream in = getContentResolver().openInputStream(docUri);
+                         FileOutputStream out = new FileOutputStream(dest)) {
+                        if (in == null) continue;
+                        int n;
+                        long copied = 0L;
+                        while ((n = in.read(buf)) >= 0) {
+                            if (n > 0) {
+                                copied += n;
+                                if (size <= 0) totalBytes += n;
+                                if (totalBytes > PspTexturePackManager.MAX_PACK_BYTES) {
+                                    throw new IllegalStateException("Pacote excede o limite máximo de 600 MB.");
+                                }
+                                out.write(buf, 0, n);
+                            }
+                        }
+                        if (size <= 0 && copied == 0) out.flush();
+                    }
+                }
+            }
+        }
+    }
+
+    private void deleteRecursively(File file) {
+        if (file == null || !file.exists()) return;
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) deleteRecursively(child);
+        }
+        file.delete();
+    }
+
+    private void importPspTexturePackFromTree(Uri treeUri, String discId, String discVersion, String gameId) {
+        File staging = new File(getCacheDir(), "psp-tex-stage-" + UUID.randomUUID().toString());
+        try {
+            if (!staging.mkdirs()) throw new IllegalStateException("Não foi possível preparar pasta temporária.");
+            copyDocumentTreeToTempDir(treeUri, staging);
+            PspTexturePackManager mgr = PspTexturePackManager.forAppFilesDir(getFilesDir());
+            PspTexturePackManager.StatusSnapshot result = mgr.importPack(staging, discId, discVersion);
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(this, "Texturas HD importadas: " + result.label, Toast.LENGTH_LONG).show();
+                LocalClassic classic = classicsRepository.find(gameId);
+                if (classic != null) showPspTexturesDialog(classic);
+            });
+        } catch (Exception error) {
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(this, error.getMessage() != null ? error.getMessage() : "Falha ao importar pacote de texturas.", Toast.LENGTH_LONG).show();
+            });
+        } finally {
+            deleteRecursively(staging);
+        }
+    }
+
+    private void openSettingsFrom(String returnScreen) {
+        settingsReturnScreen = (returnScreen == null || returnScreen.isEmpty()) ? "home" : returnScreen;
+        showSettings();
+    }
+
+    private void openClassicSettingsFrom(String returnScreen) {
+        classicSettingsReturnScreen = (returnScreen == null || returnScreen.isEmpty()) ? "settings" : returnScreen;
+        showClassicSettings();
+    }
+
+    private void openStatsFrom(String returnScreen) {
+        statsReturnScreen = (returnScreen == null || returnScreen.isEmpty()) ? "profile" : returnScreen;
+        showStats();
+    }
+
     private interface PspWork<T> { T run() throws Exception; }
     private <T> void pspTask(Button button, TextView status, PspWork<T> work, java.util.function.Consumer<T> done,
                              java.util.function.Consumer<PspSaveSyncClient.Conflict> conflict) {
@@ -4605,24 +5843,52 @@ public final class MainActivity extends Activity {
 
     private void syncClassic(LocalClassic game, boolean announce) {
         if (game == null) return;
-        String username = classicsRepository.raUsername(); String key = classicsRepository.raKey();
+        String username = classicsRepository.raUsername();
+        String key = classicsRepository.raKey();
+        boolean hasRuntime = classicsRepository.hasRaRuntimeToken();
         final int requestedGameId = game.raGameId;
-        if (requestedGameId > 0 && !username.isEmpty() && !key.isEmpty()) {
-            retroAchievements.fetch(requestedGameId, username, key, new RetroAchievementsClient.Callback() {
-                @Override public void onSuccess(String title, List<LocalClassic.Achievement> achievements) {
-                    try { if (!classicsRepository.updateProgress(game.id, requestedGameId, username, title, achievements)) return; }
-                    catch (Exception error) { Toast.makeText(MainActivity.this, "Não foi possível salvar as conquistas.", Toast.LENGTH_LONG).show(); return; }
-                    LocalClassic current = classicsRepository.find(game.id);
-                    if (current != null && !current.launcherGameId.isEmpty() && bridgeClient.isConfigured()) bridgeClient.syncClassicAchievements(current.launcherGameId, current.raGameId, username, new BridgeClient.ClassicsCallback() {
-                        public void onResult(org.json.JSONObject result) { bridgeClient.fetchSnapshot(); }
-                        public void onError(String message) { Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show(); }
+        RetroAchievementsClient.Callback cb = new RetroAchievementsClient.Callback() {
+            @Override public void onSuccess(String title, List<LocalClassic.Achievement> achievements) {
+                try { if (!classicsRepository.updateProgress(game.id, requestedGameId, username, title, achievements)) return; }
+                catch (Exception error) { Toast.makeText(MainActivity.this, "Não foi possível salvar as conquistas.", Toast.LENGTH_LONG).show(); return; }
+                LocalClassic current = classicsRepository.find(game.id);
+                if (current != null && !current.launcherGameId.isEmpty() && bridgeClient.isConfigured()) bridgeClient.syncClassicAchievements(current.launcherGameId, current.raGameId, username, new BridgeClient.ClassicsCallback() {
+                    public void onResult(org.json.JSONObject result) { bridgeClient.fetchSnapshot(); }
+                    public void onError(String message) { Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show(); }
+                });
+                if (announce) Toast.makeText(MainActivity.this, achievements.size() + " conquistas atualizadas.", Toast.LENGTH_LONG).show();
+                refreshCurrentScreen();
+            }
+            @Override public void onError(String message) { if (announce) Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show(); }
+        };
+        if (requestedGameId <= 0) {
+            modelExecutor.execute(() -> {
+                try {
+                    ClassicsRepository.AutoIdentifyResult auto = classicsRepository.autoIdentifyRetroAchievementsBlocking(
+                            game,
+                            retroAchievements,
+                            (classic, systemId, localRomFile) -> BrumCoreBridge.hashRomForRetroAchievements(
+                                    localRomFile.getAbsolutePath(),
+                                    RetroAchievementsConsole.idForSystem(systemId)));
+                    handler.post(() -> {
+                        if (auto.identified && auto.gameId > 0) {
+                            if (announce) Toast.makeText(MainActivity.this, "Identificado automaticamente · RA ID #" + auto.gameId, Toast.LENGTH_SHORT).show();
+                            refreshCurrentScreen();
+                        } else if (announce) {
+                            Toast.makeText(MainActivity.this, auto.note.isEmpty() ? "Informe ou identifique o ID oficial do jogo para atualizar conquistas." : auto.note, Toast.LENGTH_LONG).show();
+                        }
                     });
-                    if (announce) Toast.makeText(MainActivity.this, achievements.size() + " conquistas atualizadas.", Toast.LENGTH_LONG).show();
-                    refreshCurrentScreen();
+                } catch (Exception error) {
+                    if (announce) handler.post(() -> Toast.makeText(MainActivity.this, "Não foi possível identificar o jogo automaticamente.", Toast.LENGTH_LONG).show());
                 }
-                @Override public void onError(String message) { if (announce) Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show(); }
             });
-        } else if (announce) Toast.makeText(this, "Configure a conta e o ID do jogo para atualizar conquistas.", Toast.LENGTH_LONG).show();
+        } else if (!username.isEmpty() && hasRuntime) {
+            retroAchievements.fetchProgressViaRuntime(requestedGameId, username, classicsRepository.raRuntimeToken(), cb);
+        } else if (!username.isEmpty() && !key.isEmpty()) {
+            retroAchievements.fetch(requestedGameId, username, key, cb);
+        } else if (announce) {
+            Toast.makeText(this, "Configure a conta RetroAchievements nas configurações.", Toast.LENGTH_LONG).show();
+        }
 
         LocalClassic current = classicsRepository.find(game.id);
         if (current == null || current.creditedSeconds <= current.acknowledgedSeconds || !bridgeClient.isConfigured()) return;
@@ -4761,7 +6027,12 @@ public final class MainActivity extends Activity {
         chrome.addView(status, margins(-1, 15, -1, 0));
         space.addView(chrome, new FrameLayout.LayoutParams(-1, -2));
 
-        final String[] launchMode = { isClassicGame(game) ? "continue-auto" : "new" };
+        String savedBcardMode = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE)
+                .getString("bcard_classics_mode", "continue-auto");
+        if (!"new".equals(savedBcardMode) && !"continue-manual".equals(savedBcardMode)) {
+            savedBcardMode = "continue-auto";
+        }
+        final String[] launchMode = { isClassicGame(game) ? savedBcardMode : "new" };
         LinearLayout card = column();
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setPadding(dp(17), dp(17), dp(17), dp(18));
@@ -4776,7 +6047,10 @@ public final class MainActivity extends Activity {
         card.addView(text(game.playedLabel() + " · " + game.genre.toUpperCase(Locale.ROOT), 8, MUTED, false), margins(-1, 6, -1, 0));
 
         if (isClassicGame(game)) {
-            TextView selectedMode = text("CONTINUAR DO AUTOSAVE", 8, ACCENT, true);
+            String initialLabel = "new".equals(launchMode[0])
+                    ? "NOVO JOGO"
+                    : ("continue-manual".equals(launchMode[0]) ? "CONTINUAR DO SAVE MANUAL" : "CONTINUAR DO AUTOSAVE");
+            TextView selectedMode = text(initialLabel, 8, ACCENT, true);
             selectedMode.setGravity(Gravity.CENTER);
             card.addView(selectedMode, margins(-1, 14, -1, 6));
             LinearLayout modes = row();
@@ -4900,7 +6174,23 @@ public final class MainActivity extends Activity {
         search.setPadding(dp(15), 0, dp(15), 0);
         search.setBackground(background(SURFACE, 3, LINE, 1));
         search.setText(query);
-        header.addView(search, margins(-1, 18, -1, 12, 46));
+        header.addView(search, margins(-1, 18, -1, 10, 46));
+
+        HorizontalScrollView scopeScroll = new HorizontalScrollView(this);
+        scopeScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout scopeRow = row();
+        for (MobileUiRules.LibraryScope scope : MobileUiRules.LibraryScope.values()) {
+            boolean activeScope = scope == libraryScope;
+            Button chip = filterChip(scope.label, v -> {
+                libraryScope = scope;
+                showLibrary();
+            });
+            chip.setTextColor(activeScope ? BG : TEXT);
+            chip.setBackground(background(activeScope ? ACCENT : RAISED, 18, activeScope ? ACCENT : LINE, 1));
+            scopeRow.addView(chip, margins(-2, 0, 8, 0));
+        }
+        scopeScroll.addView(scopeRow);
+        header.addView(scopeScroll, margins(-1, 0, -1, 8));
 
         HorizontalScrollView filterScroll = new HorizontalScrollView(this);
         filterScroll.setHorizontalScrollBarEnabled(false);
@@ -4965,6 +6255,8 @@ public final class MainActivity extends Activity {
         String normalized = query.trim().toLowerCase(Locale.ROOT);
         for (Game game : games) {
             if (!normalized.isEmpty() && !game.title.toLowerCase(Locale.ROOT).contains(normalized)) continue;
+            String category = isClassicGame(game) ? "classic" : "game";
+            if (!MobileUiRules.matchesScope(libraryScope, category, isFavorite(game), game.installed)) continue;
             if (!"TODAS".equals(platformFilter) && !game.platform.toUpperCase().equals(platformFilter)) continue;
             if (!"TODOS".equals(genreFilter) && !game.genre.toUpperCase().equals(genreFilter)) continue;
             if (favoriteOnly && !isFavorite(game)) continue;
@@ -5034,7 +6326,67 @@ public final class MainActivity extends Activity {
         TextView status = text(game.statusLabel(), 8, ACCENT, true);
         status.setGravity(Gravity.CENTER);
         status.setLetterSpacing(.14f);
-        page.addView(status, margins(-1, 8, -1, 22));
+        page.addView(status, margins(-1, 8, -1, 14));
+
+        LocalClassic localMatch = localClassicFor(game);
+        org.json.JSONObject streamingStatus = experience.optJSONObject("streaming");
+        boolean streamingReady = streamingStatus != null && streamingStatus.optBoolean("available", false);
+        TextView detailLaunchStatus = text(
+                hasConnectedPhysicalController() ? "CONTROLE FÍSICO CONECTADO" : (game.installed ? "INSTALADO NO COMPUTADOR" : "NA BIBLIOTECA"),
+                9, hasConnectedPhysicalController() ? ACCENT : MUTED, true);
+        detailLaunchStatus.setGravity(Gravity.CENTER);
+        page.addView(detailLaunchStatus, margins(-1, 0, -1, 6));
+
+        page.addView(gamingActionTriplet(
+                "JOGAR",
+                v -> {
+                    if (localMatch != null && classicsRepository.isAccessible(localMatch)) {
+                        launchLocalClassic(localMatch);
+                        return;
+                    }
+                    if (!game.installed && !streamingReady) {
+                        Toast.makeText(this, "Jogo não está instalado no computador pareado.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (streamingReady) {
+                        detailLaunchStatus.setText("INICIANDO TRANSMISSÃO...");
+                        bridgeClient.launchStream(game, "new", new BridgeClient.BCardCallback() {
+                            @Override public void onResult(org.json.JSONObject result) {
+                                detailLaunchStatus.setText("JOGO INICIADO · ABRINDO STREAMING");
+                                detailLaunchStatus.setTextColor(ACCENT);
+                                openMoonlightClient(result.optJSONObject("session"));
+                                bridgeClient.fetchSnapshot();
+                            }
+                            @Override public void onError(String safeMessage) {
+                                detailLaunchStatus.setText(safeMessage.toUpperCase(Locale.ROOT));
+                                detailLaunchStatus.setTextColor(Color.rgb(255, 118, 118));
+                            }
+                        });
+                    } else {
+                        detailLaunchStatus.setText("INICIANDO NO COMPUTADOR...");
+                        bridgeClient.launchBCard(game, "new", new BridgeClient.BCardCallback() {
+                            @Override public void onResult(org.json.JSONObject result) {
+                                detailLaunchStatus.setText("JOGO INICIADO NO COMPUTADOR");
+                                detailLaunchStatus.setTextColor(ACCENT);
+                                bridgeClient.fetchSnapshot();
+                            }
+                            @Override public void onError(String safeMessage) {
+                                detailLaunchStatus.setText(safeMessage.toUpperCase(Locale.ROOT));
+                                detailLaunchStatus.setTextColor(Color.rgb(255, 118, 118));
+                            }
+                        });
+                    }
+                },
+                "GAMEPAD",
+                v -> launchGamepadOnPC(game, null, game.title, 1, "mobile1-pc2", 1, detailLaunchStatus),
+                "MULTIJOGADOR LOCAL",
+                v -> showLocalMultiplayerDialog(game.title, game, localMatch, localMatch != null ? localMatch.filename : null, localMatch != null)
+        ), margins(-1, 4, -1, game.installed ? 8 : 16));
+
+        if (game.installed) {
+            Button bcardBtn = gamingAction("ABRIR B-CARD", false, v -> showBCard(game));
+            page.addView(bcardBtn, margins(-1, 0, -1, 16, 44));
+        }
 
         page.addView(text(game.description, 13, Color.rgb(184, 188, 195), false));
         org.json.JSONObject detailNotes = bridgeClient.companionNotes(game);
@@ -5253,32 +6605,114 @@ public final class MainActivity extends Activity {
         page.addView(text("Todos os seus jogos", 29, TEXT, true), margins(-1, 26, -1, 5));
         page.addView(text("Pesquise um jogo para consultar o catálogo e alterar o progresso permitido.", 11, MUTED, false));
         EditText search = pairingField("Pesquisar jogo, plataforma ou loja", "");
-        page.addView(search, margins(-1, 22, -1, 12));
+        page.addView(search, margins(-1, 20, -1, 10, 48));
+
+        LinearLayout sortRow = row();
+        sortRow.setGravity(Gravity.CENTER_VERTICAL);
+        sortRow.setPadding(dp(12), dp(8), dp(12), dp(8));
+        sortRow.setBackground(background(SURFACE, 6, LINE, 1));
+        Switch closestSwitch = new Switch(this);
+        closestSwitch.setText("Mais perto de 100% primeiro");
+        closestSwitch.setTextColor(TEXT);
+        closestSwitch.setChecked(achievementsClosestFirst);
+        sortRow.addView(closestSwitch, new LinearLayout.LayoutParams(-1, -2));
+        page.addView(sortRow, margins(-1, 0, -1, 12));
+
         LinearLayout list = column();
         page.addView(list);
         Runnable render = () -> {
             list.removeAllViews();
             String filter = search.getText().toString().trim().toLowerCase(Locale.ROOT);
             int found = 0;
+
+            List<LocalClassic> matchingClassics = new ArrayList<>();
+            for (LocalClassic c : classicsRepository.all()) {
+                if (c.achievements.isEmpty() && c.raGameId <= 0) continue;
+                String searchable = (c.title + " " + c.systemId + " retroachievements").toLowerCase(Locale.ROOT);
+                if (!filter.isEmpty() && !searchable.contains(filter)) continue;
+                matchingClassics.add(c);
+            }
+            List<LocalClassic> sortedClassics = MobileUiRules.sortAchievements(
+                    matchingClassics,
+                    achievementsClosestFirst,
+                    c -> c.achievements.isEmpty() ? 0 : c.progressPercent(),
+                    c -> c.title
+            );
+            if (!sortedClassics.isEmpty()) {
+                list.addView(sectionHeading("CLASSICS NO ANDROID · RETROACHIEVEMENTS", sortedClassics.size() + " JOGOS", null),
+                        margins(-1, 6, -1, 8));
+                for (LocalClassic classic : sortedClassics) {
+                    found++;
+                    LinearLayout card = row();
+                    card.setGravity(Gravity.CENTER_VERTICAL);
+                    card.setPadding(dp(15), dp(15), dp(15), dp(15));
+                    card.setBackground(background(SURFACE, 4, LINE, 1));
+                    LinearLayout copy = column();
+                    copy.addView(text(classic.title, 14, TEXT, true));
+                    String detail = classic.achievements.isEmpty()
+                            ? ("RA ID #" + classic.raGameId + " · TOQUE PARA CONSULTAR")
+                            : (classic.unlockedCount() + "/" + classic.achievements.size() + " DESBLOQUEADAS · " + classic.progressPercent() + "%");
+                    copy.addView(text(detail, 8, classic.unlockedCount() > 0 ? ACCENT : MUTED, true), margins(-1, 5, -1, 0));
+                    copy.addView(text(classicPlatform(classic) + " · RETROACHIEVEMENTS", 7, MUTED, false), margins(-1, 4, -1, 0));
+                    card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+                    card.addView(text("ABRIR  ›", 8, ACCENT, true));
+                    card.setOnClickListener(v -> {
+                        gamingOrientationLocked = true;
+                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                        showGamingClassicGame(classic);
+                    });
+                    list.addView(card, margins(-1, 4, -1, 4));
+                }
+            }
+
+            List<Game> matchingPc = new ArrayList<>();
             for (Game game : games) {
                 if (game.achievements.isEmpty() && !game.manualAchievementAllowed) continue;
                 String searchable = (game.title + " " + game.platform + " " + game.genre).toLowerCase(Locale.ROOT);
                 if (!filter.isEmpty() && !searchable.contains(filter)) continue;
-                found++;
-                int unlocked = 0; for (Game.Achievement item : game.achievements) if (item.unlocked) unlocked++;
-                LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL); card.setPadding(dp(15), dp(15), dp(15), dp(15)); card.setBackground(background(SURFACE, 4, LINE, 1));
-                LinearLayout copy = column();
-                copy.addView(text(game.title, 14, TEXT, true));
-                String detail = game.achievements.isEmpty() ? "CATÁLOGO PENDENTE NO LAUNCHER" : unlocked + "/" + game.achievements.size() + " DESBLOQUEADAS";
-                copy.addView(text(detail, 8, game.manualAchievementAllowed ? ACCENT : MUTED, true), margins(-1, 5, -1, 0));
-                copy.addView(text(game.platform.toUpperCase(Locale.ROOT) + " · " + game.genre.toUpperCase(Locale.ROOT), 7, MUTED, false), margins(-1, 4, -1, 0));
-                card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-                card.addView(text("ABRIR  ›", 8, ACCENT, true));
-                card.setOnClickListener(v -> showDetails(game));
-                list.addView(card, margins(-1, 4, -1, 4));
+                matchingPc.add(game);
+            }
+            List<Game> sortedPc = MobileUiRules.sortAchievements(
+                    matchingPc,
+                    achievementsClosestFirst,
+                    g -> {
+                        if (g.achievements.isEmpty()) return Math.max(0, Math.min(100, (int) Math.round(g.progress)));
+                        int u = 0;
+                        for (Game.Achievement a : g.achievements) if (a.unlocked) u++;
+                        return Math.round((u * 100f) / g.achievements.size());
+                    },
+                    g -> g.title
+            );
+            if (!sortedPc.isEmpty()) {
+                list.addView(sectionHeading("BIBLIOTECA NO COMPUTADOR", sortedPc.size() + " JOGOS", null),
+                        margins(-1, sortedClassics.isEmpty() ? 6 : 16, -1, 8));
+                for (Game game : sortedPc) {
+                    found++;
+                    int unlocked = 0;
+                    for (Game.Achievement item : game.achievements) if (item.unlocked) unlocked++;
+                    LinearLayout card = row();
+                    card.setGravity(Gravity.CENTER_VERTICAL);
+                    card.setPadding(dp(15), dp(15), dp(15), dp(15));
+                    card.setBackground(background(SURFACE, 4, LINE, 1));
+                    LinearLayout copy = column();
+                    copy.addView(text(game.title, 14, TEXT, true));
+                    String detail = game.achievements.isEmpty()
+                            ? "CATÁLOGO PENDENTE NO LAUNCHER"
+                            : unlocked + "/" + game.achievements.size() + " DESBLOQUEADAS · " + Math.round((unlocked * 100f) / game.achievements.size()) + "%";
+                    copy.addView(text(detail, 8, game.manualAchievementAllowed ? ACCENT : MUTED, true), margins(-1, 5, -1, 0));
+                    copy.addView(text(game.platform.toUpperCase(Locale.ROOT) + " · " + game.genre.toUpperCase(Locale.ROOT), 7, MUTED, false), margins(-1, 4, -1, 0));
+                    card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+                    card.addView(text("ABRIR  ›", 8, ACCENT, true));
+                    card.setOnClickListener(v -> showDetails(game));
+                    list.addView(card, margins(-1, 4, -1, 4));
+                }
             }
             if (found == 0) list.addView(text("Nenhum jogo corresponde à pesquisa.", 10, MUTED, false), margins(-1, 24, -1, 24));
         };
+        closestSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            achievementsClosestFirst = checked;
+            render.run();
+        });
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
             public void onTextChanged(CharSequence s, int st, int before, int count) { render.run(); }
@@ -5293,7 +6727,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll = scroll();
         LinearLayout page = page();
         scroll.addView(page);
-        page.addView(brandHeader("ESTATÍSTICAS"));
+        page.addView(backHeader("ESTATÍSTICAS", () -> navigate(statsReturnScreen)));
         page.addView(text("Sua jornada", 29, TEXT, true), margins(-1, 26, -1, 5));
         page.addView(text("Um retrato da biblioteca demonstrativa neste dispositivo.", 11, MUTED, false));
 
@@ -5369,38 +6803,85 @@ public final class MainActivity extends Activity {
         ImageView avatar = new ImageView(this);
         avatar.setImageResource(com.brumclassics.mobile.R.drawable.ic_launcher);
         avatar.setBackground(background(SURFACE, 40, LINE, 1));
-        identity.addView(avatar, new LinearLayout.LayoutParams(dp(70), dp(70)));
+        identity.addView(avatar, new LinearLayout.LayoutParams(dp(64), dp(64)));
         LinearLayout name = column();
         name.setPadding(dp(16), 0, 0, 0);
         name.addView(text("JOGADOR LOCAL", 18, TEXT, true));
-        name.addView(text(repository.isSynchronizedLibrary() ? "BIBLIOTECA SINCRONIZADA" : "PERFIL DE DEMONSTRAÇÃO", 7, ACCENT, true), margins(-1, 5, -1, 0));
+        name.addView(text(repository.isSynchronizedLibrary() ? "BIBLIOTECA SINCRONIZADA" : "PERFIL OFFLINE / DEMONSTRATIVO", 7, ACCENT, true), margins(-1, 5, -1, 0));
         identity.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        page.addView(identity, margins(-1, 28, -1, 30));
+        page.addView(identity, margins(-1, 22, -1, 20));
 
-        page.addView(sectionHeading("CONFIGURAÇÕES", "", null));
-        page.addView(settingToggle("ANIMAÇÕES SUAVES", "Transições curtas inspiradas no launcher oficial", true), margins(-1, 14, -1, 0));
-        page.addView(offlinePreferenceToggle("CAPAS OFFLINE OTIMIZADAS", "Miniaturas menores economizam dados e armazenamento", "offline_covers", bridgeClient.offlineCovers()));
-        page.addView(offlinePreferenceToggle("ATIVIDADE OFFLINE", "Sessões recentes ficam disponíveis sem o computador", "offline_activity", bridgeClient.offlineActivity()));
-        page.addView(offlinePreferenceToggle("NOTIFICAÇÕES OFFLINE", "Central útil, sem repetir avisos iguais", "offline_notifications", bridgeClient.offlineNotifications()));
+        List<Game> noteConflictGames = new ArrayList<>();
+        for (Game g : games) {
+            String summary = bridgeClient.companionConflictSummary(g.id);
+            if (summary != null && !summary.isEmpty()) noteConflictGames.add(g);
+        }
+        int saveConflicts = nativeAutoSaveQueue == null ? 0 : nativeAutoSaveQueue.conflictCount();
+        int totalConflicts = saveConflicts + noteConflictGames.size();
+        if (totalConflicts > 0) {
+            LinearLayout conflictRow = row();
+            conflictRow.setGravity(Gravity.CENTER_VERTICAL);
+            conflictRow.setPadding(dp(15), dp(14), dp(15), dp(14));
+            conflictRow.setBackground(background(Color.rgb(42, 30, 16), 8, Color.rgb(255, 196, 102), 1));
+            LinearLayout copy = column();
+            copy.addView(text("CONFLITOS DE SINCRONIZAÇÃO · " + totalConflicts, 11, Color.rgb(255, 196, 102), true));
+            copy.addView(text("Saves ou anotações divergiram entre este celular e o PC. Toque para resolver.", 9, TEXT, false), margins(-1, 4, -1, 0));
+            conflictRow.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+            conflictRow.addView(text("RESOLVER ›", 8, Color.rgb(255, 196, 102), true));
+            conflictRow.setOnClickListener(v -> showConflictsDialog(noteConflictGames));
+            page.addView(conflictRow, margins(-1, 0, -1, 14));
+        }
 
-        page.addView(sectionHeading("DIAGNÓSTICO", "", null), margins(-1, 34, -1, 14));
-        page.addView(diagnosticsCard());
+        LinearLayout diagRow = row();
+        diagRow.setGravity(Gravity.CENTER_VERTICAL);
+        diagRow.setPadding(dp(15), dp(14), dp(15), dp(14));
+        diagRow.setBackground(background(SURFACE, 6, LINE, 1));
+        LinearLayout diagCopy = column();
+        diagCopy.addView(text("DIAGNÓSTICO", 11, TEXT, true));
+        MobileSyncState.Summary diagState = MobileSyncState.summarize(
+                syncState, bridgeClient.isConfigured(), games.size(),
+                bridgeClient.pendingChanges(), bridgeClient.lastSuccessfulSyncAt());
+        diagCopy.addView(text(diagState.title + " · " + games.size() + " jogos em cache", 9, MUTED, false), margins(-1, 4, -1, 0));
+        diagRow.addView(diagCopy, new LinearLayout.LayoutParams(0, -2, 1));
+        diagRow.addView(text("ABRIR  ›", 8, ACCENT, true));
+        diagRow.setOnClickListener(v -> {
+            ScrollView diagScroll = scroll();
+            LinearLayout wrap = column();
+            wrap.setPadding(dp(16), dp(12), dp(16), dp(12));
+            wrap.addView(diagnosticsCard());
+            diagScroll.addView(wrap);
+            new AlertDialog.Builder(this).setTitle("Diagnóstico de Conexão e Cache")
+                    .setView(diagScroll).setPositiveButton("Fechar", null).show();
+        });
+        page.addView(diagRow, margins(-1, 0, -1, 18));
 
-        page.addView(sectionHeading("INTEGRAÇÃO", "", null), margins(-1, 34, -1, 14));
+        page.addView(sectionHeading("CONEXÃO LOCAL SEGURA", "", null), margins(-1, 4, -1, 10));
         LinearLayout integration = column();
         integration.setPadding(dp(16), dp(16), dp(16), dp(16));
-        integration.setBackground(background(SURFACE, 4, LINE, 1));
-        integration.addView(eyebrow("LAUNCHER BRUMCLASSICS"));
+        integration.setBackground(background(SURFACE, 6, LINE, 1));
+        LinearLayout connTop = row();
+        connTop.setGravity(Gravity.CENTER_VERTICAL);
+        connTop.addView(connectionDotView(), margins(18, 0, 10, 0, 18));
         boolean configured = bridgeClient.isConfigured();
-        integration.addView(text(configured ? "Launcher interligado" : "Conecte ao seu computador", 15, TEXT, true), margins(-1, 8, -1, 5));
-        integration.addView(text(configured ? bridgeClient.endpointLabel() + " · " + syncDetail : "Use o código temporário exibido em Configurações → MOVEL.", 10, MUTED, false));
-        if (repository.isSynchronizedLibrary()) integration.addView(text(bridgeClient.offlineSummary(), 8, MUTED, false), margins(-1, 7, -1, 0));
-        TextView offline = text("●  " + (configured ? syncState.toUpperCase(Locale.ROOT) : "DADOS DEMONSTRATIVOS"), 7, "connected".equals(syncState) ? ACCENT : MUTED, true);
-        offline.setLetterSpacing(.1f);
-        integration.addView(offline, margins(-1, 14, -1, 0));
-        Button bridgeAction = primaryButton(configured ? "SINCRONIZAR AGORA" : "CONECTAR AO LAUNCHER");
-        bridgeAction.setOnClickListener(v -> { if (configured) bridgeClient.fetchSnapshot(); else showPairDialog("", 46991, "", ""); });
-        integration.addView(bridgeAction, margins(-1, 15, -1, 0, 46));
+        TextView connStatusText = text(configured ? syncDetail : "Use QR Code ou código temporário em Configurações → MÓVEL.", 11, TEXT, true);
+        connStatusText.setTag("brum_connection_label");
+        connTop.addView(connStatusText, new LinearLayout.LayoutParams(0, -2, 1));
+        integration.addView(connTop);
+        if (configured) {
+            integration.addView(text(bridgeClient.endpointLabel(), 9, MUTED, false), margins(-1, 6, -1, 0));
+        }
+        if (repository.isSynchronizedLibrary()) {
+            integration.addView(text(bridgeClient.offlineSummary(), 8, MUTED, false), margins(-1, 6, -1, 0));
+        }
+        LinearLayout pairBtns = row();
+        Button qrBtn = gamingAction("LER QR CODE", !configured, v -> launchQrScanner(REQUEST_QR_PAIR, "pair"));
+        Button syncOrManualBtn = gamingAction(configured ? "SINCRONIZAR AGORA" : "CONECTAR MANUALMENTE", configured,
+                v -> { if (configured) bridgeClient.fetchSnapshot(); else showPairDialog("", 46991, "", ""); });
+        pairBtns.addView(qrBtn, weightedMargins(0, 0, 5, 0));
+        pairBtns.addView(syncOrManualBtn, weightedMargins(5, 0, 0, 0));
+        qrBtn.getLayoutParams().height = dp(44);
+        syncOrManualBtn.getLayoutParams().height = dp(44);
+        integration.addView(pairBtns, margins(-1, 14, -1, 0));
         if (configured) {
             Button disconnect = button("DESCONECTAR ESTE CELULAR");
             disconnect.setTextSize(7); disconnect.setLetterSpacing(.1f); disconnect.setTextColor(MUTED);
@@ -5412,14 +6893,68 @@ public final class MainActivity extends Activity {
             integration.addView(disconnect, margins(-1, 8, -1, 0, 40));
         }
         page.addView(integration);
-        page.addView(sectionHeading("CLASSICS NO ANDROID", "", null), margins(-1, 30, -1, 12));
-        LinearLayout classicsSettings = column(); classicsSettings.setPadding(dp(16), dp(16), dp(16), dp(16)); classicsSettings.setBackground(background(SURFACE, 4, LINE, 1));
-        classicsSettings.addView(eyebrow("RETROARCH · RETROACHIEVEMENTS"));
-        classicsSettings.addView(text(classicsRepository.romFolderConfigured() ? classicsRepository.all().size() + " ROM(s) em " + classicsRepository.romFolderName() : "Selecione sua pasta de ROMs", 14, TEXT, true), margins(-1, 8, -1, 5));
-        classicsSettings.addView(text("Abertura direta, horas offline, capas do launcher e conquistas oficiais.", 9, MUTED, false));
-        Button configureClassics = primaryButton("CONFIGURAR CLASSICS"); configureClassics.setOnClickListener(v -> showClassicSettings());
-        classicsSettings.addView(configureClassics, margins(-1, 14, -1, 0, 46)); page.addView(classicsSettings);
-        page.addView(sectionHeading("ATUALIZAÇÕES", "", null), margins(-1, 30, -1, 12));
+
+        page.addView(sectionHeading("CONTAS E BIBLIOTECAS VINCULADAS", "", null), margins(-1, 24, -1, 10));
+        LinearLayout linkedCard = column();
+        linkedCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        linkedCard.setBackground(background(SURFACE, 6, LINE, 1));
+        String raUser = classicsRepository.raUsername();
+        String raSummary = classicsRepository.hasRaRuntimeToken()
+                ? "RetroAchievements ativo · " + raUser + " (Popups no jogo habilitados)"
+                : (classicsRepository.hasRaWebApiKeyOnly()
+                ? "RetroAchievements: apenas Web API Key (" + raUser + ")"
+                : "RetroAchievements não conectado");
+        linkedCard.addView(text(raSummary, 10, classicsRepository.hasRaRuntimeToken() ? ACCENT : TEXT, true));
+        Button raBtn = gamingAction("GERENCIAR RETROACHIEVEMENTS", false, v -> showGamingRetroAccount());
+        linkedCard.addView(raBtn, margins(-1, 8, -1, 10, 42));
+        ClassicDriveCloudRules.ScanCheckpoint cp = driveCloudService.getCheckpoint();
+        linkedCard.addView(text(cp.rootFolderId.isEmpty()
+                ? "Google Drive: nenhuma pasta configurada"
+                : "Google Drive: " + cp.itemsById.size() + " clássico(s) catalogados", 10, TEXT, true));
+        Button driveBtn = gamingAction("GERENCIAR GOOGLE DRIVE", false, v -> showGamingDriveDialog());
+        linkedCard.addView(driveBtn, margins(-1, 8, -1, 0, 42));
+        page.addView(linkedCard);
+
+        page.addView(sectionHeading("CONTEÚDO DO USUÁRIO", "", null), margins(-1, 24, -1, 10));
+        LinearLayout statsRow = row();
+        statsRow.setGravity(Gravity.CENTER_VERTICAL);
+        statsRow.setPadding(dp(15), dp(14), dp(15), dp(14));
+        statsRow.setBackground(background(SURFACE, 6, LINE, 1));
+        LinearLayout statsCopy = column();
+        statsCopy.addView(text("ESTATÍSTICAS", 12, TEXT, true));
+        statsCopy.addView(text("Tempo de jogo, sessões concluídas e próximo 100%", 9, MUTED, false), margins(-1, 4, -1, 0));
+        statsRow.addView(statsCopy, new LinearLayout.LayoutParams(0, -2, 1));
+        statsRow.addView(text("ABRIR  ›", 8, ACCENT, true));
+        statsRow.setOnClickListener(v -> openStatsFrom("profile"));
+        page.addView(statsRow, margins(-1, 0, -1, 10));
+
+        LinearLayout classicsAccess = row();
+        classicsAccess.setGravity(Gravity.CENTER_VERTICAL);
+        classicsAccess.setPadding(dp(15), dp(14), dp(15), dp(14));
+        classicsAccess.setBackground(background(SURFACE, 6, LINE, 1));
+        LinearLayout caCopy = column();
+        caCopy.addView(text("CLASSICS NO ANDROID", 12, TEXT, true));
+        caCopy.addView(text(classicsRepository.romFolderConfigured()
+                ? classicsRepository.all().size() + " ROM(s) em " + classicsRepository.romFolderName()
+                : "Autorize sua pasta local de ROMs", 9, MUTED, false), margins(-1, 4, -1, 0));
+        classicsAccess.addView(caCopy, new LinearLayout.LayoutParams(0, -2, 1));
+        classicsAccess.addView(text("ABRIR  ›", 8, ACCENT, true));
+        classicsAccess.setOnClickListener(v -> { classicsReturnScreen = "profile"; showClassics(); });
+        page.addView(classicsAccess, margins(-1, 0, -1, 10));
+
+        LinearLayout settingsRow = row();
+        settingsRow.setGravity(Gravity.CENTER_VERTICAL);
+        settingsRow.setPadding(dp(15), dp(14), dp(15), dp(14));
+        settingsRow.setBackground(background(SURFACE, 6, ACCENT, 1));
+        LinearLayout stCopy = column();
+        stCopy.addView(text("CONFIGURAÇÕES DO APLICATIVO", 12, TEXT, true));
+        stCopy.addView(text("Armazenamento, vídeo, controles, saves, 19 núcleos e B-CARD", 9, MUTED, false), margins(-1, 4, -1, 0));
+        settingsRow.addView(stCopy, new LinearLayout.LayoutParams(0, -2, 1));
+        settingsRow.addView(text("ABRIR  ›", 8, ACCENT, true));
+        settingsRow.setOnClickListener(v -> openSettingsFrom("profile"));
+        page.addView(settingsRow);
+
+        page.addView(sectionHeading("ATUALIZAÇÕES", "", null), margins(-1, 24, -1, 10));
         LinearLayout updateCard = column();
         updateCard.setPadding(dp(16), dp(16), dp(16), dp(16));
         updateCard.setBackground(background(SURFACE, 4, LINE, 1));
@@ -5443,14 +6978,253 @@ public final class MainActivity extends Activity {
         updateCard.addView(updateAction, margins(-1, 15, -1, 0, 46));
         updateCard.addView(text("O Android sempre pedirá sua confirmação antes de instalar. Biblioteca offline, capas e anotações permanecem no aparelho.", 7, MUTED, false), margins(-1, 10, -1, 0));
         page.addView(updateCard);
-        page.addView(text("BRUMCLASSICS+ · " + MobileUpdateManager.DISPLAY_VERSION, 7, Color.rgb(66, 71, 80), true), margins(-1, 32, -1, 28));
+
+        page.addView(noteCard("PRIVACIDADE E SEGURANÇA",
+                "Tokens do launcher, RetroAchievements e controles MURB ficam cifrados no Android Keystore. Nenhuma telemetria ou senha bruta é armazenada."),
+                margins(-1, 18, -1, 0));
+        page.addView(text("BRUMCLASSICS+ · " + MobileUpdateManager.DISPLAY_VERSION, 7, Color.rgb(66, 71, 80), true), margins(-1, 24, -1, 28));
         setScreen("profile", scroll);
+    }
+
+    private void showConflictsDialog(List<Game> noteConflictGames) {
+        LinearLayout panel = gamingDialogPanel();
+        if (nativeAutoSaveQueue != null) {
+            for (NativeAutoSaveQueue.Entry entry : nativeAutoSaveQueue.allEntries()) {
+                if (!entry.conflict) continue;
+                LinearLayout row = column();
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                row.setBackground(background(SURFACE, 8, Color.rgb(255, 196, 102), 1));
+                row.addView(text("SAVE .SRM · " + (entry.title.isEmpty() ? entry.canonicalGameId : entry.title), 12, TEXT, true));
+                row.addView(text(entry.lastError.isEmpty() ? "Divergência entre save do celular e do PC." : entry.lastError,
+                        10, Color.rgb(255, 196, 102), false), margins(-1, 3, -1, 8));
+                LinearLayout btns = row();
+                Button keepPhone = gamingAction("Usar celular", true, v -> {
+                    resolveQueuedSaveConflict(entry, "keep_phone");
+                });
+                Button usePc = gamingAction("Usar PC", false, v -> {
+                    resolveQueuedSaveConflict(entry, "use_pc");
+                });
+                btns.addView(keepPhone, weightedMargins(0, 0, 5, 0));
+                btns.addView(usePc, weightedMargins(5, 0, 0, 0));
+                keepPhone.getLayoutParams().height = dp(40);
+                usePc.getLayoutParams().height = dp(40);
+                row.addView(btns);
+                panel.addView(row, margins(-1, 0, -1, 10));
+            }
+        }
+        if (noteConflictGames != null) {
+            for (Game g : noteConflictGames) {
+                LinearLayout row = column();
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                row.setBackground(background(SURFACE, 8, LINE, 1));
+                row.addView(text("ANOTAÇÕES · " + g.title, 12, TEXT, true));
+                row.addView(text(bridgeClient.companionConflictSummary(g.id), 10, MUTED, false), margins(-1, 3, -1, 8));
+                Button discard = gamingAction("Usar anotações do PC (descartar rascunho local)", false, v -> {
+                    bridgeClient.discardCompanionDraft(g.id);
+                    Toast.makeText(this, "Rascunho local descartado para " + g.title, Toast.LENGTH_SHORT).show();
+                    showProfile();
+                });
+                row.addView(discard, new LinearLayout.LayoutParams(-1, dp(40)));
+                panel.addView(row, margins(-1, 0, -1, 10));
+            }
+        }
+        if (panel.getChildCount() == 0) {
+            panel.addView(text("Nenhum conflito pendente.", 12, MUTED, false));
+        }
+        ScrollView scroll = scroll();
+        scroll.addView(panel);
+        new AlertDialog.Builder(this).setTitle("Conflitos de Sincronização").setView(scroll).setPositiveButton("Fechar", null).show();
+    }
+
+    private void resolveQueuedSaveConflict(NativeAutoSaveQueue.Entry entry, String choice) {
+        if (entry == null || nativeAutoSaveQueue == null || !bridgeClient.isConfigured() || !"connected".equals(syncState)) {
+            Toast.makeText(this, "Conecte-se ao PC para resolver conflitos de save.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        File sysDir = new File(new File(getFilesDir(), "integrated-emulator"), "system");
+        IntegratedEmulatorLaunch target = new IntegratedEmulatorLaunch(
+                entry.canonicalGameId,
+                entry.title.isEmpty() ? entry.canonicalGameId : entry.title,
+                entry.canonicalGameId,
+                entry.systemId,
+                "",
+                entry.coreId,
+                entry.coreId,
+                entry.coreVersion,
+                "",
+                0,
+                null,
+                "",
+                new File(entry.saveFilePath),
+                entry.manifestFilePath.isEmpty() ? null : new File(entry.manifestFilePath),
+                sysDir
+        );
+        bridgeClient.syncNativeSaveAsync(target, entry.linkedGameId, choice, new BridgeClient.NativeSaveSyncCallback() {
+            @Override public void onResult(BridgeClient.NativeSaveSyncResult result) {
+                if ("synced".equals(result.status) || "up-to-date".equals(result.status)) {
+                    nativeAutoSaveQueue.remove(entry.canonicalGameId);
+                }
+                Toast.makeText(MainActivity.this, result.message, Toast.LENGTH_LONG).show();
+                if ("profile".equals(currentScreen)) showProfile();
+                else if ("settings".equals(currentScreen)) showSettings();
+            }
+
+            @Override public void onError(String safeMessage) {
+                Toast.makeText(MainActivity.this, safeMessage, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void showSettings() {
+        android.content.SharedPreferences prefs = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE);
+        ScrollView scroll = scroll();
+        LinearLayout page = page();
+        scroll.addView(page);
+        page.addView(backHeader("CONFIGURAÇÕES", () -> navigate(settingsReturnScreen)));
+        page.addView(text("Preferências do BRUMCLASSICS+", 24, TEXT, true), margins(-1, 18, -1, 4));
+        page.addView(text("Armazenamento, gráficos, controles, saves automáticos, núcleos integrados e B-CARD.", 10, MUTED, false));
+
+        // 1. Armazenamento e Biblioteca Local
+        page.addView(sectionHeading("1 · ARMAZENAMENTO E BIBLIOTECA LOCAL", "", null), margins(-1, 24, -1, 10));
+        page.addView(text(classicsRepository.romFolderConfigured()
+                ? "Pasta de ROMs selecionada: " + classicsRepository.romFolderName()
+                : "Nenhuma pasta de ROMs autorizada neste celular.", 11, TEXT, true));
+        Button romBtn = primaryButton(classicsRepository.romFolderConfigured() ? "ALTERAR PASTA DE ROMS" : "SELECIONAR PASTA DE ROMS");
+        romBtn.setOnClickListener(v -> chooseTree(REQUEST_ROM_TREE));
+        page.addView(romBtn, margins(-1, 10, -1, 8, 46));
+        if (classicsRepository.romFolderConfigured()) {
+            Button rescanBtn = gamingAction("Verificar pasta de ROMs agora", false, v -> {
+                Toast.makeText(this, "Verificando pasta de ROMs…", Toast.LENGTH_SHORT).show();
+                modelExecutor.execute(() -> {
+                    try {
+                        classicsRepository.scan();
+                        verifiedGamingClassics = classicsRepository.accessibleForGaming();
+                        handler.post(() -> {
+                            Toast.makeText(this, "Pasta de ROMs atualizada.", Toast.LENGTH_SHORT).show();
+                            if ("settings".equals(currentScreen)) showSettings();
+                        });
+                    } catch (Exception error) {
+                        handler.post(() -> Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show());
+                    }
+                });
+            });
+            page.addView(rescanBtn, margins(-1, 0, -1, 8, 44));
+        }
+        ClassicDriveCloudRules.ScanCheckpoint driveCp = driveCloudService.getCheckpoint();
+        String freeSpaceText = Formatter.formatFileSize(this, driveCloudService.getAvailableFreeSpaceBytes());
+        page.addView(text(driveCp.rootFolderId.isEmpty()
+                ? "Google Drive · Espaço livre no aparelho: " + freeSpaceText
+                : "Google Drive: " + driveCp.itemsById.size() + " catálogo(s) · Livre: " + freeSpaceText,
+                10, MUTED, false), margins(-1, 4, -1, 6));
+        page.addView(gamingAction("Configurar biblioteca em nuvem (Google Drive)", false, v -> showGamingDriveDialog()),
+                margins(-1, 0, -1, 8, 44));
+        page.addView(offlinePreferenceToggle("CAPAS OFFLINE OTIMIZADAS", "Miniaturas menores economizam dados e armazenamento", "offline_covers", bridgeClient.offlineCovers()));
+        page.addView(offlinePreferenceToggle("ATIVIDADE OFFLINE", "Sessões recentes ficam disponíveis sem o computador", "offline_activity", bridgeClient.offlineActivity()));
+        page.addView(offlinePreferenceToggle("NOTIFICAÇÕES OFFLINE", "Central útil, sem repetir avisos iguais", "offline_notifications", bridgeClient.offlineNotifications()));
+
+        // 2. Vídeo e Resolução
+        page.addView(sectionHeading("2 · VÍDEO E RESOLUÇÃO", "", null), margins(-1, 24, -1, 10));
+        GraphicsResolutionRules.Settings gfxSettings = GraphicsResolutionPack.load(this);
+        page.addView(text("Perfil gráfico ativo: " + gfxSettings.profile + " · multiplicador " + gfxSettings.globalMultiplier + "x · filtro: " + gfxSettings.globalVideoFilter,
+                10, MUTED, false), margins(-1, 0, -1, 8));
+        page.addView(gamingAction("Configurar resolução, filtros e PSP HD", false, v -> showGamingGraphicsDialog()),
+                margins(-1, 0, -1, 10, 44));
+        Switch defaultFill = new Switch(this);
+        defaultFill.setText("Preencher tela por padrão ao abrir jogo");
+        defaultFill.setTextColor(TEXT);
+        defaultFill.setChecked(prefs.getBoolean("default_fill_display", false));
+        defaultFill.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("default_fill_display", checked).apply());
+        page.addView(defaultFill, margins(-1, 4, -1, 8));
+
+        // 3. Controles e Interface
+        page.addView(sectionHeading("3 · CONTROLES E INTERFACE", "", null), margins(-1, 24, -1, 10));
+        page.addView(gamingAction("Controles conectados e Gamepad para PC (LAN)", false, v -> showGamingControllers()),
+                margins(-1, 0, -1, 10, 44));
+        Switch haptics = new Switch(this);
+        haptics.setText("Vibração tátil nos botões virtuais");
+        haptics.setTextColor(TEXT);
+        haptics.setChecked(prefs.getBoolean("virtual_haptics", true));
+        haptics.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("virtual_haptics", checked).apply());
+        page.addView(haptics, margins(-1, 4, -1, 6));
+
+        Switch autoHide = new Switch(this);
+        autoHide.setText("Ocultar controle na tela com joystick conectado");
+        autoHide.setTextColor(TEXT);
+        autoHide.setChecked(prefs.getBoolean("auto_hide_pad_with_controller", false));
+        autoHide.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("auto_hide_pad_with_controller", checked).apply());
+        page.addView(autoHide, margins(-1, 4, -1, 6));
+
+        LinearLayout animRow = row();
+        animRow.setGravity(Gravity.CENTER_VERTICAL);
+        animRow.setPadding(0, dp(10), 0, dp(10));
+        LinearLayout animCopy = column();
+        animCopy.addView(text("ANIMAÇÕES SUAVES", 11, TEXT, true));
+        animCopy.addView(text("Transições de tela e abertura 3D da Pokédex Kanto", 9, MUTED, false), margins(-1, 3, -1, 0));
+        animRow.addView(animCopy, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch smoothAnimationsSwitch = new Switch(this);
+        smoothAnimationsSwitch.setChecked(prefs.getBoolean("smooth_animations", true));
+        smoothAnimationsSwitch.setOnCheckedChangeListener((button, checked) -> {
+            prefs.edit().putBoolean("smooth_animations", checked).apply();
+        });
+        animRow.addView(smoothAnimationsSwitch);
+        page.addView(animRow, margins(-1, 4, -1, 6));
+
+        // 4. Emulação, Áudio e Saves
+        page.addView(sectionHeading("4 · EMULAÇÃO, ÁUDIO E SAVES", "", null), margins(-1, 24, -1, 10));
+        Switch autoSaveSync = new Switch(this);
+        autoSaveSync.setText("Auto Save Sync com o PC (ao abrir/sair)");
+        autoSaveSync.setTextColor(TEXT);
+        autoSaveSync.setChecked(prefs.getBoolean("auto_save_sync", true));
+        autoSaveSync.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("auto_save_sync", checked).apply());
+        page.addView(autoSaveSync, margins(-1, 2, -1, 8));
+
+        int pendingSrm = nativeAutoSaveQueue == null ? 0 : nativeAutoSaveQueue.pendingCount();
+        int conflictSrm = nativeAutoSaveQueue == null ? 0 : nativeAutoSaveQueue.conflictCount();
+        page.addView(text("Fila offline de saves (.srm): " + pendingSrm + " pendente(s), " + conflictSrm + " conflito(s).",
+                10, conflictSrm > 0 ? Color.rgb(255, 196, 102) : MUTED, true), margins(-1, 2, -1, 6));
+        Button syncPendingBtn = gamingAction("Sincronizar saves pendentes", false, v -> drainNativeSaveQueueAsync(true));
+        page.addView(syncPendingBtn, margins(-1, 0, -1, 8, 44));
+        page.addView(gamingAction("Gerenciar conta RetroAchievements", false, v -> showGamingRetroAccount()),
+                margins(-1, 0, -1, 8, 44));
+        page.addView(gamingAction("RetroArch e Runtime Logs (compatibilidade)", false, v -> openClassicSettingsFrom("settings")),
+                margins(-1, 0, -1, 10, 44));
+        page.addView(noteCard("NÚCLEOS INTEGRADOS · BRUM CORE",
+                "19 núcleos nativos integrados no aplicativo (GB/GBC, GBA, NES, SNES, Mega Drive/Sega CD/32X, N64, NDS, 3DS/Azahar, PS1, PS2, PSP/PPSSPP, GameCube/Wii, Dreamcast, Saturn, Arcade/Neo Geo)."),
+                margins(-1, 2, -1, 6));
+
+        // 5. B-CARD · Classics
+        page.addView(sectionHeading("5 · B-CARD · CLASSICS", "", null), margins(-1, 24, -1, 10));
+        page.addView(text("Modo padrão de inicialização para Classics ao enviar B-CARD ao computador.", 10, MUTED, false), margins(-1, 0, -1, 8));
+        String currentBcard = prefs.getString("bcard_classics_mode", "continue-auto");
+        LinearLayout bcardRow = row();
+        String[][] bcardModes = {
+                {"new", "NOVO JOGO"},
+                {"continue-auto", "CONTINUAR AUTO"},
+                {"continue-manual", "SAVE MANUAL"}
+        };
+        for (int i = 0; i < bcardModes.length; i++) {
+            final String modeKey = bcardModes[i][0];
+            Button modeBtn = gamingAction(bcardModes[i][1], modeKey.equals(currentBcard), v -> {
+                prefs.edit().putString("bcard_classics_mode", modeKey).apply();
+                showSettings();
+            });
+            modeBtn.setTextSize(10);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            if (i < bcardModes.length - 1) lp.rightMargin = dp(6);
+            bcardRow.addView(modeBtn, lp);
+        }
+        page.addView(bcardRow, margins(-1, 0, -1, 28));
+        setScreen("settings", scroll);
     }
 
     private void handleBackNavigation() {
         if ("loading".equals(currentScreen)) return;
         if ("details".equals(currentScreen)) {
             navigate(detailsReturnScreen);
+        } else if ("settings".equals(currentScreen)) {
+            navigate(settingsReturnScreen);
+        } else if ("stats".equals(currentScreen)) {
+            navigate(statsReturnScreen);
         } else if ("moments".equals(currentScreen)) {
             showCompanion();
         } else if ("bcard".equals(currentScreen)) {
@@ -5461,16 +7235,22 @@ public final class MainActivity extends Activity {
             navigate(classicDetailsReturnScreen);
         } else if ("classics".equals(currentScreen)) {
             navigate(classicsReturnScreen);
-        } else if ("gaming-details".equals(currentScreen) || "gaming-classic-details".equals(currentScreen)) {
+        } else if ("gaming-details".equals(currentScreen)
+                || "gaming-classic-details".equals(currentScreen)
+                || "gaming-unified-details".equals(currentScreen)
+                || "gaming-drive-details".equals(currentScreen)) {
             showGamingMode();
         } else if (currentScreen.startsWith("gaming")) {
             showHome();
         } else if ("classic-settings".equals(currentScreen)) {
-            showProfile();
+            navigate(classicSettingsReturnScreen);
         } else if ("library".equals(currentScreen) && !query.trim().isEmpty()) {
             query = "";
             showLibrary();
-        } else if ("library".equals(currentScreen) && (!"TODAS".equals(platformFilter) || !"TODOS".equals(genreFilter) || !"TODOS".equals(statusFilter) || !"TODOS".equals(progressFilter) || favoriteOnly)) {
+        } else if ("library".equals(currentScreen) && (libraryScope != MobileUiRules.LibraryScope.ALL
+                || !"TODAS".equals(platformFilter) || !"TODOS".equals(genreFilter)
+                || !"TODOS".equals(statusFilter) || !"TODOS".equals(progressFilter) || favoriteOnly)) {
+            libraryScope = MobileUiRules.LibraryScope.ALL;
             platformFilter = "TODAS";
             genreFilter = "TODOS";
             statusFilter = "TODOS";
@@ -5499,15 +7279,24 @@ public final class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark = new ImageView(this);
         mark.setImageResource(com.brumclassics.mobile.R.drawable.ic_launcher);
-        bar.addView(mark, new LinearLayout.LayoutParams(dp(31), dp(31)));
-        TextView brand = text("BRUMCLASSICS+", 12, TEXT, true);
-        brand.setLetterSpacing(.08f);
-        bar.addView(brand, margins(-2, 8, 0, 0));
-        Space spacer = new Space(this);
-        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-        TextView label = text(section, 7, MUTED, true);
-        label.setLetterSpacing(.16f);
-        bar.addView(label);
+        bar.addView(mark, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        TextView brand = text("BRUMCLASSICS+", 11, TEXT, true);
+        brand.setLetterSpacing(.07f);
+        brand.setSingleLine(true);
+        brand.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        ((LinearLayout.LayoutParams) brand.getLayoutParams()).leftMargin = dp(8);
+
+        bar.addView(connectionDotView(), margins(18, 0, 6, 0, 18));
+        float density = getResources().getDisplayMetrics().density;
+        bar.addView(topBarIconButton(new TopBarGlyphDrawable(TopBarGlyphDrawable.GLYPH_PROFILE, TEXT, density),
+                "Perfil", v -> showProfile()), margins(36, 0, 6, 0, 36));
+        bar.addView(gamingIcon(R.drawable.ic_gaming_gamepad, "Controles", v -> showGamingControllers()),
+                margins(36, 0, 6, 0, 36));
+        bar.addView(topBarIconButton(new TopBarGlyphDrawable(TopBarGlyphDrawable.GLYPH_QR, TEXT, density),
+                "Ler QR Code", v -> launchQrScanner(REQUEST_QR_GLOBAL, "mybrum")), margins(36, 0, 6, 0, 36));
+        bar.addView(gamingIcon(R.drawable.ic_gaming_settings, "Configurações", v -> openSettingsFrom(currentScreen)),
+                new LinearLayout.LayoutParams(dp(36), dp(36)));
         return bar;
     }
 
@@ -5822,7 +7611,9 @@ public final class MainActivity extends Activity {
         LinearLayout form = column();
         form.setPadding(dp(22), dp(8), dp(22), 0);
         TextView note = text("O computador e o celular precisam estar na mesma rede Wi-Fi.", 10, MUTED, false);
-        form.addView(note, margins(-1, 0, -1, 15));
+        form.addView(note, margins(-1, 0, -1, 10));
+        Button qrBtn = gamingAction("LER QR CODE", false, v -> {});
+        form.addView(qrBtn, margins(-1, 0, -1, 12, 44));
         EditText host = pairingField("Endereço do computador", hostValue);
         EditText port = pairingField("Porta", String.valueOf(portValue));
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -5839,6 +7630,10 @@ public final class MainActivity extends Activity {
             .setNegativeButton("CANCELAR", null)
             .setPositiveButton("CONECTAR", null)
             .create();
+        qrBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            launchQrScanner(REQUEST_QR_PAIR, "pair");
+        });
         dialog.setOnShowListener(ignored -> {
             dialog.getWindow().setBackgroundDrawable(background(RAISED, 4, LINE, 1));
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(MUTED);
