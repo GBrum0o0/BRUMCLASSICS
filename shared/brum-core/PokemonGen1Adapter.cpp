@@ -49,7 +49,7 @@ PokemonSnapshot PokemonGen1Adapter::inspectRam(const PokedexHostContext& c) cons
     if(!c.verifiedEnglishGbRam || game_.japanese)return s;
     const unsigned shift=game_.gameTitle.find("Yellow")!=std::string::npos?1:0;
     std::array<uint8_t,8+6*44> party{};uint8_t tid[2]{},map=0,owned[19]{};
-    if(!read(c,0xD163-shift,party.data(),party.size(),0xC000) || !read(c,0xD359-shift,tid,2,0xC000) || !read(c,0xD2F7-shift,owned,19,0xC000) || !read(c,0xD35E-shift,&map,1,0xC000))return s;
+    if(!read(c,0xD163 - shift,party.data(),party.size(),0xC000) || !read(c,0xD359 - shift,tid,2,0xC000) || !read(c,0xD2F7 - shift,owned,19,0xC000) || !read(c,0xD35E - shift,&map,1,0xC000))return s;
     // Empty zero-filled boot RAM is not an initialized party: terminator is FF.
     if(!list(s,{party.data(),party.size()},0,6,44,"party"))return {};
     s.trainerId=be16(tid);
