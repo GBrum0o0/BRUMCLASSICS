@@ -230,29 +230,107 @@ public final class ClassicDriveCloudRules {
     }
 
     public static String detectSystemHint(String relativePath, String filename) {
-        String joined = ((relativePath == null ? "" : relativePath) + "/" + (filename == null ? "" : filename))
-            .toLowerCase(Locale.ROOT).replace('\\', '/');
+        String rel = relativePath == null ? "" : relativePath;
+        String file = filename == null ? "" : filename;
+        String combined = (rel.isEmpty() ? "" : rel + "/") + file;
+        String[] rawParts = combined.toLowerCase(Locale.ROOT).replace('\\', '/').split("/");
+        List<String> parts = new ArrayList<>();
+        for (String p : rawParts) {
+            if (!p.isEmpty()) parts.add(p);
+        }
+        if (!parts.isEmpty()) {
+            parts.remove(parts.size() - 1);
+        }
         String ext = ClassicsRules.extension(filename);
-        if (joined.contains("ppsspp") || joined.contains("/psp/") || joined.contains("/playstation portable/") || joined.contains("/sony psp/") || "cso".equals(ext)) return "psp";
-        if (joined.contains("/nds/") || "nds".equals(ext)) return "nds";
-        if (joined.contains("/3ds/") || "3ds".equals(ext) || "3dsx".equals(ext) || "cci".equals(ext) || "cxi".equals(ext)) return "3ds";
-        if (joined.contains("/gba/") || "gba".equals(ext)) return "gba";
-        if (joined.contains("/gbc/") || "gbc".equals(ext)) return "gbc";
-        if (joined.contains("/gb/") || "gb".equals(ext)) return "gb";
-        if (joined.contains("/snes/") || "sfc".equals(ext) || "smc".equals(ext)) return "snes";
-        if (joined.contains("/nes/") || "nes".equals(ext)) return "nes";
-        if (joined.contains("/n64/") || "z64".equals(ext) || "n64".equals(ext) || "v64".equals(ext)) return "n64";
-        if (joined.contains("/ps1/") || joined.contains("/psx/")) return "ps1";
-        if (joined.contains("/ps2/") || "isz".equals(ext)) return "ps2";
-        if (joined.contains("/dreamcast/") || "gdi".equals(ext)) return "dreamcast";
-        if (joined.contains("/genesis/") || joined.contains("/megadrive/") || "md".equals(ext) || "gen".equals(ext)) return "megadrive";
-        if (joined.contains("/sms/") || "sms".equals(ext)) return "sms";
-        if (joined.contains("/gg/") || "gg".equals(ext)) return "gg";
-        if (joined.contains("/pce/") || "pce".equals(ext)) return "pce";
-        if (joined.contains("/neogeo/") || "neo".equals(ext)) return "neogeo";
-        if (joined.contains("/ws/") || "ws".equals(ext)) return "ws";
-        if (joined.contains("/wsc/") || "wsc".equals(ext)) return "wsc";
-        return "";
+
+        // Nearest recognized console folder wins (mirrors iOS ClassicDriveCloudService).
+        for (int i = parts.size() - 1; i >= 0; i--) {
+            String folder = parts.get(i).trim();
+            switch (folder) {
+                case "psp": case "ppsspp": case "playstation portable": case "sony psp":
+                    return "psp";
+                case "ps2": case "playstation 2": case "sony playstation 2":
+                    return "ps2";
+                case "ps1": case "psx": case "playstation": case "playstation 1": case "sony playstation":
+                    return "ps1";
+                case "nds": case "ds": case "nintendo ds":
+                    return "nds";
+                case "3ds": case "n3ds": case "nintendo 3ds":
+                    return "3ds";
+                case "gba": case "game boy advance": case "gameboy advance":
+                    return "gba";
+                case "gbc": case "game boy color": case "gameboy color":
+                    return "gbc";
+                case "gb": case "game boy": case "gameboy":
+                    return "gb";
+                case "snes": case "sfc": case "super nintendo": case "super famicom":
+                    return "snes";
+                case "nes": case "famicom": case "nintendo": case "nintendo entertainment system":
+                    return "nes";
+                case "n64": case "nintendo 64":
+                    return "n64";
+                case "gamecube": case "gc": case "nintendo gamecube":
+                    return "gamecube";
+                case "wii": case "nintendo wii":
+                    return "wii";
+                case "wiiu": case "wii u": case "nintendo wii u":
+                    return "wiiu";
+                case "dreamcast": case "dc": case "sega dreamcast":
+                    return "dreamcast";
+                case "saturn": case "sega saturn":
+                    return "saturn";
+                case "segacd": case "sega cd": case "megacd": case "mega cd":
+                    return "segacd";
+                case "32x": case "sega 32x":
+                    return "32x";
+                case "genesis": case "megadrive": case "mega drive": case "sega genesis": case "md":
+                    return "megadrive";
+                case "sms": case "master system": case "sega master system":
+                    return "sms";
+                case "gg": case "game gear": case "sega game gear": case "gamegear":
+                    return "gg";
+                case "pce": case "pc engine": case "turbografx-16": case "turbografx 16":
+                    return "pce";
+                case "neogeo": case "neo geo": case "neo-geo":
+                    return "neogeo";
+                case "ws": case "wonderswan":
+                    return "ws";
+                case "wsc": case "wonderswan color":
+                    return "wsc";
+                case "atari2600": case "a2600": case "atari 2600":
+                    return "atari2600";
+                case "arcade": case "mame": case "fbneo":
+                    return "arcade";
+                default:
+                    break;
+            }
+        }
+
+        switch (ext) {
+            case "cso": return "psp";
+            case "nds": return "nds";
+            case "3ds": case "3dsx": case "z3dsx": case "cci": case "zcci": case "cxi": case "zcxi": case "app":
+                return "3ds";
+            case "gba": return "gba";
+            case "gbc": return "gbc";
+            case "gb": return "gb";
+            case "sfc": case "smc": return "snes";
+            case "nes": return "nes";
+            case "z64": case "n64": case "v64": return "n64";
+            case "rvz": case "gcz": case "ciso": case "gcm": return "gamecube";
+            case "isz": case "elf": return "ps2";
+            case "cdi": case "gdi": return "dreamcast";
+            case "md": case "gen": case "smd": return "megadrive";
+            case "32x": return "32x";
+            case "sms": return "sms";
+            case "gg": return "gg";
+            case "pce": return "pce";
+            case "neo": return "neogeo";
+            case "ws": return "ws";
+            case "wsc": return "wsc";
+            case "a26": return "atari2600";
+            default: return "";
+        }
     }
 
     public static ParsedFolderPage parseFolderHtml(String html, String parentRelativePath, String folderId, int nextDepth) {

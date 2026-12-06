@@ -19,6 +19,8 @@ public final class LocalClassic {
     public String coreId = "";
     public String launcherGameId = "";
     public int raGameId;
+    public String raHash = "";
+    public boolean raAutoIdentified;
     public long lastPlayedAt;
     public String progressTitle = "";
     public String progressUsername = "";
@@ -90,7 +92,10 @@ public final class LocalClassic {
         result.put("filename", filename); result.put("title", title); result.put("fileSize", fileSize);
         result.put("canonicalGameId", canonicalGameId); result.put("contentSha256", contentSha256);
         result.put("systemId", systemId); result.put("coreId", coreId);
-        result.put("launcherGameId", launcherGameId); result.put("raGameId", raGameId); result.put("lastPlayedAt", lastPlayedAt);
+        result.put("launcherGameId", launcherGameId); result.put("raGameId", raGameId);
+        result.put("raHash", raHash == null ? "" : raHash);
+        result.put("raAutoIdentified", raAutoIdentified);
+        result.put("lastPlayedAt", lastPlayedAt);
         result.put("progressTitle", progressTitle); result.put("progressUsername", progressUsername); result.put("progressUpdatedAt", progressUpdatedAt);
         JSONArray rows = new JSONArray(); for (Achievement achievement : achievements) rows.put(achievement.toJson()); result.put("achievements", rows);
         result.put("streamId", streamId); result.put("lastObservedSeconds", lastObservedSeconds);
@@ -103,6 +108,8 @@ public final class LocalClassic {
         LocalClassic game = new LocalClassic(item.optString("id"), item.optString("uri"), item.optString("relativePath"),
             item.optString("filename"), item.optString("title"), Math.max(0L, item.optLong("fileSize")));
         game.launcherGameId = item.optString("launcherGameId"); game.raGameId = Math.max(0, item.optInt("raGameId"));
+        game.raHash = item.optString("raHash", "");
+        game.raAutoIdentified = item.optBoolean("raAutoIdentified", false);
         game.canonicalGameId = item.optString("canonicalGameId"); game.contentSha256 = item.optString("contentSha256");
         game.systemId = item.optString("systemId"); game.coreId = item.optString("coreId");
         game.lastPlayedAt = Math.max(0L, item.optLong("lastPlayedAt")); game.progressTitle = item.optString("progressTitle");

@@ -9,8 +9,10 @@ import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.util.AtomicFile;
 
+import com.brumclassics.mobile.BuildConfig;
 import com.brumclassics.mobile.emulation.IntegratedEmulatorLaunch;
 import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
+import com.brumclassics.mobile.emulation.RetroAchievementsConsole;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -37,6 +39,28 @@ public final class ClassicsRepository {
     private static final int MAX_FILES = 10_000;
     private static final long MAX_ROM_BYTES = 8L * 1024L * 1024L * 1024L;
     private static final long MAX_SESSION_SECONDS = 24L * 60L * 60L;
+    private static final long MAX_FIRMWARE_BYTES = 64L * 1024L * 1024L;
+
+    public interface HashProvider {
+        String computeHash(LocalClassic game, String systemId, File localRomFile) throws Exception;
+    }
+
+    public static final class AutoIdentifyResult {
+        public final int gameId;
+        public final String hash;
+        public final boolean identified;
+        public final boolean autoIdentified;
+        public final String note;
+
+        public AutoIdentifyResult(int gameId, String hash, boolean identified, boolean autoIdentified, String note) {
+            this.gameId = Math.max(0, gameId);
+            this.hash = hash == null ? "" : hash;
+            this.identified = identified;
+            this.autoIdentified = autoIdentified;
+            this.note = note == null ? "" : note;
+        }
+    }
+
     private final Context context;
     private final ContentResolver resolver;
     private final SharedPreferences preferences;
@@ -83,8 +107,7 @@ public final class ClassicsRepository {
             if (!isLocalDriveDownload && !hasFolder) continue;
             if (!isAccessible(game)) continue;
             String ext = ClassicsRules.extension(game.filename);
-            if ((game.systemId == null || game.systemId.isEmpty())
-                    && ("iso".equals(ext) || "pbp".equals(ext) || "prx".equals(ext))) {
+            if ((game.systemId == null || game.systemId.isEmpty()) && needsStreamSystemProbe(ext)) {
                 String pathHint = (rootName == null || rootName.isEmpty())
                         ? game.relativePath : rootName + "/" + game.relativePath;
                 try (InputStream input = openClassicInputStream(game.uri)) {
@@ -104,6 +127,7 @@ public final class ClassicsRepository {
         }
         return accessible;
     }
+
     public boolean romFolderConfigured() { return !preferences.getString("rom_tree", "").isEmpty(); }
     public boolean runtimeFolderConfigured() { return !preferences.getString("runtime_tree", "").isEmpty(); }
     public String romFolderName() { return preferences.getString("rom_tree_name", "ROMs"); }
@@ -111,6 +135,16 @@ public final class ClassicsRepository {
     public String raUsername() { return secrets.get("ra_username"); }
     public String raKey() { return secrets.get("ra_key"); }
     public String raRuntimeToken() { return secrets.get("ra_runtime_token"); }
+
+    public boolean hasRaRuntimeToken() {
+        String token = raRuntimeToken();
+        return token != null && !token.trim().isEmpty();
+    }
+
+    public boolean hasRaWebApiKeyOnly() {
+        String key = raKey();
+        return !hasRaRuntimeToken() && key != null && !key.trim().isEmpty();
+    }
 
     public void configureRetroAchievements(String username, String key) throws Exception {
         String cleanUser = username == null ? "" : username.trim(); String cleanKey = key == null ? "" : key.trim();
@@ -130,7 +164,7 @@ public final class ClassicsRepository {
         conn.setDoOutput(true);
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(15000);
-        conn.setRequestProperty("User-Agent", "BRUMCLASSICSAndroid/0.34.0");
+        conn.setRequestProperty("User-Agent", "BRUMCLASSICSAndroid/" + BuildConfig.VERSION_NAME);
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
         try {
             byte[] payload = body.getBytes(StandardCharsets.UTF_8);
@@ -198,10 +232,208 @@ public final class ClassicsRepository {
             game.progressTitle = "";
             game.progressUpdatedAt = 0;
             game.achievements.clear();
+            game.raAutoIdentified = false;
         }
         game.raGameId = nextId;
         game.launcherGameId = launcherGameId == null ? "" : launcherGameId;
         save();
+    }
+
+    public synchronized boolean recordAutoIdentifiedRaGameId(String idOrFilename, int gameId) throws Exception {
+        return recordAutoIdentifiedRaGameId(idOrFilename, gameId, "");
+    }
+
+    public synchronized boolean recordAutoIdentifiedRaGameId(String idOrFilename, int gameId, String hash) throws Exception {
+        if (gameId <= 0 || idOrFilename == null || idOrFilename.trim().isEmpty()) return false;
+        LocalClassic current = find(idOrFilename);
+        if (current == null) {
+            for (LocalClassic item : games) {
+                if (item.filename != null && item.filename.equalsIgnoreCase(idOrFilename.trim())) {
+                    current = item;
+                    break;
+                }
+            }
+        }
+        if (current == null) return false;
+        String cleanHash = hash == null ? "" : hash.trim().toLowerCase(Locale.ROOT);
+        String nextHash = cleanHash.isEmpty() ? (current.raHash == null ? "" : current.raHash) : cleanHash;
+        if (current.raGameId != gameId || !nextHash.equals(current.raHash) || !current.raAutoIdentified) {
+            if (current.raGameId != gameId) {
+                current.progressUsername = "";
+                current.progressTitle = "";
+                current.progressUpdatedAt = 0;
+                current.achievements.clear();
+            }
+            current.raGameId = gameId;
+            current.raHash = nextHash;
+            current.raAutoIdentified = true;
+            save();
+        }
+        return true;
+    }
+
+    public AutoIdentifyResult autoIdentifyRetroAchievementsBlocking(LocalClassic game,
+                                                                    RetroAchievementsClient client,
+                                                                    HashProvider hashProvider) throws Exception {
+        return autoIdentifyRetroAchievementsBlocking(game, client, hashProvider, false);
+    }
+
+    public AutoIdentifyResult autoIdentifyRetroAchievementsBlocking(LocalClassic game,
+                                                                    RetroAchievementsClient client,
+                                                                    HashProvider hashProvider,
+                                                                    boolean force) throws Exception {
+        if (game == null || client == null || hashProvider == null) {
+            throw new IllegalArgumentException("Parâmetros obrigatórios para auto-identificação RetroAchievements.");
+        }
+        LocalClassic stored;
+        String systemId;
+        synchronized (this) {
+            stored = find(game.id);
+            if (stored == null) throw new IllegalStateException("Atualize a pasta de ROMs antes de identificar.");
+            String prevSys = stored.systemId;
+            ensureIdentity(stored);
+            if (!stored.systemId.equals(prevSys)) save();
+            systemId = stored.systemId;
+        }
+        if ("3ds".equalsIgnoreCase(systemId)) {
+            return new AutoIdentifyResult(0, "", false, false,
+                "Nintendo 3DS não possui suporte oficial no RetroAchievements.");
+        }
+        if (RetroAchievementsConsole.idForSystem(systemId) == 0) {
+            return new AutoIdentifyResult(0, "", false, false,
+                "Este sistema não possui suporte ao RetroAchievements.");
+        }
+        if (!force && stored.raGameId > 0) {
+            if (stored.achievements.isEmpty()) {
+                refreshStoredProgressBestEffort(stored.id, stored.raGameId, client);
+            }
+            return new AutoIdentifyResult(stored.raGameId, stored.raHash, true, stored.raAutoIdentified, "");
+        }
+
+        File localRom = resolveRomFileForHashing(stored);
+        String rawHash = hashProvider.computeHash(stored, systemId, localRom);
+        String cleanHash = rawHash == null ? "" : rawHash.trim().toLowerCase(Locale.ROOT);
+        if (cleanHash.isEmpty()) {
+            String ext = ClassicsRules.extension(stored.filename);
+            String note;
+            if ("cso".equals(ext) || "chd".equals(ext) || "rvz".equals(ext) || "7z".equals(ext)) {
+                note = "Formato ." + ext + " não suportado para identificação automática por hash neste aparelho (use .iso/.cue/.gba/.sfc ou inicie o jogo).";
+            } else {
+                note = "Não foi possível calcular o hash oficial desta ROM.";
+            }
+            return new AutoIdentifyResult(0, "", false, false, note);
+        }
+
+        int resolvedGameId = client.resolveGameIdBlocking(cleanHash);
+        if (resolvedGameId > 0) {
+            RetroAchievementsClient.ProgressResult progress = fetchProgressBestEffort(resolvedGameId, client);
+            String username = raUsername();
+            synchronized (this) {
+                LocalClassic current = find(stored.id);
+                if (current != null && (current.raGameId <= 0 || current.raGameId == resolvedGameId || force)) {
+                    if (current.raGameId != resolvedGameId) {
+                        current.progressUsername = "";
+                        current.progressTitle = "";
+                        current.progressUpdatedAt = 0;
+                        current.achievements.clear();
+                    }
+                    current.raGameId = resolvedGameId;
+                    current.raHash = cleanHash;
+                    current.raAutoIdentified = true;
+                    if (progress != null && !username.isEmpty()) {
+                        current.progressUsername = username;
+                        current.progressTitle = progress.title;
+                        current.progressUpdatedAt = System.currentTimeMillis();
+                        current.achievements.clear();
+                        current.achievements.addAll(progress.achievements);
+                    }
+                    save();
+                }
+            }
+            return new AutoIdentifyResult(resolvedGameId, cleanHash, true, true, "");
+        }
+
+        synchronized (this) {
+            LocalClassic current = find(stored.id);
+            if (current != null) {
+                current.raHash = cleanHash;
+                save();
+            }
+        }
+        String prefix = cleanHash.length() >= 8 ? cleanHash.substring(0, 8) : cleanHash;
+        return new AutoIdentifyResult(0, cleanHash, false, false,
+            "Hash oficial (" + prefix + "…) não encontrado no catálogo RetroAchievements (pode ser hack, tradução ou versão alternativa).");
+    }
+
+    private RetroAchievementsClient.ProgressResult fetchProgressBestEffort(int gameId, RetroAchievementsClient client) {
+        String username = raUsername();
+        if (username == null || username.trim().isEmpty()) return null;
+        String key = raKey();
+        if (key != null && !key.trim().isEmpty()) {
+            try { return client.fetchProgressBlocking(gameId, username, key); } catch (Exception ignored) {}
+        }
+        String token = raRuntimeToken();
+        if (token != null && !token.trim().isEmpty()) {
+            try { return client.fetchProgressViaRuntimeBlocking(gameId, username, token); } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    private void refreshStoredProgressBestEffort(String id, int gameId, RetroAchievementsClient client) {
+        RetroAchievementsClient.ProgressResult progress = fetchProgressBestEffort(gameId, client);
+        if (progress == null) return;
+        String username = raUsername();
+        synchronized (this) {
+            LocalClassic current = find(id);
+            if (current != null && current.raGameId == gameId && !username.isEmpty()) {
+                current.progressUsername = username;
+                current.progressTitle = progress.title;
+                current.progressUpdatedAt = System.currentTimeMillis();
+                current.achievements.clear();
+                current.achievements.addAll(progress.achievements);
+                try { save(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private File resolveRomFileForHashing(LocalClassic stored) throws Exception {
+        File local = localFileFromUri(stored.uri);
+        if (local != null && local.isFile()) return local;
+        String ext = ClassicsRules.extension(stored.filename);
+        if ("cue".equals(ext) || "m3u".equals(ext) || "gdi".equals(ext)) return null;
+        File playDirectory = new File(context.getCacheDir(), "integrated-play");
+        File rom;
+        if ("arcade".equals(stored.systemId) || "mame".equals(stored.systemId)) {
+            String safeName = new File(stored.filename).getName();
+            File arcadeDir = new File(playDirectory, stored.contentSha256);
+            if (!arcadeDir.isDirectory() && !arcadeDir.mkdirs()) return null;
+            rom = new File(arcadeDir, safeName);
+        } else {
+            rom = new File(playDirectory, stored.contentSha256 + "." + ext);
+        }
+        if (rom.isFile() && rom.length() > 0) return rom;
+        if (stored.fileSize <= 0 || stored.fileSize > MAX_ROM_BYTES) return null;
+        if (!playDirectory.isDirectory() && !playDirectory.mkdirs()) return null;
+        File temporary = new File(rom.getParentFile(), stored.contentSha256 + ".hash.tmp");
+        try (InputStream input = openClassicInputStream(stored.uri); FileOutputStream output = new FileOutputStream(temporary)) {
+            if (input == null) return null;
+            byte[] buffer = new byte[1024 * 1024];
+            int read;
+            long total = 0;
+            while ((read = input.read(buffer)) >= 0) {
+                if (read == 0) continue;
+                total += read;
+                if (total > MAX_ROM_BYTES) throw new IllegalStateException("A ROM ultrapassa o limite seguro do aplicativo.");
+                output.write(buffer, 0, read);
+            }
+            output.getFD().sync();
+        } catch (Exception error) {
+            temporary.delete();
+            throw error;
+        }
+        if (rom.exists() && !rom.delete()) { temporary.delete(); return null; }
+        if (!temporary.renameTo(rom)) { temporary.delete(); return null; }
+        return rom;
     }
 
     public synchronized boolean updateProgress(String id, int requestedGameId, String username, String title, List<LocalClassic.Achievement> achievements) throws Exception {
@@ -249,10 +481,17 @@ public final class ClassicsRepository {
             rom = localDownloaded;
         } else if (!directDocument) {
             File playDirectory = new File(context.getCacheDir(), "integrated-play");
-            rom = new File(playDirectory, stored.contentSha256 + "." + extension);
+            if ("arcade".equals(stored.systemId) || "mame".equals(stored.systemId)) {
+                String safeName = new File(stored.filename).getName();
+                File arcadeDir = new File(playDirectory, stored.contentSha256);
+                if (!arcadeDir.isDirectory() && !arcadeDir.mkdirs()) throw new IllegalStateException("Não foi possível preparar a área privada da ROM.");
+                rom = new File(arcadeDir, safeName);
+            } else {
+                rom = new File(playDirectory, stored.contentSha256 + "." + extension);
+            }
             if (!playDirectory.isDirectory() && !playDirectory.mkdirs()) throw new IllegalStateException("Não foi possível preparar a área privada da ROM.");
             if (!rom.isFile() || rom.length() != stored.fileSize) {
-                File temporary = new File(playDirectory, stored.contentSha256 + ".tmp");
+                File temporary = new File(rom.getParentFile(), stored.contentSha256 + ".tmp");
                 try (InputStream input = openClassicInputStream(stored.uri); FileOutputStream output = new FileOutputStream(temporary)) {
                     if (input == null) throw new IllegalStateException("O Android não liberou a leitura desta ROM.");
                     byte[] buffer = new byte[1024 * 1024]; int read; long total = 0;
@@ -280,14 +519,14 @@ public final class ClassicsRepository {
             File sysdata = new File(new File(systemDirectory, "Azahar"), "sysdata");
             if (!sysdata.isDirectory()) sysdata.mkdirs();
             for (String keyFile : new String[]{"aes_keys.txt", "seeddb.bin"}) {
-                File src = new File(systemDirectory, keyFile);
-                File dst = new File(sysdata, keyFile);
-                if (src.isFile() && (!dst.isFile() || dst.length() != src.length())) {
-                    try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
-                        byte[] buf = new byte[65536]; int n;
-                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                    } catch (Exception ignored) {}
-                }
+                copyFileIfChanged(new File(systemDirectory, keyFile), new File(sysdata, keyFile));
+            }
+        }
+        if ("dreamcast".equals(stored.systemId) || "dc".equals(stored.systemId)) {
+            File dcDir = new File(systemDirectory, "dc");
+            if (!dcDir.isDirectory()) dcDir.mkdirs();
+            for (String dcFile : new String[]{"dc_boot.bin", "dc_flash.bin"}) {
+                copyFileIfChanged(new File(systemDirectory, dcFile), new File(dcDir, dcFile));
             }
         }
         if ("neogeo".equals(stored.systemId) &&
@@ -486,9 +725,10 @@ public final class ClassicsRepository {
                     if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) { queue.addLast(new Node(documentId, relative)); continue; }
                     if (name == null || size <= 0 || size > MAX_ROM_BYTES) continue;
                     Uri document = DocumentsContract.buildDocumentUriUsingTree(tree, documentId);
-                    if (isNeoGeoFirmware(name)) { installFirmware(document, name, size); continue; }
-                    if ("aes_keys.txt".equalsIgnoreCase(name) || "seeddb.bin".equalsIgnoreCase(name)) {
-                        installFirmware(document, name, size);
+                    if (ClassicsRules.isFirmwareOrBiosFile(name)) {
+                        if (size <= MAX_FIRMWARE_BYTES) {
+                            try { installFirmware(document, name, size); } catch (Exception ignored) {}
+                        }
                         continue;
                     }
                     if (!ClassicsRules.accepts(name)) continue;
@@ -497,8 +737,7 @@ public final class ClassicsRepository {
                     if (game == null) game = new LocalClassic(id, document.toString(), relative, name, ClassicsRules.cleanTitle(name), size);
                     else { game.uri = document.toString(); game.relativePath = relative; game.filename = name; game.title = ClassicsRules.cleanTitle(name); game.fileSize = size; }
                     String ext = ClassicsRules.extension(name);
-                    if ((game.systemId == null || game.systemId.isEmpty())
-                            && ("iso".equals(ext) || "pbp".equals(ext) || "prx".equals(ext))) {
+                    if ((game.systemId == null || game.systemId.isEmpty()) && needsStreamSystemProbe(ext)) {
                         String pathHint = (rootName == null || rootName.isEmpty()) ? relative : rootName + "/" + relative;
                         try (InputStream input = resolver.openInputStream(document)) {
                             if (input != null) {
@@ -514,30 +753,77 @@ public final class ClassicsRepository {
         return result;
     }
 
-    private static boolean isNeoGeoFirmware(String name) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        return "aes.zip".equals(lower) || "neogeo.zip".equals(lower) || "neocd.zip".equals(lower) || "neocdz.zip".equals(lower);
+    private static boolean needsStreamSystemProbe(String ext) {
+        return "iso".equals(ext) || "pbp".equals(ext) || "prx".equals(ext)
+            || "cue".equals(ext) || "chd".equals(ext) || "m3u".equals(ext)
+            || "bin".equals(ext) || "zip".equals(ext) || "7z".equals(ext)
+            || "ciso".equals(ext) || "gcm".equals(ext);
     }
 
     private void installFirmware(Uri source, String name, long size) throws Exception {
-        if (size <= 0 || size > 64L * 1024L * 1024L) throw new IllegalStateException("A BIOS " + name + " tem tamanho inválido.");
+        if (size <= 0 || size > MAX_FIRMWARE_BYTES) throw new IllegalStateException("A BIOS " + name + " tem tamanho inválido.");
         File directory = new File(new File(context.getFilesDir(), "integrated-emulator"), "system");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IllegalStateException("Não foi possível preparar a pasta de BIOS.");
-        File target = new File(directory, name.toLowerCase(Locale.ROOT));
-        if (target.isFile() && target.length() == size) return;
+        File target = new File(directory, ClassicsRules.canonicalFirmwareFilename(name));
+        String existingSha = (target.isFile() && target.length() == size) ? sha256File(target) : "";
         File temporary = new File(directory, target.getName() + ".tmp");
+        String sourceSha;
         try (InputStream input = resolver.openInputStream(source); FileOutputStream output = new FileOutputStream(temporary)) {
             if (input == null) throw new IllegalStateException("O Android não liberou a BIOS " + name + ".");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] buffer = new byte[256 * 1024]; int read; long total = 0;
             while ((read = input.read(buffer)) >= 0) {
                 if (read == 0) continue;
-                total += read; if (total > 64L * 1024L * 1024L) throw new IllegalStateException("A BIOS " + name + " é grande demais.");
+                total += read; if (total > MAX_FIRMWARE_BYTES) throw new IllegalStateException("A BIOS " + name + " é grande demais.");
+                digest.update(buffer, 0, read);
                 output.write(buffer, 0, read);
             }
             output.getFD().sync();
+            sourceSha = hex(digest.digest());
         } catch (Exception error) { temporary.delete(); throw error; }
+        // BIOS images often share the same length; skip overwrite only when bytes match.
+        if (!existingSha.isEmpty() && existingSha.equals(sourceSha)) {
+            temporary.delete();
+            return;
+        }
         if (target.exists() && !target.delete()) { temporary.delete(); throw new IllegalStateException("Não foi possível atualizar a BIOS " + name + "."); }
         if (!temporary.renameTo(target)) { temporary.delete(); throw new IllegalStateException("Não foi possível instalar a BIOS " + name + "."); }
+    }
+
+    private static void copyFileIfChanged(File src, File dst) {
+        if (!src.isFile()) return;
+        try {
+            if (dst.isFile() && dst.length() == src.length() && sha256File(dst).equals(sha256File(src))) {
+                return;
+            }
+            File tmp = new File(dst.getParentFile(), dst.getName() + ".tmp");
+            try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[65536]; int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                out.getFD().sync();
+            } catch (Exception err) {
+                tmp.delete();
+                return;
+            }
+            if (dst.exists() && !dst.delete()) { tmp.delete(); return; }
+            if (!tmp.renameTo(dst)) tmp.delete();
+        } catch (Exception ignored) {}
+    }
+
+    private static String sha256File(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) digest.update(buf, 0, n);
+        }
+        return hex(digest.digest());
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder result = new StringBuilder(bytes.length * 2);
+        for (byte item : bytes) result.append(String.format(Locale.ROOT, "%02x", item & 0xff));
+        return result.toString();
     }
 
     private Long observedRuntime(String filename) throws Exception {

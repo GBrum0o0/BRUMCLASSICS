@@ -18,6 +18,67 @@ public final class ClassicDriveCloudServiceTest {
         if (!ClassicDriveCloudRules.isExcludedPcFile("Setup.exe") || !ClassicDriveCloudRules.isAcceptedClassicFile("Chrono Trigger.sfc")) {
             throw new AssertionError("Filtro PC vs ROM clássica incorreto");
         }
+        if (ClassicDriveCloudRules.isAcceptedClassicFile("scph1001.bin")
+                || ClassicDriveCloudRules.isAcceptedClassicFile("dc_boot.bin")
+                || ClassicDriveCloudRules.isAcceptedClassicFile("neogeo.zip")) {
+            throw new AssertionError("Arquivo de BIOS/firmware não pode entrar como jogo clássico no Drive");
+        }
+
+        // Verify all 27 platforms + reverse-order nearest subfolder precedence
+        String[][] platformCases = {
+            {"PSP/Crisis Core.iso", "Crisis Core.iso", "psp"},
+            {"PS2/Final Fantasy X.iso", "Final Fantasy X.iso", "ps2"},
+            {"PlayStation/Crash Bandicoot.chd", "Crash Bandicoot.chd", "ps1"},
+            {"Nintendo DS/Pokemon.nds", "Pokemon.nds", "nds"},
+            {"Nintendo 3DS/Zelda.cci", "Zelda.cci", "3ds"},
+            {"Game Boy Advance/Metroid.gba", "Metroid.gba", "gba"},
+            {"Game Boy Color/Crystal.gbc", "Crystal.gbc", "gbc"},
+            {"Game Boy/Tetris.gb", "Tetris.gb", "gb"},
+            {"Super Nintendo/Chrono.sfc", "Chrono.sfc", "snes"},
+            {"Famicom/Mario3.nes", "Mario3.nes", "nes"},
+            {"Nintendo 64/Ocarina.z64", "Ocarina.z64", "n64"},
+            {"GameCube/Melee.iso", "Melee.iso", "gamecube"},
+            {"Nintendo Wii/Galaxy.iso", "Galaxy.iso", "wii"},
+            {"Wii U/MK8.wud", "MK8.wud", "wiiu"},
+            {"Sega Dreamcast/Sonic.chd", "Sonic.chd", "dreamcast"},
+            {"Sega Saturn/Nights.cue", "Nights.cue", "saturn"},
+            {"Sega CD/SonicCD.chd", "SonicCD.chd", "segacd"},
+            {"Sega 32X/Knuckles.bin", "Knuckles.bin", "32x"},
+            {"Mega Drive/Sonic2.md", "Sonic2.md", "megadrive"},
+            {"Master System/AlexKidd.sms", "AlexKidd.sms", "sms"},
+            {"Game Gear/Tails.gg", "Tails.gg", "gg"},
+            {"PC Engine/Bonk.pce", "Bonk.pce", "pce"},
+            {"Neo Geo/KOF98.zip", "KOF98.zip", "neogeo"},
+            {"WonderSwan/FF1.ws", "FF1.ws", "ws"},
+            {"WonderSwan Color/FF2.wsc", "FF2.wsc", "wsc"},
+            {"Atari 2600/Pitfall.bin", "Pitfall.bin", "atari2600"},
+            {"MAME/mslug.zip", "mslug.zip", "arcade"},
+        };
+        for (String[] tc : platformCases) {
+            String actual = ClassicDriveCloudRules.detectSystemHint(tc[0], tc[1]);
+            if (!tc[2].equals(actual)) {
+                throw new AssertionError("detectSystemHint(" + tc[0] + ") esperado=" + tc[2] + " obtido=" + actual);
+            }
+        }
+        // Nearest subfolder wins when nested under another system name
+        if (!"psp".equals(ClassicDriveCloudRules.detectSystemHint("Classics/PS1/PSP/Daxter.iso", "Daxter.iso"))) {
+            throw new AssertionError("Subpasta mais próxima (PSP) deveria vencer pasta ancestral (PS1)");
+        }
+        if (!"ps1".equals(ClassicDriveCloudRules.detectSystemHint("Classics/PSP/PS1/Tekken3.cue", "Tekken3.cue"))) {
+            throw new AssertionError("Subpasta mais próxima (PS1) deveria vencer pasta ancestral (PSP)");
+        }
+        if (!"segacd".equals(ClassicDriveCloudRules.detectSystemHint("Sega/Mega Drive/Sega CD/Lunar.cue", "Lunar.cue"))) {
+            throw new AssertionError("Subpasta mais próxima (Sega CD) deveria vencer ancestral (Mega Drive)");
+        }
+        if (!"".equals(ClassicDriveCloudRules.detectSystemHint("Misc/game_ps1.iso", "game_ps1.iso"))) {
+            throw new AssertionError("Nome do arquivo contendo _ps1 não deve falsificar pasta");
+        }
+        if (!"gamecube".equals(ClassicDriveCloudRules.detectSystemHint("Loose/Melee.rvz", "Melee.rvz"))) {
+            throw new AssertionError("Fallback por extensão .rvz deveria detectar gamecube");
+        }
+        if (!"atari2600".equals(ClassicDriveCloudRules.detectSystemHint("Loose/Pitfall.a26", "Pitfall.a26"))) {
+            throw new AssertionError("Fallback por extensão .a26 deveria detectar atari2600");
+        }
 
         byte[] htmlErr = "<!DOCTYPE html><html><title>Google Drive - Sign in</title></html>".getBytes(StandardCharsets.UTF_8);
         if (!ClassicDriveCloudRules.looksLikeHtmlPayload(htmlErr, htmlErr.length)) {
@@ -64,17 +125,14 @@ public final class ClassicDriveCloudServiceTest {
             return new ClassicDriveCloudRules.FetchResult(200, body);
         };
 
-        ClassicDriveCloudRules.ScanCheckpoint cp = null;
         try {
-            cp = ClassicDriveCloudRules.runScanBatch(null, fetcher, null, true, "https://drive.google.com/drive/folders/rootFolder_123456");
+            ClassicDriveCloudRules.runScanBatch(null, fetcher, null, true, "https://drive.google.com/drive/folders/rootFolder_123456");
             throw new AssertionError("Deveria falhar na pasta com erro de rede mantendo checkpoint");
         } catch (RuntimeException expected) {
             // Expected transient failure
         }
 
         // Resume after network recovery
-        failFolder1[0] = false;
-        // Wait: cp variable wasn't assigned on exception; reconstruct via shared holder to verify partial preservation:
         ClassicDriveCloudRules.ScanCheckpoint resumable = new ClassicDriveCloudRules.ScanCheckpoint();
         failFolder1[0] = true;
         try {
@@ -100,10 +158,6 @@ public final class ClassicDriveCloudServiceTest {
         if (!"fileId_GameGba_001".equals(resumable.itemsById.get("fileId_GameGba_001").id)) {
             throw new AssertionError("ID Drive perdido");
         }
-        System.out.println("ClassicDriveCloudServiceTest: OK (HTTPS allowlist, rejeição EXE/HTML, lotes resumíveis >100 pastas, sem ciclos)");
-    }
-
-    private static boolean isAccepted(String name) {
-        return ClassicDriveCloudRules.isAcceptedClassicFile(name);
+        System.out.println("ClassicDriveCloudServiceTest: OK (27 plataformas, precedência subpasta mais próxima, rejeição EXE/BIOS/HTML, lotes resumíveis)");
     }
 }

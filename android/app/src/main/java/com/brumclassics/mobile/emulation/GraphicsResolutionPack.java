@@ -43,6 +43,7 @@ public final class GraphicsResolutionPack {
         public final String videoFilterMode;
         public final Map<String, String> coreVariables;
         public final String hardwareTier;
+        public final boolean pspTexturePackActive;
 
         ResolvedConfig(GraphicsResolutionRules.ResolvedConfig src) {
             this.profile = src.profile;
@@ -56,6 +57,7 @@ public final class GraphicsResolutionPack {
             this.videoFilterMode = src.videoFilterMode;
             this.coreVariables = src.coreVariables;
             this.hardwareTier = src.hardwareTier;
+            this.pspTexturePackActive = src.pspTexturePackActive;
         }
     }
 
@@ -86,6 +88,18 @@ public final class GraphicsResolutionPack {
         root.put("globalMultiplier", s.globalMultiplier);
         root.put("globalScaleMode", s.globalScaleMode);
         root.put("globalVideoFilter", s.globalVideoFilter);
+
+        GraphicsResolutionRules.PspGraphicsEnhancements psp =
+            (s.pspEnhancements == null ? new GraphicsResolutionRules.PspGraphicsEnhancements() : s.pspEnhancements).sanitized();
+        JSONObject pspObj = new JSONObject();
+        pspObj.put("anisotropicFiltering", psp.anisotropicFiltering);
+        pspObj.put("textureScalingLevel", psp.textureScalingLevel);
+        pspObj.put("textureScalingType", psp.textureScalingType);
+        pspObj.put("textureDeposterize", psp.textureDeposterize);
+        pspObj.put("textureFiltering", psp.textureFiltering);
+        pspObj.put("lowerResolutionForEffects", psp.lowerResolutionForEffects);
+        root.put("pspEnhancements", pspObj);
+
         JSONObject sysObj = new JSONObject();
         for (Map.Entry<String, GraphicsResolutionRules.SystemOverride> e : s.systems.entrySet()) {
             GraphicsResolutionRules.SystemOverride ov = e.getValue();
@@ -114,6 +128,19 @@ public final class GraphicsResolutionPack {
             s.globalMultiplier = Math.max(1, Math.min(4, root.optInt("globalMultiplier", 2)));
             s.globalScaleMode = GraphicsResolutionRules.normalizeScaleMode(root.optString("globalScaleMode", GraphicsResolutionRules.SCALE_ORIGINAL));
             s.globalVideoFilter = GraphicsResolutionRules.normalizeFilter(root.optString("globalVideoFilter", GraphicsResolutionRules.FILTER_NONE));
+
+            JSONObject pspObj = root.optJSONObject("pspEnhancements");
+            if (pspObj != null) {
+                s.pspEnhancements = new GraphicsResolutionRules.PspGraphicsEnhancements(
+                    pspObj.optString("anisotropicFiltering", "auto"),
+                    pspObj.optString("textureScalingLevel", "auto"),
+                    pspObj.optString("textureScalingType", "hybrid_bicubic"),
+                    pspObj.optString("textureDeposterize", "auto"),
+                    pspObj.optString("textureFiltering", "auto"),
+                    pspObj.optString("lowerResolutionForEffects", "auto")
+                );
+            }
+
             JSONObject sysObj = root.optJSONObject("systems");
             if (sysObj != null) {
                 Iterator<String> keys = sysObj.keys();
@@ -149,7 +176,11 @@ public final class GraphicsResolutionPack {
     public static GraphicsResolutionRules.Settings reset(Context context, String systemId) {
         GraphicsResolutionRules.Settings current = load(context);
         if (systemId != null && !systemId.trim().isEmpty()) {
-            current.systems.remove(GraphicsResolutionRules.canonicalSystemId(systemId));
+            String canonical = GraphicsResolutionRules.canonicalSystemId(systemId);
+            current.systems.remove(canonical);
+            if ("psp".equals(canonical)) {
+                current.pspEnhancements = new GraphicsResolutionRules.PspGraphicsEnhancements();
+            }
             save(context, current);
             return current;
         }
@@ -159,6 +190,12 @@ public final class GraphicsResolutionPack {
     }
 
     public static ResolvedConfig resolveForDevice(Context context, String systemId) {
-        return new ResolvedConfig(GraphicsResolutionRules.resolve(load(context), systemId, detectHardwareTier(context)));
+        return resolveForDevice(context, systemId, false);
+    }
+
+    public static ResolvedConfig resolveForDevice(Context context, String systemId, boolean pspTexturePackActive) {
+        return new ResolvedConfig(
+            GraphicsResolutionRules.resolve(load(context), systemId, detectHardwareTier(context), pspTexturePackActive)
+        );
     }
 }

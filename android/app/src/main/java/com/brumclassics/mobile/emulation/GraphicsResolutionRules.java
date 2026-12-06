@@ -4,10 +4,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Pure-JVM resolution enhancement rules shared by Android runtime and contract tests. */
 public final class GraphicsResolutionRules {
@@ -64,11 +66,65 @@ public final class GraphicsResolutionRules {
         public String videoFilter = FILTER_NONE;
     }
 
+    public static final class PspGraphicsEnhancements {
+        public static final Set<String> VALID_AF = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList("auto", "off", "1x", "2x", "4x", "8x", "16x")));
+        public static final Set<String> VALID_SCALE_LEVELS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList("auto", "1", "2", "3", "4", "5", "0")));
+        public static final Set<String> VALID_SCALE_TYPES = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList("hybrid_bicubic", "xbrz", "hybrid", "bicubic")));
+        public static final Set<String> VALID_TRI_STATE = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList("auto", "enabled", "disabled")));
+        public static final Set<String> VALID_FILTERING = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList("auto", "nearest", "linear", "linear(FMV)")));
+        public static final Set<String> VALID_BLOOM_HACK = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList("auto", "disabled", "Safe", "Balanced", "Aggressive")));
+
+        public String anisotropicFiltering = "auto";
+        public String textureScalingLevel = "auto";
+        public String textureScalingType = "hybrid_bicubic";
+        public String textureDeposterize = "auto";
+        public String textureFiltering = "auto";
+        public String lowerResolutionForEffects = "auto";
+
+        public PspGraphicsEnhancements() {}
+
+        public PspGraphicsEnhancements(String anisotropicFiltering,
+                                       String textureScalingLevel,
+                                       String textureScalingType,
+                                       String textureDeposterize,
+                                       String textureFiltering,
+                                       String lowerResolutionForEffects) {
+            this.anisotropicFiltering = pick(anisotropicFiltering, VALID_AF, "auto");
+            this.textureScalingLevel = pick(textureScalingLevel, VALID_SCALE_LEVELS, "auto");
+            this.textureScalingType = pick(textureScalingType, VALID_SCALE_TYPES, "hybrid_bicubic");
+            this.textureDeposterize = pick(textureDeposterize, VALID_TRI_STATE, "auto");
+            this.textureFiltering = pick(textureFiltering, VALID_FILTERING, "auto");
+            this.lowerResolutionForEffects = pick(lowerResolutionForEffects, VALID_BLOOM_HACK, "auto");
+        }
+
+        public PspGraphicsEnhancements sanitized() {
+            return new PspGraphicsEnhancements(
+                anisotropicFiltering,
+                textureScalingLevel,
+                textureScalingType,
+                textureDeposterize,
+                textureFiltering,
+                lowerResolutionForEffects
+            );
+        }
+
+        private static String pick(String value, Set<String> valid, String fallback) {
+            return value != null && valid.contains(value) ? value : fallback;
+        }
+    }
+
     public static final class Settings {
         public String profile = PROFILE_AUTOMATIC;
         public int globalMultiplier = 2;
         public String globalScaleMode = SCALE_ORIGINAL;
         public String globalVideoFilter = FILTER_NONE;
+        public PspGraphicsEnhancements pspEnhancements = new PspGraphicsEnhancements();
         public final Map<String, SystemOverride> systems = new HashMap<>();
     }
 
@@ -84,10 +140,19 @@ public final class GraphicsResolutionRules {
         public final String videoFilterMode;
         public final Map<String, String> coreVariables;
         public final String hardwareTier;
+        public final boolean pspTexturePackActive;
 
         ResolvedConfig(String profile, String systemId, boolean is3D, String aspectRatio,
                        boolean preserveAspectRatio, int internalMultiplier, String scaleMode,
                        String videoFilterMode, Map<String, String> coreVariables, String hardwareTier) {
+            this(profile, systemId, is3D, aspectRatio, preserveAspectRatio, internalMultiplier,
+                scaleMode, videoFilterMode, coreVariables, hardwareTier, false);
+        }
+
+        ResolvedConfig(String profile, String systemId, boolean is3D, String aspectRatio,
+                       boolean preserveAspectRatio, int internalMultiplier, String scaleMode,
+                       String videoFilterMode, Map<String, String> coreVariables, String hardwareTier,
+                       boolean pspTexturePackActive) {
             this.profile = profile;
             this.systemId = systemId;
             this.is3D = is3D;
@@ -99,6 +164,7 @@ public final class GraphicsResolutionRules {
             this.videoFilterMode = videoFilterMode;
             this.coreVariables = Collections.unmodifiableMap(coreVariables);
             this.hardwareTier = hardwareTier;
+            this.pspTexturePackActive = pspTexturePackActive;
         }
     }
 
@@ -203,6 +269,10 @@ public final class GraphicsResolutionRules {
     }
 
     public static ResolvedConfig resolve(Settings settings, String systemId, String hardwareTier) {
+        return resolve(settings, systemId, hardwareTier, false);
+    }
+
+    public static ResolvedConfig resolve(Settings settings, String systemId, String hardwareTier, boolean pspTexturePackActive) {
         Settings s = settings == null ? new Settings() : settings;
         String canonical = canonicalSystemId(systemId);
         CatalogEntry entry = CATALOG_MAP.get(canonical);
@@ -253,6 +323,7 @@ public final class GraphicsResolutionRules {
             }
         }
 
+        boolean effectivePackActive = "psp".equals(canonical) && !PROFILE_ORIGINAL.equals(effProfile) && pspTexturePackActive;
         return new ResolvedConfig(
             effProfile,
             canonical,
@@ -262,20 +333,65 @@ public final class GraphicsResolutionRules {
             multiplier,
             scaleMode,
             filter,
-            buildCoreVariables(canonical, multiplier),
-            tier
+            buildCoreVariables(canonical, multiplier, effProfile, tier, s.pspEnhancements, effectivePackActive),
+            tier,
+            effectivePackActive
         );
     }
 
     public static Map<String, String> buildCoreVariables(String systemId, int multiplier) {
+        return buildCoreVariables(systemId, multiplier, PROFILE_AUTOMATIC, TIER_MEDIUM, new PspGraphicsEnhancements(), false);
+    }
+
+    public static Map<String, String> buildCoreVariables(String systemId,
+                                                         int multiplier,
+                                                         String profile,
+                                                         String hardwareTier,
+                                                         PspGraphicsEnhancements pspEnhancements,
+                                                         boolean pspTexturePackActive) {
         int m = Math.max(1, Math.min(4, multiplier));
+        String effProfile = (profile == null || profile.isEmpty()) ? PROFILE_AUTOMATIC : profile;
+        String effTier = (hardwareTier == null || hardwareTier.isEmpty()) ? TIER_MEDIUM : hardwareTier;
+        String canonical = canonicalSystemId(systemId);
         Map<String, String> vars = new LinkedHashMap<>();
-        switch (systemId) {
-            case "psp":
+        switch (canonical) {
+            case "psp": {
                 vars.put("ppsspp_internal_resolution", (480 * m) + "x" + (272 * m));
+                if (PROFILE_ORIGINAL.equals(effProfile)) {
+                    vars.put("ppsspp_texture_replacement", "disabled");
+                    vars.put("ppsspp_texture_anisotropic_filtering", "off");
+                    vars.put("ppsspp_texture_scaling_level", "1");
+                    vars.put("ppsspp_texture_deposterize", "disabled");
+                    vars.put("ppsspp_texture_filtering", "auto");
+                    vars.put("ppsspp_lower_resolution_for_effects", "disabled");
+                    break;
+                }
+                PspGraphicsEnhancements psp = (pspEnhancements == null ? new PspGraphicsEnhancements() : pspEnhancements).sanitized();
+                vars.put("ppsspp_texture_filtering", psp.textureFiltering);
+                vars.put("ppsspp_texture_anisotropic_filtering",
+                    "auto".equals(psp.anisotropicFiltering)
+                        ? (TIER_LOW.equals(effTier) ? "4x" : "8x")
+                        : psp.anisotropicFiltering);
+                vars.put("ppsspp_texture_scaling_type", psp.textureScalingType);
+                vars.put("ppsspp_texture_replacement", pspTexturePackActive ? "enabled" : "disabled");
+                vars.put("ppsspp_texture_scaling_level", pspTexturePackActive
+                    ? "1"
+                    : ("auto".equals(psp.textureScalingLevel)
+                        ? (PROFILE_ENHANCED.equals(effProfile) ? "2" : "1")
+                        : psp.textureScalingLevel));
+                vars.put("ppsspp_texture_deposterize", pspTexturePackActive
+                    ? "disabled"
+                    : ("auto".equals(psp.textureDeposterize)
+                        ? (PROFILE_ENHANCED.equals(effProfile) ? "enabled" : "disabled")
+                        : psp.textureDeposterize));
+                vars.put("ppsspp_lower_resolution_for_effects",
+                    "auto".equals(psp.lowerResolutionForEffects)
+                        ? (m > 1 ? "Balanced" : "disabled")
+                        : psp.lowerResolutionForEffects);
                 break;
+            }
             case "3ds":
-                vars.put("citra_resolution_factor", m + "x Native");
+                vars.put("citra_resolution_factor", String.valueOf(m));
                 vars.put("citra2018_resolution_factor", m + "x Native");
                 break;
             case "nds":
@@ -283,6 +399,7 @@ public final class GraphicsResolutionRules {
                 vars.put("desmume_internal_resolution", (256 * m) + "x" + (192 * m));
                 break;
             case "ps1":
+                vars.put("beetle_psx_internal_resolution", m == 1 ? "1x(native)" : (m >= 4 ? "4x" : "2x"));
                 vars.put("beetle_psx_hw_internal_resolution", m + "x");
                 vars.put("swanstation_GPU_ResolutionScale", m + "x");
                 vars.put("pcsx_rearmed_neon_enhancement_enable", m >= 2 ? "enabled" : "disabled");
