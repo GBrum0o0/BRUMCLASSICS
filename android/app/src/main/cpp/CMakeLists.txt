@@ -42,6 +42,13 @@ add_library(brumcore SHARED
     brum_core.cpp
     "${BRUM_SHARED_ROOT}/RetroAchievementsRuntime.cpp"
     "${BRUM_SHARED_ROOT}/PokemonFireRedAdapter.cpp"
+    "${BRUM_SHARED_ROOT}/PokedexCaptureSession.cpp"
+    "${BRUM_SHARED_ROOT}/PokemonGen1Adapter.cpp"
+    "${BRUM_SHARED_ROOT}/PokemonGen2Adapter.cpp"
+    "${BRUM_SHARED_ROOT}/PokemonGen3Adapter.cpp"
+    "${BRUM_SHARED_ROOT}/PokemonGen4Adapter.cpp"
+    "${BRUM_SHARED_ROOT}/PokemonGen5Adapter.cpp"
+    "${BRUM_SHARED_ROOT}/PokemonGen67Adapter.cpp"
     ${RCHEEVOS_SOURCES})
 target_include_directories(brumcore PRIVATE
     "${RCHEEVOS_ROOT}/include"

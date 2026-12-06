@@ -9,7 +9,7 @@
 #include "../../../shared/brum-core/FrameCadence.hpp"
 #include "../../../shared/brum-core/ContentValidation.hpp"
 #include "../../../shared/brum-core/RetroAchievementsRuntime.hpp"
-#include "../../../shared/brum-core/PokemonFireRedAdapter.hpp"
+#include "../../../shared/brum-core/PokedexCaptureSession.hpp"
 #include "../../../shared/brum-core/brum_resolution_shaders.hpp"
 #include "rc_hash.h"
 #include <memory>
@@ -385,7 +385,7 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
     NSString *_raStatusSummary;
     BOOL _hasCachedSerializeSize;
     size_t _cachedSerializeSize;
-    std::unique_ptr<brum::pokedex::FireRedCaptureTracker> _pokedexTracker;
+    std::unique_ptr<brum::pokedex::PokedexCaptureSession> _pokedexSession;
     BrumAchievementOverlayPresenter *_achievementOverlay;
     NSString *_gameTitle;
     NSString *_systemDirectory;
@@ -2949,7 +2949,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     ra = _raRuntime;
     os_unfair_lock_unlock(&_raLock);
     if (ra) ra->reset();
-    if (_pokedexTracker) _pokedexTracker->reset();
+    if (_pokedexSession) _pokedexSession->reset();
     os_unfair_lock_lock(&_audioLock); _audioRead = 0; _audioWrite = 0; _audioCount = 0; os_unfair_lock_unlock(&_audioLock);
     [self showStateStatus:[NSString stringWithFormat:@"SLOT %ld CARREGADO", (long)slot] error:NO];
 }
@@ -3320,7 +3320,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
             [self syncRetroAchievementsMemoryMapIfNeeded:ra];
             ra->doFrame();
         }
-        if (_pokedexTracker) _pokedexTracker->doFrame();
+        if (_pokedexSession) _pokedexSession->doFrame();
         ++_sessionFrames;
         if (_performanceHUDEnabled) ++_measuredFrames;
         if (_shutdownRequested) break;
@@ -3619,27 +3619,31 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 }
 
 - (void)startPokedexCaptureSession {
-    _pokedexTracker.reset();
+    _pokedexSession.reset();
     NSData *headerData = _romData;
     if ((!headerData || headerData.length < 0xC0) && _romURL) {
         NSFileHandle *handle = [NSFileHandle fileHandleForReadingFromURL:_romURL error:nil];
         if (handle) {
-            headerData = [handle readDataOfLength:0x200];
+            headerData = [handle readDataOfLength:0x5000];
             [handle closeFile];
         }
     }
     if (!headerData || headerData.length < 0xC0) return;
-    const auto romInfo = brum::pokedex::identifyFireRedRom((const uint8_t *)headerData.bytes, (size_t)headerData.length);
-    if (!romInfo.isFireRed || !romInfo.supportedRamLayout) return;
 
-    [_diagnostics recordMessage:[NSString stringWithFormat:@"Pokédex FireRed ativa (%s rev %u)",
-                                 romInfo.gameCode.c_str(), (unsigned)romInfo.revision]
-                          level:0];
+    brum::pokedex::PokedexHostContext ctx;
+    const char *sysUtf8 = _emulatedSystemID.lowercaseString.UTF8String;
+    ctx.systemId = sysUtf8 ? std::string(sysUtf8) : std::string();
+    const size_t hdrLen = MIN((size_t)headerData.length, (size_t)0x5000u);
+    const uint8_t *hdrBytes = static_cast<const uint8_t *>(headerData.bytes);
+    ctx.romHeader.assign(hdrBytes, hdrBytes + hdrLen);
+    const char *saveDirUtf8 = _saveDirectory.fileSystemRepresentation;
+    ctx.saveDirectory = saveDirUtf8 ? std::string(saveDirUtf8) : std::string();
+    ctx.scanIntervalFrames = 30u;
 
     __weak BrumLibretroViewController *weakSelf = self;
-    auto busReader = [weakSelf](uint32_t gbaAddress, uint8_t *outBuffer, size_t length) -> bool {
+    ctx.readMemoryMap = [weakSelf](uint32_t gbaAddress, uint8_t *outBuffer, size_t length) -> bool {
         BrumLibretroViewController *strongSelf = weakSelf;
-        if (!strongSelf || !strongSelf->_gameLoaded || strongSelf->_stopped || !outBuffer || length == 0) return false;
+        if (!strongSelf || !strongSelf->_gameLoaded || strongSelf->_shutdownRequested || !outBuffer || length == 0) return false;
         for (const auto &desc : strongSelf->_memoryDescriptors) {
             if (!desc.ptr || desc.len == 0) continue;
             const size_t addr = (size_t)gbaAddress;
@@ -3664,13 +3668,31 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         }
         return false;
     };
+    ctx.getSystemRam = [weakSelf]() -> brum::pokedex::PokedexMemoryView {
+        BrumLibretroViewController *strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->_gameLoaded || !strongSelf->_core.getMemoryData || !strongSelf->_core.getMemorySize) return {};
+        const uint8_t *ptr = static_cast<const uint8_t *>(strongSelf->_core.getMemoryData(BRUM_RETRO_MEMORY_SYSTEM_RAM));
+        const size_t sz = strongSelf->_core.getMemorySize(BRUM_RETRO_MEMORY_SYSTEM_RAM);
+        if (!ptr || sz == 0) return {};
+        return {ptr, sz};
+    };
+    ctx.getSaveRam = [weakSelf]() -> brum::pokedex::PokedexMemoryView {
+        BrumLibretroViewController *strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->_gameLoaded || !strongSelf->_core.getMemoryData || !strongSelf->_core.getMemorySize) return {};
+        const uint8_t *ptr = static_cast<const uint8_t *>(strongSelf->_core.getMemoryData(BRUM_RETRO_MEMORY_SAVE_RAM));
+        const size_t sz = strongSelf->_core.getMemorySize(BRUM_RETRO_MEMORY_SAVE_RAM);
+        if (!ptr || sz == 0) return {};
+        return {ptr, sz};
+    };
 
-    auto onCapture = [weakSelf](const brum::pokedex::FireRedCaptureEvent &ev) {
+    auto onCapture = [weakSelf](const brum::pokedex::UniversalCaptureEvent &ev) {
         BrumLibretroViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
         NSString *loc = [NSString stringWithUTF8String:ev.metLocationName.c_str()] ?: @"Localização desconhecida";
         NSString *src = [NSString stringWithUTF8String:ev.storageSource.c_str()] ?: @"party";
-        NSString *code = [NSString stringWithUTF8String:ev.gameCode.c_str()] ?: @"BPRE";
+        NSString *code = [NSString stringWithUTF8String:ev.gameCode.c_str()] ?: @"";
+        NSString *evTitle = !ev.gameTitle.empty() ? [NSString stringWithUTF8String:ev.gameTitle.c_str()] : nil;
+        NSString *resolvedTitle = evTitle.length > 0 ? evTitle : (strongSelf->_gameTitle.length > 0 ? strongSelf->_gameTitle : @"Pokémon");
         NSDictionary *info = @{
             @"nationalDexNumber": @((NSInteger)ev.nationalDexNumber),
             @"isShiny": @(ev.isShiny),
@@ -3679,7 +3701,8 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
             @"storageSource": src,
             @"gameCode": code,
             @"romRevision": @((NSInteger)ev.romRevision),
-            @"gameTitle": strongSelf->_gameTitle ?: @"Pokémon FireRed Version",
+            @"generation": @((NSInteger)ev.generation),
+            @"gameTitle": resolvedTitle,
             @"canonicalGameID": strongSelf->_canonicalGameID ?: @"",
             @"systemID": strongSelf->_emulatedSystemID ?: @"gba"
         };
@@ -3690,14 +3713,16 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         });
     };
 
-    _pokedexTracker = std::make_unique<brum::pokedex::FireRedCaptureTracker>(romInfo, busReader, onCapture, 15u);
-    void *saveRam = _core.getMemoryData ? _core.getMemoryData(BRUM_RETRO_MEMORY_SAVE_RAM) : nullptr;
-    size_t saveSize = _core.getMemorySize ? _core.getMemorySize(BRUM_RETRO_MEMORY_SAVE_RAM) : 0;
-    if (saveRam && saveSize >= 0xE000) {
-        const auto snap = brum::pokedex::inspectFireRedSave128K((const uint8_t *)saveRam, saveSize);
-        if (snap.valid) {
-            _pokedexTracker->seedBaselineFromSave(snap);
-        }
+    _pokedexSession = brum::pokedex::PokedexCaptureSession::createSession(std::move(ctx), onCapture);
+    if (_pokedexSession) {
+        const auto &identified = _pokedexSession->game();
+        [_diagnostics recordMessage:[NSString stringWithFormat:@"Pokédex Universal G%u ativa (%s / %s rev %u)",
+                                     (unsigned)identified.generation,
+                                     identified.gameTitle.c_str(),
+                                     identified.gameCode.c_str(),
+                                     (unsigned)identified.romRevision]
+                              level:0];
+        _pokedexSession->seedFromCurrentSave();
     }
 }
 
@@ -3871,7 +3896,10 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     _pointerPressed = NO;
     _pointerLatchFrames = 0;
     [_displayLink invalidate]; _displayLink = nil;
-    _pokedexTracker.reset();
+    if (_pokedexSession) {
+        _pokedexSession->onSessionFlushOrExit();
+        _pokedexSession.reset();
+    }
     [_achievementOverlay invalidate];
     // Never mutate a presentation layer from the native teardown worker.
     [_hardwareDisplayLayer removeFromSuperlayer];

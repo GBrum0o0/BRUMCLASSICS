@@ -1,6 +1,6 @@
 #include "brum_libretro_api.h"
 #include "RetroAchievementsRuntime.hpp"
-#include "PokemonFireRedAdapter.hpp"
+#include "PokedexCaptureSession.hpp"
 #include "ra_http_dispatch.hpp"
 #include "PokedexCaptureJson.hpp"
 
@@ -394,7 +394,10 @@ public:
     }
 
     ~CoreSession() {
-        pokedexTracker.reset();
+        if (pokedexSession) {
+            pokedexSession->onSessionFlushOrExit();
+            pokedexSession.reset();
+        }
         raRuntime.reset();
         raCallbackGlobalRef.reset();
         if (hardware.active()) hardware.makeCurrent();
@@ -421,7 +424,7 @@ public:
             }
             ++framesRun;
             if (raRuntime) raRuntime->doFrame();
-            if (pokedexTracker) pokedexTracker->doFrame();
+            if (pokedexSession) pokedexSession->doFrame();
         }
         suppressVideo = false;
         if (hardware.active()) hardware.releaseCurrent();
@@ -486,7 +489,7 @@ public:
         if (restored) {
             clearAudio();
             if (raRuntime) raRuntime->reset();
-            if (pokedexTracker) pokedexTracker->reset();
+            if (pokedexSession) pokedexSession->reset();
         }
         return restored;
     }
@@ -666,19 +669,54 @@ public:
     std::mutex logMutex;
     std::vector<brum_retro_memory_descriptor> memoryDescriptors;
     std::unique_ptr<brum::RetroAchievementsRuntime> raRuntime;
-    std::unique_ptr<brum::pokedex::FireRedCaptureTracker> pokedexTracker;
+    std::unique_ptr<brum::pokedex::PokedexCaptureSession> pokedexSession;
     std::mutex pokedexMutex;
-    std::vector<brum::pokedex::FireRedCaptureEvent> pendingPokedexCaptures;
+    std::vector<brum::pokedex::UniversalCaptureEvent> pendingPokedexCaptures;
     std::shared_ptr<_jobject> raCallbackGlobalRef;
     HardwareContext hardware;
 
-    void initPokedexCaptureSession() {
-        pokedexTracker.reset();
-        if (rom.size() < 0xC0u) return;
-        const auto romInfo = brum::pokedex::identifyFireRedRom(rom.data(), rom.size());
-        if (!romInfo.isFireRed || !romInfo.supportedRamLayout) return;
+    static std::string inferPokedexSystemId(const std::string &path) {
+        const auto dot = path.rfind('.');
+        if (dot == std::string::npos) return {};
+        std::string ext = path.substr(dot);
+        for (char &ch : ext) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        if (ext == ".gb") return "gb";
+        if (ext == ".gbc" || ext == ".cgb" || ext == ".sgb") return "gbc";
+        if (ext == ".gba" || ext == ".agb") return "gba";
+        if (ext == ".nds" || ext == ".dsi" || ext == ".ids") return "nds";
+        if (ext == ".3ds" || ext == ".cci" || ext == ".cxi") return "3ds";
+        return {};
+    }
 
-        auto busReader = [this](uint32_t gbaAddress, uint8_t *outBuffer, size_t length) -> bool {
+    void initPokedexCaptureSession() {
+        pokedexSession.reset();
+        const std::string sysId = inferPokedexSystemId(romPath);
+        if (sysId.empty()) return;
+
+        brum::pokedex::PokedexHostContext ctx;
+        ctx.systemId = sysId;
+        if (!rom.empty()) {
+            const size_t headerLen = std::min<size_t>(rom.size(), 0x5000u);
+            ctx.romHeader.assign(rom.data(), rom.data() + headerLen);
+        } else if (!romPath.empty()) {
+            std::ifstream f(romPath, std::ios::binary);
+            if (f) {
+                std::vector<uint8_t> buf(0x5000u);
+                f.read(reinterpret_cast<char *>(buf.data()), static_cast<std::streamsize>(buf.size()));
+                const auto got = static_cast<size_t>(f.gcount());
+                if (got > 0) {
+                    buf.resize(got);
+                    ctx.romHeader = std::move(buf);
+                }
+            }
+        }
+        if (ctx.romHeader.size() < 0xC0u) return;
+        ctx.saveDirectory = saveDirectory;
+        ctx.scanIntervalFrames = 30u;
+
+        ctx.readMemoryMap = [this](uint32_t gbaAddress, uint8_t *outBuffer, size_t length) -> bool {
             if (!gameLoaded || !outBuffer || length == 0) return false;
             for (const auto &desc : memoryDescriptors) {
                 if (!desc.ptr || desc.len == 0) continue;
@@ -696,31 +734,45 @@ public:
                     std::memcpy(outBuffer, static_cast<const uint8_t *>(sysRam) + (gbaAddress - 0x02000000u), length);
                     return true;
                 }
+                if (sysRam && sysSize >= 0x48000u && gbaAddress >= 0x03000000u && gbaAddress < 0x03008000u &&
+                    length <= static_cast<size_t>(0x03008000u - gbaAddress)) {
+                    std::memcpy(outBuffer, static_cast<const uint8_t *>(sysRam) + 0x40000u + (gbaAddress - 0x03000000u), length);
+                    return true;
+                }
             }
             return false;
         };
+        ctx.getSystemRam = [this]() -> brum::pokedex::PokedexMemoryView {
+            if (!gameLoaded || !core.getMemoryData || !core.getMemorySize) return {};
+            const auto *ptr = static_cast<const uint8_t *>(core.getMemoryData(BRUM_RETRO_MEMORY_SYSTEM_RAM));
+            const size_t sz = core.getMemorySize(BRUM_RETRO_MEMORY_SYSTEM_RAM);
+            if (!ptr || sz == 0) return {};
+            return {ptr, sz};
+        };
+        ctx.getSaveRam = [this]() -> brum::pokedex::PokedexMemoryView {
+            if (!gameLoaded || !core.getMemoryData || !core.getMemorySize) return {};
+            const auto *ptr = static_cast<const uint8_t *>(core.getMemoryData(BRUM_RETRO_MEMORY_SAVE_RAM));
+            const size_t sz = core.getMemorySize(BRUM_RETRO_MEMORY_SAVE_RAM);
+            if (!ptr || sz == 0) return {};
+            return {ptr, sz};
+        };
 
-        auto onCapture = [this](const brum::pokedex::FireRedCaptureEvent &ev) {
+        auto onCapture = [this](const brum::pokedex::UniversalCaptureEvent &ev) {
             std::lock_guard<std::mutex> lock(pokedexMutex);
             if (pendingPokedexCaptures.size() < 256u) {
                 pendingPokedexCaptures.push_back(ev);
             }
         };
 
-        pokedexTracker = std::make_unique<brum::pokedex::FireRedCaptureTracker>(romInfo, busReader, onCapture, 15u);
-        void *saveRam = core.getMemoryData ? core.getMemoryData(BRUM_RETRO_MEMORY_SAVE_RAM) : nullptr;
-        size_t saveSize = core.getMemorySize ? core.getMemorySize(BRUM_RETRO_MEMORY_SAVE_RAM) : 0;
-        if (saveRam && saveSize >= 0xE000u) {
-            const auto snap = brum::pokedex::inspectFireRedSave128K(static_cast<const uint8_t *>(saveRam), saveSize);
-            if (snap.valid) {
-                pokedexTracker->seedBaselineFromSave(snap);
-            }
+        pokedexSession = brum::pokedex::PokedexCaptureSession::createSession(std::move(ctx), onCapture);
+        if (pokedexSession) {
+            pokedexSession->seedFromCurrentSave();
         }
     }
 
-    std::vector<brum::pokedex::FireRedCaptureEvent> drainPokedexCaptures() {
+    std::vector<brum::pokedex::UniversalCaptureEvent> drainPokedexCaptures() {
         std::lock_guard<std::mutex> lock(pokedexMutex);
-        std::vector<brum::pokedex::FireRedCaptureEvent> out;
+        std::vector<brum::pokedex::UniversalCaptureEvent> out;
         out.swap(pendingPokedexCaptures);
         return out;
     }
@@ -1103,8 +1155,7 @@ Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeDrainPokedexCaptures
     if (!arr) return nullptr;
     for (std::size_t i = 0; i < events.size(); ++i) {
         const auto &ev = events[i];
-        // The active tracker is FireRed-only. Future adapters supply their own title.
-        std::string serialized = brum::pokedexCaptureJson(ev, "Pokémon FireRed Version");
+        std::string serialized = brum::pokedexCaptureJson(ev, ev.gameTitle.empty() ? std::string("Pokémon") : ev.gameTitle);
         jstring jstr = env->NewStringUTF(serialized.c_str());
         if (jstr) {
             env->SetObjectArrayElement(arr, static_cast<jsize>(i), jstr);
