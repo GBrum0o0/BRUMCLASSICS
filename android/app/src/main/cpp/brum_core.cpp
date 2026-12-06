@@ -3,14 +3,23 @@
 #include "PokedexCaptureSession.hpp"
 #include "ra_http_dispatch.hpp"
 #include "PokedexCaptureJson.hpp"
+#include "brum_resolution_shaders.hpp"
+#include "ScreenManager.hpp"
+#include "VirtualControlProfile.hpp"
+#include "N64Input.hpp"
+#include "rc_hash.h"
 
 #include <jni.h>
 #include <dlfcn.h>
 #include <android/log.h>
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -21,8 +30,51 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
+
+static constexpr unsigned kBrumEnvSetMessage = 6u;
+static constexpr unsigned kBrumEnvSetSystemAvInfo = 32u;
+static constexpr unsigned kBrumEnvSetGeometry = 37u;
+static constexpr unsigned kBrumEnvSetCoreOptions = 53u;
+static constexpr unsigned kBrumEnvSetCoreOptionsIntl = 54u;
+static constexpr unsigned kBrumEnvGetPreferredHwRender = 56u;
+static constexpr unsigned kBrumEnvGetMessageInterfaceVersion = 59u;
+static constexpr unsigned kBrumEnvSetMessageExt = 60u;
+
+struct BrumRetroMessage {
+    const char *msg;
+    unsigned frames;
+};
+
+struct BrumRetroMessageExt {
+    const char *msg;
+    unsigned duration;
+    unsigned priority;
+    unsigned level;
+    unsigned target;
+    unsigned type;
+    int8_t progress;
+};
+
+struct BrumRetroCoreOptionValue {
+    const char *value;
+    const char *label;
+};
+
+struct BrumRetroCoreOptionDefinition {
+    const char *key;
+    const char *desc;
+    const char *info;
+    BrumRetroCoreOptionValue values[128];
+    const char *default_value;
+};
+
+struct BrumRetroCoreOptionsIntl {
+    const BrumRetroCoreOptionDefinition *us;
+    const BrumRetroCoreOptionDefinition *local;
+};
 
 static JavaVM *g_jvm = nullptr;
 static std::mutex g_httpMutex;
@@ -132,7 +184,7 @@ public:
         if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) fail("O contexto gráfico EGL não pôde ser iniciado.");
         if (!eglBindAPI(EGL_OPENGL_ES_API)) fail("O OpenGL ES não está disponível neste aparelho.");
         const EGLint attributes[] = {
-            EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+            EGL_SURFACE_TYPE, EGL_PBUFFER_BIT | EGL_WINDOW_BIT,
             EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
             EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
             EGL_DEPTH_SIZE, callback.depth ? 24 : 0,
@@ -167,6 +219,10 @@ public:
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             fail("A GPU recusou o framebuffer offscreen GLES3 do BRUM Core.");
         }
+        hwFboWidth = surfaceSize;
+        hwFboHeight = surfaceSize;
+        glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &maxRenderTargetSize);
+        if (maxRenderTargetSize < surfaceSize) maxRenderTargetSize = surfaceSize;
         glViewport(0, 0, surfaceSize, surfaceSize);
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
@@ -181,9 +237,142 @@ public:
         if (initialized) eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }
 
+    void setDisplaySurface(JNIEnv *env, jobject androidSurface) {
+        ANativeWindow *nextWindow = (env && androidSurface) ? ANativeWindow_fromSurface(env, androidSurface) : nullptr;
+        ANativeWindow *toRelease = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(presentMutex);
+            toRelease = pendingWindow;
+            pendingWindow = nextWindow;
+            pendingWindowChanged = true;
+        }
+        if (toRelease) ANativeWindow_release(toRelease);
+    }
+
+    void ensureFramebufferCapacity(unsigned width, unsigned height) {
+        if (!initialized || !hwFbo || width == 0 || height == 0) return;
+        if (width <= static_cast<unsigned>(hwFboWidth) && height <= static_cast<unsigned>(hwFboHeight)) return;
+        const EGLint limit = std::max(surfaceSize, std::min<EGLint>(maxRenderTargetSize, 4096));
+        const EGLint nextW = std::min<EGLint>(limit, std::max<EGLint>(hwFboWidth, static_cast<EGLint>(width)));
+        const EGLint nextH = std::min<EGLint>(limit, std::max<EGLint>(hwFboHeight, static_cast<EGLint>(height)));
+        if (nextW == hwFboWidth && nextH == hwFboHeight) return;
+        glBindTexture(GL_TEXTURE_2D, hwColorTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, nextW, nextH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glBindRenderbuffer(GL_RENDERBUFFER, hwDepthStencil);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, nextW, nextH);
+        hwFboWidth = nextW;
+        hwFboHeight = nextH;
+    }
+
+    bool presentDirect(unsigned width, unsigned height, bool fillDisplay, bool integerScaling, float contentAspectRatio) {
+        if (!initialized || !hwFbo || !width || !height) return false;
+        ensureFramebufferCapacity(width, height);
+        if (width > static_cast<unsigned>(hwFboWidth) || height > static_cast<unsigned>(hwFboHeight)) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(presentMutex);
+        syncPresentSurfaceLocked();
+        if (presentSurface == EGL_NO_SURFACE) return false;
+
+        EGLint surfaceW = 0;
+        EGLint surfaceH = 0;
+        eglQuerySurface(display, presentSurface, EGL_WIDTH, &surfaceW);
+        eglQuerySurface(display, presentSurface, EGL_HEIGHT, &surfaceH);
+        if ((surfaceW <= 0 || surfaceH <= 0) && activeWindow) {
+            surfaceW = ANativeWindow_getWidth(activeWindow);
+            surfaceH = ANativeWindow_getHeight(activeWindow);
+        }
+        if (surfaceW <= 0 || surfaceH <= 0) return false;
+
+        if (!eglMakeCurrent(display, presentSurface, surface, context)) {
+            const EGLint err = eglGetError();
+            if (err == EGL_BAD_SURFACE || err == EGL_BAD_NATIVE_WINDOW) {
+                destroyPresentSurfaceLocked();
+            }
+            eglMakeCurrent(display, surface, surface, context);
+            if (hwFbo) glBindFramebuffer(GL_FRAMEBUFFER, hwFbo);
+            return false;
+        }
+
+        const float aspect = (contentAspectRatio > 0.01f && std::isfinite(contentAspectRatio))
+            ? contentAspectRatio
+            : (static_cast<float>(width) / static_cast<float>(height));
+        int dstX0 = 0;
+        int dstY0 = 0;
+        int dstX1 = surfaceW;
+        int dstY1 = surfaceH;
+        if (!fillDisplay) {
+            int targetW = surfaceW;
+            int targetH = surfaceH;
+            if (integerScaling && static_cast<int>(width) <= surfaceW && static_cast<int>(height) <= surfaceH) {
+                const int factor = std::max(1, std::min(surfaceW / static_cast<int>(width), surfaceH / static_cast<int>(height)));
+                targetW = static_cast<int>(width) * factor;
+                targetH = static_cast<int>(height) * factor;
+            } else {
+                const float viewAspect = static_cast<float>(surfaceW) / static_cast<float>(surfaceH);
+                if (viewAspect > aspect) {
+                    targetW = std::max(1, std::min(surfaceW, static_cast<int>(std::lround(static_cast<float>(surfaceH) * aspect))));
+                } else {
+                    targetH = std::max(1, std::min(surfaceH, static_cast<int>(std::lround(static_cast<float>(surfaceW) / aspect))));
+                }
+            }
+            dstX0 = (surfaceW - targetW) / 2;
+            dstY0 = (surfaceH - targetH) / 2;
+            dstX1 = dstX0 + targetW;
+            dstY1 = dstY0 + targetH;
+        }
+
+        while (glGetError() != GL_NO_ERROR) {}
+        GLint prevReadFbo = 0, prevDrawFbo = 0, prevReadBuffer = GL_COLOR_ATTACHMENT0;
+        const GLboolean hadScissor = glIsEnabled(GL_SCISSOR_TEST);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFbo);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDrawFbo);
+        glGetIntegerv(GL_READ_BUFFER, &prevReadBuffer);
+        if (hadScissor) glDisable(GL_SCISSOR_TEST);
+
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glViewport(0, 0, surfaceW, surfaceH);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, hwFbo);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        const GLint srcY0 = callback.bottom_left_origin ? 0 : static_cast<GLint>(height);
+        const GLint srcY1 = callback.bottom_left_origin ? static_cast<GLint>(height) : 0;
+        const GLenum filter = integerScaling ? GL_NEAREST : GL_LINEAR;
+        glBlitFramebuffer(0, srcY0, static_cast<GLint>(width), srcY1, dstX0, dstY0, dstX1, dstY1, GL_COLOR_BUFFER_BIT, filter);
+        const GLenum glErr = glGetError();
+
+        if (hadScissor) glEnable(GL_SCISSOR_TEST);
+        glReadBuffer(static_cast<GLenum>(prevReadBuffer));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prevReadFbo));
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prevDrawFbo));
+
+        EGLBoolean swapped = EGL_FALSE;
+        if (glErr == GL_NO_ERROR) {
+            swapped = eglSwapBuffers(display, presentSurface);
+            if (!swapped) {
+                const EGLint eglErr = eglGetError();
+                if (eglErr == EGL_BAD_SURFACE || eglErr == EGL_BAD_NATIVE_WINDOW) {
+                    destroyPresentSurfaceLocked();
+                }
+            }
+        }
+
+        if (!eglMakeCurrent(display, surface, surface, context)) {
+            fail("O contexto gráfico do BRUM Core foi perdido após apresentação direta.");
+        }
+        if (hwFbo) glBindFramebuffer(GL_FRAMEBUFFER, hwFbo);
+        return glErr == GL_NO_ERROR && swapped == EGL_TRUE;
+    }
+
     void capture(unsigned width, unsigned height, std::vector<uint32_t> &target, bool &hasNonBlackPixel, uint64_t &readbackErrors) {
         hasNonBlackPixel = false;
-        if (!initialized || !hwFbo || !width || !height || width > surfaceSize || height > surfaceSize) {
+        if (!initialized || !hwFbo || !width || !height) {
+            ++readbackErrors;
+            return;
+        }
+        ensureFramebufferCapacity(width, height);
+        if (width > static_cast<unsigned>(hwFboWidth) || height > static_cast<unsigned>(hwFboHeight)) {
             ++readbackErrors;
             return;
         }
@@ -265,12 +454,21 @@ public:
     }
 
     void shutdown() {
+        {
+            std::lock_guard<std::mutex> lock(presentMutex);
+            destroyPresentSurfaceLocked();
+            if (pendingWindow) {
+                ANativeWindow_release(pendingWindow);
+                pendingWindow = nullptr;
+            }
+            pendingWindowChanged = false;
+        }
         if (!initialized) return;
         destroyCore();
         if (hwDepthStencil) glDeleteRenderbuffers(1, &hwDepthStencil);
         if (hwColorTex) glDeleteTextures(1, &hwColorTex);
         if (hwFbo) glDeleteFramebuffers(1, &hwFbo);
-        hwDepthStencil = 0; hwColorTex = 0; hwFbo = 0;
+        hwDepthStencil = 0; hwColorTex = 0; hwFbo = 0; hwFboWidth = 0; hwFboHeight = 0;
         if (activeHardware == this) activeHardware = nullptr;
         releaseCurrent();
         eglDestroyContext(display, context);
@@ -292,11 +490,45 @@ private:
     GLuint hwFbo = 0;
     GLuint hwColorTex = 0;
     GLuint hwDepthStencil = 0;
+    EGLint hwFboWidth = 0;
+    EGLint hwFboHeight = 0;
+    EGLint maxRenderTargetSize = surfaceSize;
     brum_retro_hw_render_callback callback{};
     bool pending = false;
     bool initialized = false;
     bool coreReset = false;
     std::vector<uint8_t> rgba;
+    std::mutex presentMutex;
+    ANativeWindow *pendingWindow = nullptr;
+    ANativeWindow *activeWindow = nullptr;
+    bool pendingWindowChanged = false;
+    EGLSurface presentSurface = EGL_NO_SURFACE;
+
+    void destroyPresentSurfaceLocked() {
+        if (presentSurface != EGL_NO_SURFACE && display != EGL_NO_DISPLAY) {
+            eglDestroySurface(display, presentSurface);
+        }
+        presentSurface = EGL_NO_SURFACE;
+        if (activeWindow) {
+            ANativeWindow_release(activeWindow);
+            activeWindow = nullptr;
+        }
+    }
+
+    void syncPresentSurfaceLocked() {
+        if (!pendingWindowChanged) return;
+        pendingWindowChanged = false;
+        destroyPresentSurfaceLocked();
+        activeWindow = pendingWindow;
+        pendingWindow = nullptr;
+        if (initialized && activeWindow && display != EGL_NO_DISPLAY) {
+            presentSurface = eglCreateWindowSurface(display, config, activeWindow, nullptr);
+            if (presentSurface == EGL_NO_SURFACE) {
+                ANativeWindow_release(activeWindow);
+                activeWindow = nullptr;
+            }
+        }
+    }
 
     [[noreturn]] static void fail(const char *message) { throw std::runtime_error(message); }
     static uintptr_t currentFramebuffer() {
@@ -314,8 +546,14 @@ public:
     CoreSession(const std::string &corePath, const std::string &romPath, const std::string &systemDirectory,
                 const std::string &saveDirectory, const std::string &savePath,
                 const std::unordered_map<std::string, std::string> &extraVars = {})
-        : systemDirectory(systemDirectory), saveDirectory(saveDirectory), romPath(romPath), savePath(savePath) {
+        : corePath(corePath), systemDirectory(systemDirectory), saveDirectory(saveDirectory), romPath(romPath), savePath(savePath) {
         try {
+            const std::string lowerCore = toLowerAscii(corePath);
+            is3dsCore = lowerCore.find("azahar") != std::string::npos || lowerCore.find("citra") != std::string::npos;
+            isNdsCore = lowerCore.find("skyemu") != std::string::npos || lowerCore.find("melonds") != std::string::npos ||
+                        lowerCore.find("desmume") != std::string::npos;
+            isMupen64Plus = lowerCore.find("mupen64") != std::string::npos;
+
             variables["system_core_override"] = "Automatic";
             variables["system_gb_bios_enable"] = "ON";
             variables["system_gba_bios_enable"] = "ON";
@@ -329,12 +567,33 @@ public:
             variables["ppsspp_fast_memory"] = "enabled";
             variables["ppsspp_gpu_hardware_transform"] = "enabled";
             variables["ppsspp_block_transfer_gpu"] = "enabled";
+            variables["ppsspp_lower_resolution_for_effects"] = "Safe";
             variables["citra_graphics_api"] = "OpenGLES";
             variables["citra_use_cpu_jit"] = "enabled";
             variables["citra_layout_option"] = "Top/Bottom";
             variables["citra_resolution_factor"] = "1";
             variables["citra_enable_touch_touchscreen"] = "enabled";
             variables["citra_enable_mouse_touchscreen"] = "disabled";
+            // Mupen64Plus-Next (N64 ARM64 JIT + GLideN64 GLES3)
+            variables["mupen64plus-cpucore"] = "dynamic_recompiler";
+            variables["mupen64plus-rdp-plugin"] = "gliden64";
+            variables["mupen64plus-rsp-plugin"] = "hle";
+            variables["mupen64plus-EnableFBEmulation"] = "True";
+            // Flycast (Dreamcast ARM64 JIT + GLES3)
+            variables["flycast_enable_rttb"] = "disabled";
+            variables["flycast_alpha_sorting"] = "per-triangle (normal)";
+            variables["flycast_threaded_rendering"] = "enabled";
+            // Dolphin (GameCube ARM64 JIT64 + Hardware GLES3)
+            variables["dolphin_cpu_core"] = "JIT64";
+            variables["dolphin_renderer"] = "Hardware";
+            variables["dolphin_dsp_hle"] = "enabled";
+            variables["dolphin_dsp_jit"] = "enabled";
+            variables["dolphin_efb_scale"] = "1x (640x528)";
+            // Beetle PSX / Beetle Saturn / Stella 2014 / BlastEm / MAME 2016
+            variables["beetle_psx_renderer"] = "software";
+            variables["beetle_psx_cpu_dynarec"] = "execute";
+            variables["beetle_saturn_jit_scu"] = "enabled";
+            variables["beetle_saturn_jit_scsp"] = "enabled";
             if (std::ifstream(systemDirectory + "/aes.zip").good()) variables["geolith_system_type"] = "aes";
             else if (std::ifstream(systemDirectory + "/neogeo.zip").good()) variables["geolith_system_type"] = "mvs";
             for (const auto &entry : extraVars) {
@@ -354,8 +613,7 @@ public:
             core.setInputPoll(inputPoll);
             core.setInputState(inputState);
             core.initialize(); initialized = true;
-            const bool is3ds = corePath.find("azahar") != std::string::npos || corePath.find("citra") != std::string::npos;
-            for (unsigned p = 0; p < 4; p++) core.setController(p, (is3ds && p == 0) ? 257u : BRUM_RETRO_DEVICE_JOYPAD);
+            for (unsigned p = 0; p < 4; p++) core.setController(p, (is3dsCore && p == 0) ? 257u : BRUM_RETRO_DEVICE_JOYPAD);
 
             brum_retro_system_info info{}; core.getSystemInfo(&info);
             std::ifstream file(romPath, std::ios::binary);
@@ -375,13 +633,10 @@ public:
             gameLoaded = true; restoreSave();
             initPokedexCaptureSession();
             brum_retro_system_av_info av{}; core.getAVInfo(&av);
-            const double reportedSampleRate = av.timing.sample_rate;
-            sampleRate = std::isfinite(reportedSampleRate) && reportedSampleRate >= 8000.0 && reportedSampleRate <= 192000.0
-                ? static_cast<int>(std::lround(reportedSampleRate)) : 48000;
-            frameRate = std::isfinite(av.timing.fps) && av.timing.fps >= 1.0 && av.timing.fps <= 1000.0
-                ? av.timing.fps : 60.0;
+            updateAvInfo(av);
         } catch (...) {
             if (hardware.active()) hardware.makeCurrent();
+            drainCooperativeStop();
             hardware.destroyCore();
             if (gameLoaded) core.unloadGame();
             if (initialized) core.deinitialize();
@@ -398,10 +653,14 @@ public:
             pokedexSession->onSessionFlushOrExit();
             pokedexSession.reset();
         }
-        raRuntime.reset();
-        raCallbackGlobalRef.reset();
+        {
+            std::lock_guard<std::mutex> lock(raMutex);
+            raRuntime.reset();
+            raCallbackGlobalRef.reset();
+        }
         if (hardware.active()) hardware.makeCurrent();
         persist();
+        drainCooperativeStop();
         hardware.destroyCore();
         if (gameLoaded) core.unloadGame();
         if (initialized) core.deinitialize();
@@ -423,7 +682,13 @@ public:
                 if (latched > 0) pointerLatchFrames.store(latched - 1, std::memory_order_relaxed);
             }
             ++framesRun;
-            if (raRuntime) raRuntime->doFrame();
+            syncRetroAchievementsMemoryMapIfNeeded();
+            std::shared_ptr<brum::RetroAchievementsRuntime> ra;
+            {
+                std::lock_guard<std::mutex> lock(raMutex);
+                ra = raRuntime;
+            }
+            if (ra) ra->doFrame();
             if (pokedexSession) pokedexSession->doFrame();
         }
         suppressVideo = false;
@@ -488,15 +753,25 @@ public:
         bool restored = core.unserialize(state.data(), expected);
         if (restored) {
             clearAudio();
-            if (raRuntime) raRuntime->reset();
+            std::shared_ptr<brum::RetroAchievementsRuntime> ra;
+            {
+                std::lock_guard<std::mutex> lock(raMutex);
+                ra = raRuntime;
+            }
+            if (ra) ra->reset();
             if (pokedexSession) pokedexSession->reset();
         }
         return restored;
     }
 
-    void configureRetroAchievements(JNIEnv *env, uint32_t consoleId, const std::string &username, const std::string &token, jobject callbackObj) {
-        raRuntime.reset();
-        raCallbackGlobalRef.reset();
+    void configureRetroAchievements(JNIEnv *env, uint32_t consoleId, const std::string &username,
+                                      const std::string &token, const std::string &userAgent, jobject callbackObj) {
+        {
+            std::lock_guard<std::mutex> lock(raMutex);
+            raRuntime.reset();
+            raCallbackGlobalRef.reset();
+            raConsoleId = consoleId;
+        }
         if (consoleId == 0 || username.empty() || token.empty() || !callbackObj) return;
         jclass cls = env->GetObjectClass(callbackObj);
         if (!cls || env->ExceptionCheck()) {
@@ -507,7 +782,7 @@ public:
         if (env->ExceptionCheck()) env->ExceptionClear();
         jmethodID unlockMid = env->GetMethodID(cls, "onNativeAchievementConfirmed", "(Ljava/lang/String;IILjava/lang/String;Ljava/lang/String;ILjava/lang/String;)V");
         if (env->ExceptionCheck()) env->ExceptionClear();
-        jmethodID statusMid = env->GetMethodID(cls, "onNativeRetroAchievementsStatus", "(Ljava/lang/String;Ljava/lang/String;)V");
+        jmethodID statusMid = env->GetMethodID(cls, "onNativeRetroAchievementsStatus", "(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;II)V");
         if (env->ExceptionCheck()) env->ExceptionClear();
         env->DeleteLocalRef(cls);
         if (!httpMid || !unlockMid || !statusMid) return;
@@ -518,10 +793,9 @@ public:
             return;
         }
         std::shared_ptr<_jobject> targetRef(rawGlobal, JniGlobalRefDeleter{});
-        raCallbackGlobalRef = targetRef;
 
         brum::RetroAchievementsCallbacks cb;
-        cb.userAgent = "BRUMCLASSICSAndroid/0.34.0";
+        cb.userAgent = userAgent.empty() ? std::string("BRUMCLASSICSAndroid/0.46.0") : userAgent;
         cb.httpPost = [targetRef, httpMid](const std::string &url, const std::string &postData, const std::string &contentType, brum::RetroAchievementsCallbacks::HttpDoneFn done) {
             const jlong reqId = g_nextHttpId.fetch_add(1);
             {
@@ -582,7 +856,7 @@ public:
             JNIEnv *jenv = attachCurrentThread(didAttach);
             if (!jenv) return;
             if (jenv->ExceptionCheck()) jenv->ExceptionClear();
-            jstring jState = nullptr, jMsg = nullptr;
+            jstring jState = nullptr, jMsg = nullptr, jTitle = nullptr, jHash = nullptr;
             bool ok = true;
             auto makeStr = [&](const std::string &s) -> jstring {
                 if (!ok) return nullptr;
@@ -596,33 +870,131 @@ public:
             };
             jState = makeStr(st.state);
             jMsg = makeStr(st.message);
+            jTitle = makeStr(st.gameTitle);
+            jHash = makeStr(st.hash);
             if (ok && targetRef) {
-                jenv->CallVoidMethod(targetRef.get(), statusMid, jState, jMsg);
+                jenv->CallVoidMethod(
+                    targetRef.get(),
+                    statusMid,
+                    jState,
+                    jMsg,
+                    static_cast<jint>(st.gameId),
+                    jTitle,
+                    jHash,
+                    static_cast<jint>(st.unlockedCount),
+                    static_cast<jint>(st.totalAchievements));
                 if (jenv->ExceptionCheck()) jenv->ExceptionClear();
             }
             if (jState) jenv->DeleteLocalRef(jState);
             if (jMsg) jenv->DeleteLocalRef(jMsg);
+            if (jTitle) jenv->DeleteLocalRef(jTitle);
+            if (jHash) jenv->DeleteLocalRef(jHash);
             if (didAttach && g_jvm) g_jvm->DetachCurrentThread();
         };
 
-        raRuntime = std::make_unique<brum::RetroAchievementsRuntime>(std::move(cb));
-        raRuntime->loginWithToken(username, token);
-        std::vector<retro_memory_descriptor> mapped;
-        mapped.reserve(memoryDescriptors.size());
-        for (const auto &d : memoryDescriptors) {
-            retro_memory_descriptor item{};
-            item.flags = d.flags;
-            item.ptr = d.ptr;
-            item.offset = d.offset;
-            item.start = d.start;
-            item.select = d.select;
-            item.disconnect = d.disconnect;
-            item.len = d.len;
-            item.addrspace = d.addrspace;
-            mapped.push_back(item);
-        }
+        auto runtime = std::make_shared<brum::RetroAchievementsRuntime>(std::move(cb));
+        runtime->loginWithToken(username, token);
+        std::vector<retro_memory_descriptor> mapped = copyRetroMemoryDescriptors();
         retro_memory_map map{mapped.empty() ? nullptr : mapped.data(), static_cast<unsigned>(mapped.size())};
-        raRuntime->startGame(consoleId, romPath, rom.empty() ? nullptr : rom.data(), rom.size(), mapped.empty() ? nullptr : &map);
+        runtime->startGame(consoleId, romPath, rom.empty() ? nullptr : rom.data(), rom.size(), mapped.empty() ? nullptr : &map, true);
+
+        {
+            std::lock_guard<std::mutex> lock(raMutex);
+            raCallbackGlobalRef = std::move(targetRef);
+            raRuntime = std::move(runtime);
+            raMemorySyncAttempts = 0;
+            raNextMemorySyncFrame = framesRun;
+            raMemoryMapDirty.store(!mapped.empty(), std::memory_order_release);
+        }
+    }
+
+    void setVideoFilterMode(const std::string &mode) {
+        const std::string lower = toLowerAscii(mode);
+        VideoFilterMode next = VideoFilterMode::None;
+        if (lower == "cas_sharpen" || lower == "cas") next = VideoFilterMode::CasSharpen;
+        else if (lower == "edge_upscale_2x" || lower == "edge2x") next = VideoFilterMode::EdgeUpscale2x;
+        else if (lower == "sharp_bilinear") next = VideoFilterMode::SharpBilinear;
+        videoFilterMode.store(static_cast<int>(next), std::memory_order_release);
+    }
+
+    jlong copyFrame(JNIEnv *env, jintArray target) {
+        if (!env || !target || directFramePresented.load(std::memory_order_acquire) || frame.empty() || frameWidth == 0 || frameHeight == 0) {
+            return 0;
+        }
+        const VideoFilterMode mode = static_cast<VideoFilterMode>(videoFilterMode.load(std::memory_order_acquire));
+        const std::vector<uint32_t> *src = &frame;
+        int outW = static_cast<int>(frameWidth);
+        int outH = static_cast<int>(frameHeight);
+        if (mode == VideoFilterMode::CasSharpen) {
+            filteredFrame = frame;
+            brum_shaders::applyCasSharpen(filteredFrame.data(), outW, outH);
+            src = &filteredFrame;
+        } else if (mode == VideoFilterMode::EdgeUpscale2x) {
+            brum_shaders::applyEdgeUpscale2x(frame.data(), outW, outH, filteredFrame, outW, outH);
+            src = &filteredFrame;
+        } else if (mode == VideoFilterMode::SharpBilinear) {
+            brum_shaders::applySharpBilinearPrescale(frame.data(), outW, outH, filteredFrame, outW, outH);
+            src = &filteredFrame;
+        }
+        if (src->empty() || outW <= 0 || outH <= 0) return 0;
+        const jsize capacity = env->GetArrayLength(target);
+        const jsize count = static_cast<jsize>(std::min<size_t>(src->size(), static_cast<size_t>(std::max<jsize>(0, capacity))));
+        if (count > 0) {
+            env->SetIntArrayRegion(target, 0, count, reinterpret_cast<const jint *>(src->data()));
+        }
+        return (static_cast<jlong>(static_cast<uint32_t>(outW)) << 32) | static_cast<jlong>(static_cast<uint32_t>(outH));
+    }
+
+    void setDisplaySurface(JNIEnv *env, jobject surfaceObj) {
+        hardware.setDisplaySurface(env, surfaceObj);
+    }
+
+    void setDisplayOptions(bool fill, bool integerScale) {
+        fillDisplay.store(fill, std::memory_order_release);
+        integerScaling.store(integerScale, std::memory_order_release);
+    }
+
+    void setScreenConfig(const std::string &systemId, int layoutOrdinal, int quarterTurns, float scale) {
+        std::lock_guard<std::mutex> lock(screenMutex);
+        screenSystemId = toLowerAscii(systemId);
+        const int clampedLayout = std::clamp(layoutOrdinal, 0, static_cast<int>(brum::Layout::secondaryOnly));
+        screenLayout = static_cast<brum::Layout>(clampedLayout);
+        screenQuarterTurns = ((quarterTurns % 4) + 4) % 4;
+        screenScale = std::isfinite(scale) ? std::clamp(scale, 0.25f, 1.0f) : 1.0f;
+    }
+
+    std::vector<float> placeScreens(float viewWidth, float viewHeight) {
+        std::vector<float> packed;
+        if (viewWidth <= 0.0f || viewHeight <= 0.0f) return packed;
+        std::lock_guard<std::mutex> lock(screenMutex);
+        const brum::ScreenManager manager = buildScreenManagerLocked();
+        const auto placements = manager.place({0.0, 0.0, static_cast<double>(viewWidth), static_cast<double>(viewHeight)});
+        packed.reserve(placements.size() * 10u);
+        for (const auto &p : placements) {
+            packed.push_back(static_cast<float>(p.screen.crop.x));
+            packed.push_back(static_cast<float>(p.screen.crop.y));
+            packed.push_back(static_cast<float>(p.screen.crop.width));
+            packed.push_back(static_cast<float>(p.screen.crop.height));
+            packed.push_back(static_cast<float>(p.frame.x));
+            packed.push_back(static_cast<float>(p.frame.y));
+            packed.push_back(static_cast<float>(p.frame.width));
+            packed.push_back(static_cast<float>(p.frame.height));
+            packed.push_back(static_cast<float>(p.quarterTurns));
+            packed.push_back(p.screen.touch ? 1.0f : 0.0f);
+        }
+        return packed;
+    }
+
+    std::array<float, 3> hitTestScreen(float x, float y, float viewWidth, float viewHeight) {
+        if (viewWidth <= 0.0f || viewHeight <= 0.0f) return {0.0f, 0.0f, 0.0f};
+        std::lock_guard<std::mutex> lock(screenMutex);
+        const brum::ScreenManager manager = buildScreenManagerLocked();
+        const auto placements = manager.place({0.0, 0.0, static_cast<double>(viewWidth), static_cast<double>(viewHeight)});
+        const auto touch = brum::ScreenManager::hitTest({static_cast<double>(x), static_cast<double>(y)}, placements);
+        if (!touch.pressed || touch.screenID != "secondary") return {0.0f, 0.0f, 0.0f};
+        const float normX = std::clamp(static_cast<float>(touch.atlas.x * 2.0 - 1.0), -1.0f, 1.0f);
+        const float normY = std::max(0.002f, std::clamp(static_cast<float>(touch.atlas.y * 2.0 - 1.0), -1.0f, 1.0f));
+        return {1.0f, normX, normY};
     }
 
     void clearAudio() {
@@ -641,18 +1013,29 @@ public:
         return count;
     }
 
+    enum class VideoFilterMode { None = 0, CasSharpen = 1, EdgeUpscale2x = 2, SharpBilinear = 3 };
+
     CoreFunctions core{};
     unsigned pixelFormat = BRUM_RETRO_PIXEL_FORMAT_0RGB1555;
     uint32_t inputMask = 0;
     bool suppressVideo = false;
     unsigned frameWidth = 0, frameHeight = 0;
     std::vector<uint32_t> frame;
+    std::vector<uint32_t> filteredFrame;
     std::deque<int16_t> audio;
     std::mutex audioMutex;
     std::unordered_map<std::string, std::string> variables;
-    std::string systemDirectory, saveDirectory;
+    std::string corePath, systemDirectory, saveDirectory;
+    bool is3dsCore = false;
+    bool isNdsCore = false;
+    bool isMupen64Plus = false;
     int sampleRate = 48000;
     double frameRate = 60.0;
+    std::atomic<float> contentAspectRatio{4.0f / 3.0f};
+    std::atomic<int> videoFilterMode{static_cast<int>(VideoFilterMode::None)};
+    std::atomic<bool> directFramePresented{false};
+    std::atomic<bool> fillDisplay{false};
+    std::atomic<bool> integerScaling{false};
     std::atomic<int16_t> pointerX{0}, pointerY{0};
     std::atomic<bool> pointerPressed{false};
     std::atomic<int> pointerLatchFrames{0};
@@ -663,17 +1046,153 @@ public:
     uint64_t videoCallbackCount = 0;
     uint64_t videoNullCount = 0;
     uint64_t nonBlackFrameCount = 0;
+    uint64_t directPresentCount = 0;
     uint64_t audioSampleCount = 0;
     uint64_t hwReadbackErrors = 0;
     std::string lastCoreLog;
     std::mutex logMutex;
+    std::mutex memoryDescriptorsMutex;
     std::vector<brum_retro_memory_descriptor> memoryDescriptors;
-    std::unique_ptr<brum::RetroAchievementsRuntime> raRuntime;
+    std::mutex raMutex;
+    std::shared_ptr<brum::RetroAchievementsRuntime> raRuntime;
+    std::atomic<bool> raMemoryMapDirty{false};
+    int raMemorySyncAttempts = 0;
+    uint64_t raNextMemorySyncFrame = 0;
+    uint32_t raConsoleId = 0;
     std::unique_ptr<brum::pokedex::PokedexCaptureSession> pokedexSession;
     std::mutex pokedexMutex;
     std::vector<brum::pokedex::UniversalCaptureEvent> pendingPokedexCaptures;
     std::shared_ptr<_jobject> raCallbackGlobalRef;
+    std::mutex screenMutex;
+    std::string screenSystemId;
+    brum::Layout screenLayout = brum::Layout::vertical;
+    int screenQuarterTurns = 0;
+    float screenScale = 1.0f;
     HardwareContext hardware;
+
+    static std::string toLowerAscii(std::string value) {
+        for (char &ch : value) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        return value;
+    }
+
+    std::vector<retro_memory_descriptor> copyRetroMemoryDescriptors() {
+        std::lock_guard<std::mutex> lock(memoryDescriptorsMutex);
+        std::vector<retro_memory_descriptor> mapped;
+        mapped.reserve(memoryDescriptors.size());
+        for (const auto &d : memoryDescriptors) {
+            retro_memory_descriptor item{};
+            item.flags = d.flags;
+            item.ptr = d.ptr;
+            item.offset = d.offset;
+            item.start = d.start;
+            item.select = d.select;
+            item.disconnect = d.disconnect;
+            item.len = d.len;
+            item.addrspace = d.addrspace;
+            mapped.push_back(item);
+        }
+        return mapped;
+    }
+
+    void syncRetroAchievementsMemoryMapIfNeeded() {
+        std::shared_ptr<brum::RetroAchievementsRuntime> ra;
+        uint32_t consoleId = 0;
+        {
+            std::lock_guard<std::mutex> lock(raMutex);
+            ra = raRuntime;
+            consoleId = raConsoleId;
+        }
+        if (!ra || !gameLoaded || consoleId == 0) return;
+        const bool dirty = raMemoryMapDirty.exchange(false, std::memory_order_acq_rel);
+        if (dirty) {
+            raMemorySyncAttempts = 0;
+        } else if (ra->isMemoryReady() || raMemorySyncAttempts >= 5 || framesRun < raNextMemorySyncFrame) {
+            return;
+        }
+        const auto mapped = copyRetroMemoryDescriptors();
+        retro_memory_map map{mapped.empty() ? nullptr : const_cast<retro_memory_descriptor *>(mapped.data()), static_cast<unsigned>(mapped.size())};
+        ra->configureMemoryMap(mapped.empty() ? nullptr : &map, consoleId);
+        ++raMemorySyncAttempts;
+        raNextMemorySyncFrame = framesRun + 30u;
+    }
+
+    void drainCooperativeStop() {
+        if (!coreHandle) return;
+        using stop_step_fn = bool (*)(void);
+        auto stepFn = reinterpret_cast<stop_step_fn>(dlsym(coreHandle, "brum_retro_stop_step"));
+        if (!stepFn) return;
+        for (int attempt = 0; attempt < 200; ++attempt) {
+            if (stepFn()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    void updateGeometry(const brum_retro_game_geometry &geom) {
+        if (geom.aspect_ratio > 0.01f && std::isfinite(geom.aspect_ratio)) {
+            contentAspectRatio.store(geom.aspect_ratio, std::memory_order_release);
+        } else if (geom.base_width > 0 && geom.base_height > 0) {
+            contentAspectRatio.store(static_cast<float>(geom.base_width) / static_cast<float>(geom.base_height), std::memory_order_release);
+        }
+    }
+
+    void updateAvInfo(const brum_retro_system_av_info &av) {
+        const double reportedSampleRate = av.timing.sample_rate;
+        sampleRate = std::isfinite(reportedSampleRate) && reportedSampleRate >= 8000.0 && reportedSampleRate <= 192000.0
+            ? static_cast<int>(std::lround(reportedSampleRate)) : 48000;
+        frameRate = std::isfinite(av.timing.fps) && av.timing.fps >= 1.0 && av.timing.fps <= 1000.0
+            ? av.timing.fps : 60.0;
+        updateGeometry(av.geometry);
+    }
+
+    bool hasCustomSplitLayoutLocked(unsigned srcW, unsigned srcH) const {
+        if (screenQuarterTurns != 0 || screenScale < 0.99f) return true;
+        const bool nds = isNdsCore || screenSystemId == "nds";
+        const bool threeDs = is3dsCore || screenSystemId == "3ds";
+        if (nds && srcW >= 256u && srcH >= 384u && (srcH * 2u == srcW * 3u)) {
+            return true;
+        }
+        if (threeDs && srcW >= 400u && srcH >= 480u && (srcW * 6u == srcH * 5u)) {
+            return screenLayout != brum::Layout::vertical;
+        }
+        return false;
+    }
+
+    bool hasCustomSplitLayout() {
+        std::lock_guard<std::mutex> lock(screenMutex);
+        return hasCustomSplitLayoutLocked(frameWidth, frameHeight);
+    }
+
+    brum::ScreenManager buildScreenManagerLocked() const {
+        brum::ScreenManager manager;
+        manager.layout = screenLayout;
+        manager.quarterTurns = screenQuarterTurns;
+        manager.scale = static_cast<double>(screenScale);
+        const bool nds = isNdsCore || screenSystemId == "nds";
+        const bool threeDs = is3dsCore || screenSystemId == "3ds";
+        const unsigned w = frameWidth > 0 ? frameWidth : (nds ? 256u : (threeDs ? 400u : 320u));
+        const unsigned h = frameHeight > 0 ? frameHeight : (nds ? 384u : (threeDs ? 480u : 240u));
+        if (nds && w >= 256u && h >= 384u && (h * 2u == w * 3u)) {
+            manager.screens = {
+                {"primary", "video", {0.0, 0.0, 1.0, 0.5}, 256.0, 192.0, false},
+                {"secondary", "video", {0.0, 0.5, 1.0, 0.5}, 256.0, 192.0, true}
+            };
+        } else if (threeDs && w >= 400u && h >= 480u && (w * 6u == h * 5u)) {
+            manager.screens = {
+                {"primary", "video", {0.0, 0.0, 1.0, 0.5}, 400.0, 240.0, false},
+                {"secondary", "video", {0.1, 0.5, 0.8, 0.5}, 320.0, 240.0, true}
+            };
+        } else {
+            manager.screens = {
+                {"primary", "video", {0.0, 0.0, 1.0, 1.0}, static_cast<double>(w), static_cast<double>(h), false}
+            };
+        }
+        if (manager.screens.size() <= 1 || (!hasCustomSplitLayoutLocked(w, h) && threeDs)) {
+            manager.gap = 0.0;
+        }
+        return manager;
+    }
 
     static std::string inferPokedexSystemId(const std::string &path) {
         const auto dot = path.rfind('.');
@@ -718,12 +1237,15 @@ public:
 
         ctx.readMemoryMap = [this](uint32_t gbaAddress, uint8_t *outBuffer, size_t length) -> bool {
             if (!gameLoaded || !outBuffer || length == 0) return false;
-            for (const auto &desc : memoryDescriptors) {
-                if (!desc.ptr || desc.len == 0) continue;
-                const size_t addr = static_cast<size_t>(gbaAddress);
-                if (addr >= desc.start && addr <= desc.start + desc.len && length <= (desc.start + desc.len - addr)) {
-                    std::memcpy(outBuffer, static_cast<const uint8_t *>(desc.ptr) + desc.offset + (addr - desc.start), length);
-                    return true;
+            {
+                std::lock_guard<std::mutex> lock(memoryDescriptorsMutex);
+                for (const auto &desc : memoryDescriptors) {
+                    if (!desc.ptr || desc.len == 0) continue;
+                    const size_t addr = static_cast<size_t>(gbaAddress);
+                    if (addr >= desc.start && addr <= desc.start + desc.len && length <= (desc.start + desc.len - addr)) {
+                        std::memcpy(outBuffer, static_cast<const uint8_t *>(desc.ptr) + desc.offset + (addr - desc.start), length);
+                        return true;
+                    }
                 }
             }
             if (core.getMemoryData && core.getMemorySize) {
@@ -801,6 +1323,7 @@ public:
                ",\"videoCallbacks\":" + std::to_string(videoCallbackCount) +
                ",\"videoNullFrames\":" + std::to_string(videoNullCount) +
                ",\"nonBlackFrames\":" + std::to_string(nonBlackFrameCount) +
+               ",\"directPresents\":" + std::to_string(directPresentCount) +
                ",\"audioSamples\":" + std::to_string(audioSampleCount) +
                ",\"hwReadbackErrors\":" + std::to_string(hwReadbackErrors) +
                ",\"hwActive\":" + (hardware.active() ? "true" : "false") +
@@ -887,9 +1410,62 @@ private:
                 return true;
             case BRUM_RETRO_ENVIRONMENT_SET_MEMORY_MAPS: {
                 const auto *map = static_cast<const brum_retro_memory_map *>(data);
-                session->memoryDescriptors.clear();
-                if (map && map->descriptors && map->num_descriptors > 0 && map->num_descriptors <= 4096) {
-                    session->memoryDescriptors.assign(map->descriptors, map->descriptors + map->num_descriptors);
+                {
+                    std::lock_guard<std::mutex> lock(session->memoryDescriptorsMutex);
+                    session->memoryDescriptors.clear();
+                    if (map && map->descriptors && map->num_descriptors > 0 && map->num_descriptors <= 4096) {
+                        session->memoryDescriptors.assign(map->descriptors, map->descriptors + map->num_descriptors);
+                    }
+                }
+                session->raMemoryMapDirty.store(true, std::memory_order_release);
+                return true;
+            }
+            case kBrumEnvSetGeometry: {
+                if (!data) return false;
+                session->updateGeometry(*static_cast<const brum_retro_game_geometry *>(data));
+                return true;
+            }
+            case kBrumEnvSetSystemAvInfo: {
+                if (!data) return false;
+                session->updateAvInfo(*static_cast<const brum_retro_system_av_info *>(data));
+                return true;
+            }
+            case kBrumEnvGetPreferredHwRender: {
+                if (!data) return false;
+                *static_cast<unsigned *>(data) = BRUM_RETRO_HW_CONTEXT_OPENGLES3;
+                return true;
+            }
+            case kBrumEnvGetMessageInterfaceVersion: {
+                if (data) *static_cast<unsigned *>(data) = 1u;
+                return true;
+            }
+            case kBrumEnvSetMessage: {
+                const auto *msg = static_cast<const BrumRetroMessage *>(data);
+                if (msg && msg->msg) coreLog(1, "%s", msg->msg);
+                return true;
+            }
+            case kBrumEnvSetMessageExt: {
+                const auto *msg = static_cast<const BrumRetroMessageExt *>(data);
+                if (msg && msg->msg) coreLog(static_cast<int>(msg->level), "%s", msg->msg);
+                return true;
+            }
+            case kBrumEnvSetCoreOptions:
+            case kBrumEnvSetCoreOptionsIntl: {
+                if (!data) return false;
+                const BrumRetroCoreOptionDefinition *defs = nullptr;
+                if (command == kBrumEnvSetCoreOptionsIntl) {
+                    const auto *intl = static_cast<const BrumRetroCoreOptionsIntl *>(data);
+                    defs = (intl->local && intl->local->key) ? intl->local : intl->us;
+                } else {
+                    defs = static_cast<const BrumRetroCoreOptionDefinition *>(data);
+                }
+                if (defs) {
+                    for (const auto *def = defs; def->key; ++def) {
+                        if (session->variables.find(def->key) == session->variables.end()) {
+                            const char *val = def->default_value ? def->default_value : def->values[0].value;
+                            if (val) session->variables[def->key] = val;
+                        }
+                    }
                 }
                 return true;
             }
@@ -929,11 +1505,26 @@ private:
         }
         if (data == BRUM_RETRO_HW_FRAME_BUFFER_VALID) {
             session->frameWidth = width; session->frameHeight = height;
+            const bool noFilter = session->videoFilterMode.load(std::memory_order_acquire) == static_cast<int>(VideoFilterMode::None);
+            if (session->hardware.active() && noFilter && !session->hasCustomSplitLayout() &&
+                session->hardware.presentDirect(
+                    width,
+                    height,
+                    session->fillDisplay.load(std::memory_order_acquire),
+                    session->integerScaling.load(std::memory_order_acquire),
+                    session->contentAspectRatio.load(std::memory_order_acquire))) {
+                session->directFramePresented.store(true, std::memory_order_release);
+                ++session->nonBlackFrameCount;
+                ++session->directPresentCount;
+                return;
+            }
+            session->directFramePresented.store(false, std::memory_order_release);
             bool hasNonBlack = false;
             session->hardware.capture(width, height, session->frame, hasNonBlack, session->hwReadbackErrors);
             if (hasNonBlack) ++session->nonBlackFrameCount;
             return;
         }
+        session->directFramePresented.store(false, std::memory_order_release);
         session->frameWidth = width; session->frameHeight = height; session->frame.resize(static_cast<size_t>(width) * height);
         bool hasNonBlack = false;
         for (unsigned y = 0; y < height; y++) {
@@ -972,6 +1563,23 @@ private:
     static int16_t inputState(unsigned port, unsigned device, unsigned index, unsigned id) {
         CoreSession *session = activeSession; if (!session || port >= 4) return 0;
         if (device == BRUM_RETRO_DEVICE_ANALOG && index < 2 && id < 2) {
+            if (session->isMupen64Plus && index == 1) {
+                uint32_t mask = session->portMasks[port].load(std::memory_order_relaxed);
+                if (port == 0) mask |= session->inputMask;
+                uint8_t cMask = static_cast<uint8_t>((mask >> 16) & 0x0Fu);
+                if (cMask == 0) {
+                    const int16_t rx = session->portAnalogAxes[port][2].load(std::memory_order_relaxed);
+                    const int16_t ry = session->portAnalogAxes[port][3].load(std::memory_order_relaxed);
+                    constexpr int16_t kCButtonThreshold = 11468;
+                    if (rx < -kCButtonThreshold) cMask |= brum::N64CButton::cLeft;
+                    if (rx > kCButtonThreshold) cMask |= brum::N64CButton::cRight;
+                    if (ry < -kCButtonThreshold) cMask |= brum::N64CButton::cUp;
+                    if (ry > kCButtonThreshold) cMask |= brum::N64CButton::cDown;
+                }
+                const brum::StickPosition pos = brum::n64CButtons(cMask);
+                const double axisVal = (id == 0) ? pos.x : pos.y;
+                return static_cast<int16_t>(std::lround(std::clamp(axisVal, -1.0, 1.0) * 32767.0));
+            }
             return session->portAnalogAxes[port][index * 2 + id].load(std::memory_order_relaxed);
         }
         if (index != 0) return 0;
@@ -1090,10 +1698,82 @@ Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeSetPortMask(JNIEnv *
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeCopyFrame(JNIEnv *env, jclass, jlong handle, jintArray target) {
-    auto *session = reinterpret_cast<CoreSession *>(handle); if (!session || !target || session->frame.empty()) return 0;
-    jsize capacity = env->GetArrayLength(target); jsize count = static_cast<jsize>(std::min<size_t>(session->frame.size(), static_cast<size_t>(capacity)));
-    env->SetIntArrayRegion(target, 0, count, reinterpret_cast<const jint *>(session->frame.data()));
-    return (static_cast<jlong>(session->frameWidth) << 32) | session->frameHeight;
+    auto *session = reinterpret_cast<CoreSession *>(handle);
+    return session ? session->copyFrame(env, target) : 0;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeSetVideoFilterMode(JNIEnv *env, jclass, jlong handle, jstring mode) {
+    auto *session = reinterpret_cast<CoreSession *>(handle);
+    if (session) session->setVideoFilterMode(jstringValue(env, mode));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeSetDisplaySurface(JNIEnv *env, jclass, jlong handle, jobject surface) {
+    auto *session = reinterpret_cast<CoreSession *>(handle);
+    if (session) session->setDisplaySurface(env, surface);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeSetDisplayOptions(JNIEnv *, jclass, jlong handle, jboolean fillDisplay, jboolean integerScaling) {
+    auto *session = reinterpret_cast<CoreSession *>(handle);
+    if (session) session->setDisplayOptions(fillDisplay == JNI_TRUE, integerScaling == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeSetScreenConfig(JNIEnv *env, jclass, jlong handle,
+                                                                              jstring systemId, jint layoutOrdinal,
+                                                                              jint quarterTurns, jfloat scale) {
+    auto *session = reinterpret_cast<CoreSession *>(handle);
+    if (session) session->setScreenConfig(jstringValue(env, systemId), static_cast<int>(layoutOrdinal), static_cast<int>(quarterTurns), static_cast<float>(scale));
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativePlaceScreens(JNIEnv *env, jclass, jlong handle,
+                                                                           jfloat viewWidth, jfloat viewHeight) {
+    auto *session = reinterpret_cast<CoreSession *>(handle);
+    if (!session) return nullptr;
+    const std::vector<float> packed = session->placeScreens(static_cast<float>(viewWidth), static_cast<float>(viewHeight));
+    jfloatArray out = env->NewFloatArray(static_cast<jsize>(packed.size()));
+    if (out && !packed.empty()) {
+        env->SetFloatArrayRegion(out, 0, static_cast<jsize>(packed.size()), packed.data());
+    }
+    return out;
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeHitTestScreen(JNIEnv *env, jclass, jlong handle,
+                                                                            jfloat x, jfloat y,
+                                                                            jfloat viewWidth, jfloat viewHeight) {
+    auto *session = reinterpret_cast<CoreSession *>(handle);
+    const std::array<float, 3> hit = session
+        ? session->hitTestScreen(static_cast<float>(x), static_cast<float>(y), static_cast<float>(viewWidth), static_cast<float>(viewHeight))
+        : std::array<float, 3>{0.0f, 0.0f, 0.0f};
+    jfloatArray out = env->NewFloatArray(3);
+    if (out) env->SetFloatArrayRegion(out, 0, 3, hit.data());
+    return out;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeVirtualControlProfile(JNIEnv *env, jclass, jstring systemId) {
+    std::string normalized = jstringValue(env, systemId);
+    for (char &ch : normalized) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    const auto profile = brum::virtualControlProfile(normalized);
+    jint values[7] = {0, 0, 0, 0, 0, 0, 0};
+    if (profile.has_value()) {
+        values[0] = 1;
+        values[1] = static_cast<jint>(profile->face);
+        values[2] = profile->leftStick ? 1 : 0;
+        values[3] = profile->rightStick ? 1 : 0;
+        values[4] = profile->select ? 1 : 0;
+        values[5] = profile->shoulders ? 1 : 0;
+        values[6] = profile->triggers ? 1 : 0;
+    }
+    jintArray out = env->NewIntArray(7);
+    if (out) env->SetIntArrayRegion(out, 0, 7, values);
+    return out;
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -1138,12 +1818,29 @@ Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeLoadState(JNIEnv *en
     return session && session->loadState(jstringValue(env, path)) ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeHashRomForRetroAchievements(JNIEnv *env, jclass, jstring romPath, jint consoleId) {
+    const std::string path = jstringValue(env, romPath);
+    if (path.empty() || consoleId <= 0) return env->NewStringUTF("");
+    rc_hash_iterator_t iterator;
+    rc_hash_initialize_iterator(&iterator, path.c_str(), nullptr, 0);
+    char hash[33] = {};
+    const int generated = rc_hash_generate(hash, static_cast<uint32_t>(consoleId), &iterator);
+    rc_hash_destroy_iterator(&iterator);
+    if (!generated || hash[0] == '\0') return env->NewStringUTF("");
+    std::string lower(hash);
+    for (char &ch : lower) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    return env->NewStringUTF(lower.size() == 32 ? lower.c_str() : "");
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeConfigureRetroAchievements(JNIEnv *env, jclass, jlong handle, jint consoleId,
-                                                                                       jstring username, jstring token, jobject callbackObj) {
+                                                                                       jstring username, jstring token, jstring userAgent, jobject callbackObj) {
     auto *session = reinterpret_cast<CoreSession *>(handle);
     if (session && consoleId > 0) {
-        session->configureRetroAchievements(env, static_cast<uint32_t>(consoleId), jstringValue(env, username), jstringValue(env, token), callbackObj);
+        session->configureRetroAchievements(env, static_cast<uint32_t>(consoleId), jstringValue(env, username), jstringValue(env, token), jstringValue(env, userAgent), callbackObj);
     }
 }
 

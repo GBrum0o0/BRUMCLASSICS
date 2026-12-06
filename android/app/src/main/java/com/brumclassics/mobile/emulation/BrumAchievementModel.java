@@ -70,14 +70,49 @@ public final class BrumAchievementModel {
         }
     }
 
+    public static final int COLOR_BG_TOP = 0xF7070A0A;
+    public static final int COLOR_BG_BOTTOM = 0xF20E1211;
+    public static final int COLOR_ACCENT_GREEN = 0xFF9DFF3B;
+    public static final int COLOR_ACCENT_SHINY = 0xFFFFD640;
+
+    public static String formatUserAgent(String versionName) {
+        String clean = versionName == null ? "" : versionName.trim();
+        return "BRUMCLASSICSAndroid/" + (clean.isEmpty() ? "0.46.0" : clean);
+    }
+
+    public static String formatPointsPill(String pillText, int points) {
+        String cleanPill = pillText == null ? "" : pillText.trim();
+        if (!cleanPill.isEmpty()) return cleanPill;
+        return points > 0 ? "+" + points + " PTS" : "";
+    }
+
     public static String formatStatusBanner(String coreDisplayName, String systemId, int raGameId, String raState, boolean missing3dsKeys) {
+        return formatStatusBanner(coreDisplayName, systemId, raGameId, raState, missing3dsKeys, 0, 0);
+    }
+
+    public static String formatStatusBanner(
+            String coreDisplayName,
+            String systemId,
+            int raGameId,
+            String raState,
+            boolean missing3dsKeys,
+            int unlockedCount,
+            int totalAchievements) {
         String sysUpper = systemId == null ? "" : systemId.trim().toUpperCase(Locale.ROOT);
         String base = "BRUM CORE · " + (coreDisplayName == null ? "" : coreDisplayName) + " · " + sysUpper;
         if ("3DS".equals(sysUpper)) {
             return base + (missing3dsKeys ? " · falta aes_keys.txt" : "") + " · RA indisponível no 3DS";
         }
         String state = raState == null ? "" : raState.trim().toLowerCase(Locale.ROOT);
-        if ("active".equals(state)) return base + " · RA ATIVO";
+        if ("active".equals(state)) {
+            if (totalAchievements > 0) {
+                return base + " · RA ATIVO (" + Math.max(0, unlockedCount) + "/" + totalAchievements + ")";
+            }
+            return base + " · RA ATIVO";
+        }
+        if ("identifying".equals(state) || "logging_in".equals(state)) {
+            return base + " · RA identificando";
+        }
         if ("unrecognized".equals(state)) return base + " · RA hash não reconhecido";
         if ("error".equals(state)) return base + " · RA indisponível";
         if (raGameId > 0) return base + " · RA ID " + raGameId;

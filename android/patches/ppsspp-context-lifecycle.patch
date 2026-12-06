@@ -1,3 +1,35 @@
+diff --git a/Core/TextureReplacer.cpp b/Core/TextureReplacer.cpp
+index d7c08f7ff..31a247076 100644
+--- a/Core/TextureReplacer.cpp
++++ b/Core/TextureReplacer.cpp
+@@ -69,6 +69,13 @@ void TextureReplacer::NotifyConfigChanged() {
+ 	if (enabled_) {
+ 		enabled_ = LoadIni();
+ 	}
++	if (g_Config.bReplaceTextures) {
++		if (enabled_) {
++			NOTICE_LOG(G3D, "BRUM_PSP_TEXTURE_PACK status=activated game=%s path=%s", gameID_.c_str(), basePath_.c_str());
++		} else {
++			WARN_LOG(G3D, "BRUM_PSP_TEXTURE_PACK status=inactive game=%s path=%s", gameID_.c_str(), basePath_.c_str());
++		}
++	}
+ }
+ 
+ bool TextureReplacer::LoadIni() {
+@@ -369,6 +376,13 @@ void TextureReplacer::PopulateReplacement(ReplacedTexture *result, u64 cachekey,
+ 	}
+ 
+ 	result->alphaStatus_ = ReplacedTextureAlpha::UNKNOWN;
++	if (!result->levels_.empty()) {
++		static int loggedCount = 0;
++		if (loggedCount < 8) {
++			++loggedCount;
++			NOTICE_LOG(G3D, "BRUM_PSP_TEXTURE_PACK status=texture_applied game=%s w=%d h=%d levels=%d", gameID_.c_str(), result->levels_[0].w, result->levels_[0].h, (int)result->levels_.size());
++		}
++	}
+ }
+ 
+ #ifndef USING_QT_UI
 diff --git a/ext/native/gfx_es2/draw_text.cpp b/ext/native/gfx_es2/draw_text.cpp
 index ce9b51b37..1b92c7c50 100644
 --- a/ext/native/gfx_es2/draw_text.cpp
@@ -48,6 +80,71 @@ index 2ea228fcd..29abf85af 100644
  	CHECK_GL_ERROR_IF_DEBUG();
  }
  
+diff --git a/ext/native/thin3d/GLRenderManager.cpp b/ext/native/thin3d/GLRenderManager.cpp
+index 670021cf9..c93bb12d5 100644
+--- a/ext/native/thin3d/GLRenderManager.cpp
++++ b/ext/native/thin3d/GLRenderManager.cpp
+@@ -1,4 +1,5 @@
+ #include <cassert>
++#include <chrono>
+ 
+ #include "GLRenderManager.h"
+ #include "gfx_es2/gpu_features.h"
+@@ -208,6 +209,42 @@ bool GLRenderManager::ThreadFrame() {
+ 	return true;
+ }
+ 
++bool GLRenderManager::ThreadFrameTimed(int timeoutMs) {
++	std::unique_lock<std::mutex> lock(mutex_);
++	if (!run_)
++		return false;
++
++	auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs > 0 ? timeoutMs : 1);
++	do {
++		if (nextFrame) {
++			threadFrame_++;
++			if (threadFrame_ >= inflightFrames_)
++				threadFrame_ = 0;
++		}
++		FrameData &frameData = frameData_[threadFrame_];
++		{
++			std::unique_lock<std::mutex> pullLock(frameData.pull_mutex);
++			while (!frameData.readyForRun && run_) {
++				if (frameData.pull_condVar.wait_until(pullLock, deadline) == std::cv_status::timeout) {
++					if (!frameData.readyForRun) {
++						return run_;
++					}
++				}
++			}
++			if (!frameData.readyForRun && !run_) {
++				return false;
++			}
++			frameData.readyForRun = false;
++			frameData.deleter_prev.Perform(this, skipGLCalls_);
++			frameData.deleter_prev.Take(frameData.deleter);
++			nextFrame = frameData.type == GLRRunType::END;
++			assert(frameData.type == GLRRunType::END || frameData.type == GLRRunType::SYNC);
++		}
++		Run(threadFrame_);
++	} while (!nextFrame);
++	return true;
++}
++
+ void GLRenderManager::StopThread() {
+ 	// Since we don't control the thread directly, this will only pause the thread.
+ 
+diff --git a/ext/native/thin3d/GLRenderManager.h b/ext/native/thin3d/GLRenderManager.h
+index 377344b07..b3ac040fb 100644
+--- a/ext/native/thin3d/GLRenderManager.h
++++ b/ext/native/thin3d/GLRenderManager.h
+@@ -376,6 +376,7 @@ public:
+ 	void ThreadStart(Draw::DrawContext *draw);
+ 	void ThreadEnd();
+ 	bool ThreadFrame();  // Returns false to request exiting the loop.
++	bool ThreadFrameTimed(int timeoutMs);
+ 
+ 	// Makes sure that the GPU has caught up enough that we can start writing buffers of this frame again.
+ 	void BeginFrame();
 diff --git a/libretro/LibretroGLContext.cpp b/libretro/LibretroGLContext.cpp
 index c8260650c..b7ba43298 100644
 --- a/libretro/LibretroGLContext.cpp
@@ -61,10 +158,10 @@ index c8260650c..b7ba43298 100644
  
  void LibretroGLContext::DestroyDrawContext() {
 diff --git a/libretro/LibretroGLContext.h b/libretro/LibretroGLContext.h
-index b85c8affb..6757cf532 100644
+index b85c8affb..b3dc6f05e 100644
 --- a/libretro/LibretroGLContext.h
 +++ b/libretro/LibretroGLContext.h
-@@ -27,7 +27,10 @@ class LibretroGLContext : public LibretroHWRenderContext {
+@@ -27,7 +27,14 @@ public:
  	}
  
  	void ThreadStart() override { renderManager_->ThreadStart(draw_); }
@@ -72,6 +169,10 @@ index b85c8affb..6757cf532 100644
 +	bool ThreadFrame() override {
 +		SetRenderTarget();
 +		return renderManager_->ThreadFrame();
++	}
++	bool ThreadFrameTimed(int timeoutMs) override {
++		SetRenderTarget();
++		return renderManager_->ThreadFrameTimed(timeoutMs);
 +	}
  	void ThreadEnd() override { renderManager_->ThreadEnd(); }
  	void StopThread() override {
@@ -125,8 +226,20 @@ index 508353f6b..076012228 100644
  
  void LibretroGraphicsContext::LostBackbuffer() { draw_->HandleEvent(Draw::Event::LOST_BACKBUFFER, -1, -1); }
  
+diff --git a/libretro/LibretroGraphicsContext.h b/libretro/LibretroGraphicsContext.h
+index 682adc0f7..c955f45a2 100644
+--- a/libretro/LibretroGraphicsContext.h
++++ b/libretro/LibretroGraphicsContext.h
+@@ -26,6 +26,7 @@ public:
+ 
+ 	virtual void GotBackbuffer();
+ 	virtual void LostBackbuffer();
++	virtual bool ThreadFrameTimed(int /*timeoutMs*/) { return ThreadFrame(); }
+ 
+ 	virtual void CreateDrawContext() {}
+ 	virtual void DestroyDrawContext() {
 diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
-index 45185748c..b42953968 100644
+index 45185748c..a810e5f1d 100644
 --- a/libretro/libretro.cpp
 +++ b/libretro/libretro.cpp
 @@ -5,6 +5,7 @@
@@ -137,7 +250,30 @@ index 45185748c..b42953968 100644
  #include "base/timeutil.h"
  #include "Common/ChunkFile.h"
  #include "Core/Config.h"
-@@ -284,15 +285,23 @@ static void check_variables(CoreParameter &coreParam) {
+@@ -186,6 +187,7 @@ static RetroOption<bool> ppsspp_vertex_cache("ppsspp_vertex_cache", "Vertex Cach
+ static RetroOption<bool> ppsspp_unsafe_func_replacements("ppsspp_unsafe_func_replacements", "Unsafe FuncReplacements", true);
+ static RetroOption<bool> ppsspp_cheats("ppsspp_cheats", "Internal Cheats Support", false);
+ static RetroOption<IOTimingMethods> ppsspp_io_timing_method("ppsspp_io_timing_method", "IO Timing Method", { { "Fast", IOTimingMethods::IOTIMING_FAST }, { "Host", IOTimingMethods::IOTIMING_HOST }, { "Simulate UMD delays", IOTimingMethods::IOTIMING_REALISTIC } });
++static RetroOption<int> ppsspp_lower_resolution_for_effects("ppsspp_lower_resolution_for_effects", "Lower Resolution for Effects", { "disabled", "Safe", "Balanced", "Aggressive" });
+ 
+ void retro_set_environment(retro_environment_t cb) {
+ 	std::vector<retro_variable> vars;
+@@ -212,6 +214,7 @@ void retro_set_environment(retro_environment_t cb) {
+ 	vars.push_back(ppsspp_unsafe_func_replacements.GetOptions());
+ 	vars.push_back(ppsspp_cheats.GetOptions());
+ 	vars.push_back(ppsspp_io_timing_method.GetOptions());
++	vars.push_back(ppsspp_lower_resolution_for_effects.GetOptions());
+ 	vars.push_back({});
+ 
+ 	environ_cb = cb;
+@@ -278,21 +281,30 @@ static void check_variables(CoreParameter &coreParam) {
+ 	ppsspp_rendering_mode.Update(&g_Config.iRenderingMode);
+ 	ppsspp_cpu_core.Update((CPUCore *)&g_Config.iCpuCore);
+ 	ppsspp_io_timing_method.Update((IOTimingMethods *)&g_Config.iIOTimingMethod);
++	ppsspp_lower_resolution_for_effects.Update(&g_Config.iBloomHack);
+ 
+ 	ppsspp_language.Update(&g_Config.iLanguage);
+ 	if (g_Config.iLanguage < 0) {
  		g_Config.iLanguage = get_language_auto();
  	}
  
@@ -168,7 +304,16 @@ index 45185748c..b42953968 100644
  	}
  
  	if (ppsspp_texture_scaling_type.Update(&g_Config.iTexScalingType) && gpu) {
-@@ -431,6 +440,9 @@ static void EmuThreadFunc() {
+@@ -423,14 +435,17 @@ static void EmuThreadFunc() {
+ 			break;
+ 		default:
+ 		case EmuThreadState::QUIT_REQUESTED:
+-			emuThreadState = EmuThreadState::STOPPED;
+ 			ctx->StopThread();
++			emuThreadState = EmuThreadState::STOPPED;
+ 			return;
+ 		}
+ 	}
  }
  
  void EmuThreadStart() {
@@ -178,16 +323,82 @@ index 45185748c..b42953968 100644
  	bool wasPaused = emuThreadState == EmuThreadState::PAUSED;
  	emuThreadState = EmuThreadState::START_REQUESTED;
  
-@@ -441,7 +453,7 @@ void EmuThreadStart() {
+@@ -441,7 +456,14 @@ void EmuThreadStart() {
  }
  
  void EmuThreadStop() {
 -	if (emuThreadState != EmuThreadState::RUNNING) {
 +	if (emuThreadState != EmuThreadState::RUNNING && emuThreadState != EmuThreadState::START_REQUESTED && emuThreadState != EmuThreadState::PAUSED) {
++		if (emuThread.joinable()) {
++			emuThread.join();
++			emuThread = std::thread();
++			if (ctx) {
++				ctx->ThreadEnd();
++			}
++		}
  		return;
  	}
  
-@@ -569,6 +581,8 @@ bool retro_load_game(const struct retro_game_info *game) {
+@@ -452,7 +474,9 @@ void EmuThreadStop() {
+ 		continue;
+ 	}
+ 
+-	emuThread.join();
++	if (emuThread.joinable()) {
++		emuThread.join();
++	}
+ 	emuThread = std::thread();
+ 	ctx->ThreadEnd();
+ }
+@@ -473,6 +497,47 @@ void EmuThreadPause() {
+ 
+ } // namespace Libretro
+ 
++extern "C" RETRO_API bool brum_retro_stop_step(void) {
++	if (!Libretro::useEmuThread || !Libretro::ctx) {
++		if (Libretro::emuThread.joinable()) {
++			Libretro::emuThread.join();
++			Libretro::emuThread = std::thread();
++			if (Libretro::ctx) {
++				Libretro::ctx->ThreadEnd();
++			}
++		}
++		return true;
++	}
++
++	EmuThreadState state = (EmuThreadState)Libretro::emuThreadState;
++	if (state == EmuThreadState::DISABLED || state == EmuThreadState::STOPPED) {
++		if (Libretro::emuThread.joinable()) {
++			Libretro::emuThread.join();
++			Libretro::emuThread = std::thread();
++			Libretro::ctx->ThreadEnd();
++		}
++		return true;
++	}
++
++	if (state != EmuThreadState::QUIT_REQUESTED) {
++		Libretro::emuThreadState = EmuThreadState::QUIT_REQUESTED;
++	}
++
++	Libretro::ctx->ThreadFrameTimed(16);
++
++	state = (EmuThreadState)Libretro::emuThreadState;
++	if (state == EmuThreadState::DISABLED || state == EmuThreadState::STOPPED) {
++		if (Libretro::emuThread.joinable()) {
++			Libretro::emuThread.join();
++			Libretro::emuThread = std::thread();
++			Libretro::ctx->ThreadEnd();
++		}
++		return true;
++	}
++
++	return false;
++}
++
+ bool retro_load_game(const struct retro_game_info *game) {
+ 	struct retro_input_descriptor desc[] = {
+ 		{ 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "D-Pad Left" },
+@@ -569,6 +634,8 @@ bool retro_load_game(const struct retro_game_info *game) {
  	coreParam.gpuCore = ctx->GetGPUCore();
  	coreParam.cpuCore = CPUCore::JIT;
  	check_variables(coreParam);
@@ -196,7 +407,7 @@ index 45185748c..b42953968 100644
  
  #if 0
  	g_Config.bVertexDecoderJit = (coreParam.cpuCore == CPU_JIT) ? true : false;
-@@ -686,7 +700,7 @@ void retro_run(void) {
+@@ -686,7 +753,7 @@ void retro_run(void) {
  			return;
  		}
  
@@ -205,7 +416,7 @@ index 45185748c..b42953968 100644
  			EmuThreadStart();
  		}
  
-@@ -716,6 +730,9 @@ struct SaveStart {
+@@ -716,6 +783,9 @@ struct SaveStart {
  } // namespace SaveState
  
  size_t retro_serialize_size(void) {
@@ -215,7 +426,7 @@ index 45185748c..b42953968 100644
  	// TODO: Libretro API extension to use the savestate queue
  	if (useEmuThread) {
  		EmuThreadPause();
-@@ -726,6 +743,9 @@ size_t retro_serialize_size(void) {
+@@ -726,6 +796,9 @@ size_t retro_serialize_size(void) {
  }
  
  bool retro_serialize(void *data, size_t size) {
@@ -225,7 +436,7 @@ index 45185748c..b42953968 100644
  	// TODO: Libretro API extension to use the savestate queue
  	if (useEmuThread) {
  		EmuThreadPause(); // Does nothing if already paused
-@@ -744,6 +764,9 @@ bool retro_serialize(void *data, size_t size) {
+@@ -744,6 +817,9 @@ bool retro_serialize(void *data, size_t size) {
  }
  
  bool retro_unserialize(const void *data, size_t size) {
@@ -235,7 +446,7 @@ index 45185748c..b42953968 100644
  	// TODO: Libretro API extension to use the savestate queue
  	if (useEmuThread) {
  		EmuThreadPause(); // Does nothing if already paused
-@@ -806,6 +829,7 @@ void NativeUpdate() {}
+@@ -806,6 +882,7 @@ void NativeUpdate() {}
  void NativeRender(GraphicsContext *graphicsContext) {}
  void NativeResized() {}
  bool System_InputBoxGetWString(const wchar_t *title, const std::wstring &defaultvalue, std::wstring &outvalue) { return false; }

@@ -136,6 +136,8 @@ jobs:
           python3 ios/prepare_ppsspp_assets.py --android "$SOURCE" android/app/src/main/assets
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" --dyn-syms \
             android/app/src/main/jniLibs/arm64-v8a/ppsspp_libretro_android.so | grep 'retro_load_game' >/dev/null
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" --dyn-syms \
+            android/app/src/main/jniLibs/arm64-v8a/ppsspp_libretro_android.so | grep 'brum_retro_stop_step' >/dev/null
       - name: Build pinned Azahar 3DS core (ARM64 GLES3 + Dynarmic)
         shell: bash
         run: |
@@ -189,6 +191,219 @@ jobs:
             done < "$AZAHAR_ERRORS"
             exit "$AZAHAR_STATUS"
           fi
+      - name: Build pinned Mupen64Plus-Next N64 core (ARM64 Dynarec + GLES3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="android/app/src/main/cpp/vendor/mupen64plus-next"
+          COMMIT="12edd2c74a517ff86dfa8cfc71ad75e4c10486d5"
+          git clone --filter=blob:none https://github.com/libretro/mupen64plus-libretro-nx.git "$SOURCE"
+          git -C "$SOURCE" checkout --detach "$COMMIT"
+          test "$(git -C "$SOURCE" rev-parse HEAD)" = "$COMMIT"
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          STUB_DIR="$RUNNER_TEMP/ndk-stubs-mupen64"
+          mkdir -p "$STUB_DIR" android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/core-licenses
+          "$TOOLCHAIN/bin/llvm-ar" crs "$STUB_DIR/libpthread.a"
+          LDFLAGS="-L$STUB_DIR -llog -ldl" make -C "$SOURCE" -j4 \
+            platform=unix FORCE_GLES3=1 ARCH=aarch64 WITH_DYNAREC=aarch64 HAVE_NEON=0 \
+            GL_LIB="-lGLESv3" \
+            CC="$TOOLCHAIN/bin/aarch64-linux-android26-clang" \
+            CXX="$TOOLCHAIN/bin/aarch64-linux-android26-clang++" \
+            CC_AS="$TOOLCHAIN/bin/aarch64-linux-android26-clang" \
+            AR="$TOOLCHAIN/bin/llvm-ar" \
+            STRINGS="$TOOLCHAIN/bin/llvm-strings" \
+            CPUFLAGS="-DANDROID -DEGL_EGLEXT_PROTOTYPES"
+          "$TOOLCHAIN/bin/llvm-strip" -s "$SOURCE/mupen64plus_next_libretro.so"
+          cp "$SOURCE/mupen64plus_next_libretro.so" android/app/src/main/jniLibs/arm64-v8a/libmupen64plus_next_libretro.so
+          cp "$SOURCE/LICENSE" android/app/src/main/assets/core-licenses/Mupen64Plus-Next-LICENSE.txt
+          "$TOOLCHAIN/bin/llvm-readelf" --dyn-syms \
+            android/app/src/main/jniLibs/arm64-v8a/libmupen64plus_next_libretro.so | grep 'retro_load_game' >/dev/null
+      - name: Build pinned Beetle PSX PS1 core (ARM64 Lightrec)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="android/app/src/main/cpp/vendor/beetle-psx"
+          COMMIT="5ec9909f2654fb2041315a13fac0b704c5065c0e"
+          git clone --filter=blob:none https://github.com/libretro/beetle-psx-libretro.git "$SOURCE"
+          git -C "$SOURCE" checkout --detach "$COMMIT"
+          test "$(git -C "$SOURCE" rev-parse HEAD)" = "$COMMIT"
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          STUB_DIR="$RUNNER_TEMP/ndk-stubs-psx"
+          mkdir -p "$STUB_DIR" android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/core-licenses
+          "$TOOLCHAIN/bin/llvm-ar" crs "$STUB_DIR/librt.a"
+          LDFLAGS="-L$STUB_DIR" make -C "$SOURCE" -j4 \
+            platform=unix IS_X86=0 HAVE_LIGHTREC=1 HAVE_CDROM=0 \
+            LINK_STATIC_LIBCPLUSPLUS=0 PTHREAD_FLAGS="" EXTRA_FLAGS="-UHAVE_SHM" \
+            CC="$TOOLCHAIN/bin/aarch64-linux-android26-clang" \
+            CXX="$TOOLCHAIN/bin/aarch64-linux-android26-clang++" \
+            AR="$TOOLCHAIN/bin/llvm-ar" \
+            LD="$TOOLCHAIN/bin/aarch64-linux-android26-clang++"
+          "$TOOLCHAIN/bin/llvm-strip" -s "$SOURCE/mednafen_psx_libretro.so"
+          cp "$SOURCE/mednafen_psx_libretro.so" android/app/src/main/jniLibs/arm64-v8a/libmednafen_psx_libretro.so
+          cp "$SOURCE/COPYING" android/app/src/main/assets/core-licenses/Beetle-PSX-LICENSE.txt
+          "$TOOLCHAIN/bin/llvm-readelf" --dyn-syms \
+            android/app/src/main/jniLibs/arm64-v8a/libmednafen_psx_libretro.so | grep 'retro_load_game' >/dev/null
+      - name: Build pinned Beetle Saturn core (ARM64 JIT)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="android/app/src/main/cpp/vendor/beetle-saturn"
+          COMMIT="65f05fa66f83e65e33be83aa433d883b4fd9509a"
+          git clone --filter=blob:none https://github.com/libretro/beetle-saturn-libretro.git "$SOURCE"
+          git -C "$SOURCE" checkout --detach "$COMMIT"
+          test "$(git -C "$SOURCE" rev-parse HEAD)" = "$COMMIT"
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/core-licenses
+          make -C "$SOURCE" -j4 \
+            platform=unix HAVE_CDROM=0 WANT_JIT=1 LTO=0 \
+            CC="$TOOLCHAIN/bin/aarch64-linux-android26-clang" \
+            CXX="$TOOLCHAIN/bin/aarch64-linux-android26-clang++" \
+            AR="$TOOLCHAIN/bin/llvm-ar" \
+            LD="$TOOLCHAIN/bin/aarch64-linux-android26-clang++"
+          "$TOOLCHAIN/bin/llvm-strip" -s "$SOURCE/mednafen_saturn_libretro.so"
+          cp "$SOURCE/mednafen_saturn_libretro.so" android/app/src/main/jniLibs/arm64-v8a/libmednafen_saturn_libretro.so
+          cp "$SOURCE/COPYING" android/app/src/main/assets/core-licenses/Beetle-Saturn-LICENSE.txt
+          "$TOOLCHAIN/bin/llvm-readelf" --dyn-syms \
+            android/app/src/main/jniLibs/arm64-v8a/libmednafen_saturn_libretro.so | grep 'retro_load_game' >/dev/null
+      - name: Build pinned Stella 2014 Atari 2600 core
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="android/app/src/main/cpp/vendor/stella2014"
+          COMMIT="7d1361e407e63f29e52892655069e5fb4096e691"
+          git clone --filter=blob:none https://github.com/libretro/stella2014-libretro.git "$SOURCE"
+          git -C "$SOURCE" checkout --detach "$COMMIT"
+          test "$(git -C "$SOURCE" rev-parse HEAD)" = "$COMMIT"
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/core-licenses
+          make -C "$SOURCE" -j4 \
+            platform=unix \
+            CC="$TOOLCHAIN/bin/aarch64-linux-android26-clang" \
+            CXX="$TOOLCHAIN/bin/aarch64-linux-android26-clang++" \
+            AR="$TOOLCHAIN/bin/llvm-ar" \
+            LD="$TOOLCHAIN/bin/aarch64-linux-android26-clang++"
+          "$TOOLCHAIN/bin/llvm-strip" -s "$SOURCE/stella2014_libretro.so"
+          cp "$SOURCE/stella2014_libretro.so" android/app/src/main/jniLibs/arm64-v8a/libstella2014_libretro.so
+          cp "$SOURCE/stella/license.txt" android/app/src/main/assets/core-licenses/Stella2014-LICENSE.txt
+          "$TOOLCHAIN/bin/llvm-readelf" --dyn-syms \
+            android/app/src/main/jniLibs/arm64-v8a/libstella2014_libretro.so | grep 'retro_load_game' >/dev/null
+      - name: Build pinned BlastEm Mega Drive / Sega CD / 32X core
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="android/app/src/main/cpp/vendor/blastem"
+          COMMIT="1e0de94dc7e669c0925a22c0fccf6cdc837af0a0"
+          git clone --filter=blob:none https://github.com/libretro/blastem.git "$SOURCE"
+          git -C "$SOURCE" checkout --detach "$COMMIT"
+          test "$(git -C "$SOURCE" rev-parse HEAD)" = "$COMMIT"
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/core-licenses
+          make -C "$SOURCE" -f Makefile.libretro -j4 \
+            platform=android-arm64 ANDROID_API=26 ANDROID_NDK_LLVM="$TOOLCHAIN" AR="$TOOLCHAIN/bin/llvm-ar"
+          "$TOOLCHAIN/bin/llvm-strip" -s "$SOURCE/blastem_libretro_android.so"
+          cp "$SOURCE/blastem_libretro_android.so" android/app/src/main/jniLibs/arm64-v8a/libblastem_libretro.so
+          cp "$SOURCE/COPYING" android/app/src/main/assets/core-licenses/BlastEm-LICENSE.txt
+          cp "$SOURCE/libchdr/LICENSE.txt" android/app/src/main/assets/core-licenses/BlastEm-libchdr-LICENSE.txt
+          cp "$SOURCE/lzma/LICENSE.txt" android/app/src/main/assets/core-licenses/BlastEm-LZMA-LICENSE.txt
+          cp "$SOURCE/zlib/LICENSE" android/app/src/main/assets/core-licenses/BlastEm-zlib-LICENSE.txt
+          "$TOOLCHAIN/bin/llvm-readelf" --dyn-syms \
+            android/app/src/main/jniLibs/arm64-v8a/libblastem_libretro.so | grep 'retro_load_game' >/dev/null
+      - name: Build pinned Flycast Dreamcast core (ARM64 JIT + GLES3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="android/app/src/main/cpp/vendor/flycast"
+          COMMIT="59ed35a7ea7c1940d4c8ac221a662d0e6d6dc9ea"
+          git clone --filter=blob:none https://github.com/flyinghead/flycast.git "$SOURCE"
+          git -C "$SOURCE" checkout --detach "$COMMIT"
+          test "$(git -C "$SOURCE" rev-parse HEAD)" = "$COMMIT"
+          git -C "$SOURCE" submodule update --init --recursive --depth 1
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          CMAKE_PATH="$ANDROID_HOME/cmake/3.22.1/bin"
+          "$CMAKE_PATH/cmake" -S "$SOURCE" -B "$SOURCE/build-brum-android-arm64" -G Ninja \
+            -DLIBRETRO=ON -DUSE_VULKAN=OFF -DUSE_HOST_LIBZIP=OFF -DUSE_HOST_GLSLANG=OFF -DENABLE_CTEST=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI=arm64-v8a -DANDROID_NDK="$NDK" \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_NATIVE_API_LEVEL=26 -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+            -DCMAKE_MAKE_PROGRAM="$CMAKE_PATH/ninja"
+          "$CMAKE_PATH/cmake" --build "$SOURCE/build-brum-android-arm64" --parallel 4
+          CORE_SO=$(find "$SOURCE/build-brum-android-arm64" -type f -name 'flycast_libretro*.so' -print -quit)
+          test -n "$CORE_SO"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -s "$CORE_SO"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/core-licenses
+          cp "$CORE_SO" android/app/src/main/jniLibs/arm64-v8a/libflycast_libretro.so
+          cp "$SOURCE/LICENSE" android/app/src/main/assets/core-licenses/Flycast-LICENSE.txt
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" --dyn-syms \
+            android/app/src/main/jniLibs/arm64-v8a/libflycast_libretro.so | grep 'retro_load_game' >/dev/null
+      - name: Build pinned MAME 2016 Arcade core
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="android/app/src/main/cpp/vendor/mame2016"
+          COMMIT="ae07c2f88ff2482ba9f50ffc8c9e7e6fbfe97d0a"
+          git clone --filter=blob:none https://github.com/libretro/mame2016-libretro.git "$SOURCE"
+          git -C "$SOURCE" checkout --detach "$COMMIT"
+          test "$(git -C "$SOURCE" rev-parse HEAD)" = "$COMMIT"
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/core-licenses
+          make -C "$SOURCE" -f Makefile.libretro -j4 \
+            platform=android-arm64 ANDROID_API=26 NDK_ROOT="$NDK" SUBTARGET=arcade CORE_SUFFIX=
+          CORE_SO=$(find "$SOURCE" -maxdepth 2 -type f -name 'mame*2016_libretro*.so' -print -quit)
+          test -n "$CORE_SO"
+          "$TOOLCHAIN/bin/llvm-strip" -s "$CORE_SO"
+          cp "$CORE_SO" android/app/src/main/jniLibs/arm64-v8a/libmamearcade2016_libretro.so
+          cp "$SOURCE/LICENSE.md" android/app/src/main/assets/core-licenses/MAME2016-LICENSE.txt
+          cp "$SOURCE/3rdparty/expat/COPYING" android/app/src/main/assets/core-licenses/MAME2016-expat-LICENSE.txt
+          cp "$SOURCE/3rdparty/libflac/COPYING.Xiph" android/app/src/main/assets/core-licenses/MAME2016-FLAC-LICENSE.txt
+          cp "$SOURCE/3rdparty/libuv/LICENSE" android/app/src/main/assets/core-licenses/MAME2016-libuv-LICENSE.txt
+          cp "$SOURCE/3rdparty/http-parser/LICENSE-MIT" android/app/src/main/assets/core-licenses/MAME2016-http-parser-LICENSE.txt
+          "$TOOLCHAIN/bin/llvm-readelf" --dyn-syms \
+            android/app/src/main/jniLibs/arm64-v8a/libmamearcade2016_libretro.so | grep 'retro_load_game' >/dev/null
+      - name: Build pinned Dolphin GameCube core (ARM64 JIT64 + GLES3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="android/app/src/main/cpp/vendor/dolphin"
+          COMMIT="4d23cf151640eb810cb1b8e9d9fc922cf59c0b87"
+          git clone --filter=blob:none https://github.com/libretro/dolphin.git "$SOURCE"
+          git -C "$SOURCE" checkout --detach "$COMMIT"
+          test "$(git -C "$SOURCE" rev-parse HEAD)" = "$COMMIT"
+          git -C "$SOURCE" submodule update --init --recursive --depth 1
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          CMAKE_PATH="$ANDROID_HOME/cmake/3.30.3/bin"
+          if [ ! -x "$CMAKE_PATH/cmake" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)
+            (yes 2>/dev/null || true) | "$SDKMANAGER" "cmake;3.30.3"
+          fi
+          "$CMAKE_PATH/cmake" -S "$SOURCE" -B "$SOURCE/build-brum-android-arm64" -G Ninja \
+            -DLIBRETRO=ON -DENABLE_GENERIC=OFF -DENABLE_VULKAN=OFF -DENABLE_LTO=OFF \
+            -DENABLE_TESTS=OFF -DENABLE_QT=OFF -DENABLE_NOGUI=OFF \
+            -DENABLE_ANALYTICS=OFF -DUSE_DISCORD_PRESENCE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI=arm64-v8a -DANDROID_NDK="$NDK" \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_NATIVE_API_LEVEL=26 -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+            -DCMAKE_MAKE_PROGRAM="$CMAKE_PATH/ninja"
+          "$CMAKE_PATH/cmake" --build "$SOURCE/build-brum-android-arm64" --target dolphin_libretro --parallel 4
+          CORE_SO=$(find "$SOURCE/build-brum-android-arm64" -type f -name 'dolphin_libretro*.so' -print -quit)
+          test -n "$CORE_SO"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -s "$CORE_SO"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets/core-licenses android/app/src/main/assets/system/dolphin-emu/Sys
+          cp "$CORE_SO" android/app/src/main/jniLibs/arm64-v8a/libdolphin_libretro.so
+          cp -R "$SOURCE/Data/Sys/." android/app/src/main/assets/system/dolphin-emu/Sys/
+          test -n "$(find android/app/src/main/assets/system/dolphin-emu/Sys -type f -print -quit)"
+          cp "$SOURCE/LICENSES/GPL-2.0-or-later.txt" android/app/src/main/assets/core-licenses/Dolphin-LICENSE.txt
+          cp "$SOURCE/COPYING" android/app/src/main/assets/core-licenses/Dolphin-COPYING.txt
+          cp "$SOURCE/LICENSES/BSD-3-Clause.txt" android/app/src/main/assets/core-licenses/Dolphin-BSD-3-Clause.txt
+          cp "$SOURCE/LICENSES/CC0-1.0.txt" android/app/src/main/assets/core-licenses/Dolphin-CC0-1.0.txt
+          cp "$SOURCE/LICENSES/MIT.txt" android/app/src/main/assets/core-licenses/Dolphin-MIT.txt
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" --dyn-syms \
+            android/app/src/main/jniLibs/arm64-v8a/libdolphin_libretro.so | grep 'retro_load_game' >/dev/null
       - name: Compile Android application
         working-directory: android
         shell: bash
@@ -227,13 +442,33 @@ jobs:
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/play_libretro_android.so' >/dev/null
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/ppsspp_libretro_android.so' >/dev/null
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libazahar_libretro.so' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmupen64plus_next_libretro.so' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmednafen_psx_libretro.so' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmednafen_saturn_libretro.so' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libstella2014_libretro.so' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libblastem_libretro.so' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libflycast_libretro.so' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmamearcade2016_libretro.so' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libdolphin_libretro.so' >/dev/null
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/system/PPSSPP/ppge_atlas.zim' >/dev/null
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/system/PPSSPP/flash0/font/jpn0.pgf' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/system/dolphin-emu/Sys/' >/dev/null
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/PPSSPP-THIRD-PARTY.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/BlastEm-libchdr-LICENSE.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/BlastEm-LZMA-LICENSE.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/BlastEm-zlib-LICENSE.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/MAME2016-expat-LICENSE.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/MAME2016-FLAC-LICENSE.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/MAME2016-libuv-LICENSE.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/MAME2016-http-parser-LICENSE.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/Dolphin-COPYING.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/Dolphin-BSD-3-Clause.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/Dolphin-CC0-1.0.txt' >/dev/null
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/Dolphin-MIT.txt' >/dev/null
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/GPL-3.0.txt' >/dev/null
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/rcheevos-LICENSE.txt' >/dev/null
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/PokeAPI-LICENSE.txt' >/dev/null
-          for license in mGBA SkyEmu Geolith Play PPSSPP Azahar Gearsystem Nestopia Beetle-PCE-Fast Beetle-WonderSwan bsnes-mercury; do
+          for license in mGBA SkyEmu Geolith Play PPSSPP Azahar Gearsystem Nestopia Beetle-PCE-Fast Beetle-WonderSwan bsnes-mercury Mupen64Plus-Next Beetle-PSX Beetle-Saturn Stella2014 BlastEm Flycast MAME2016 Dolphin; do
             unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep "assets/core-licenses/${license}-LICENSE.txt" >/dev/null
           done
       - name: Run contract tests

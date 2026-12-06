@@ -11,13 +11,17 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
-import android.view.View;
 import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.widget.FrameLayout;
 
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
-final class BrumCoreView extends View implements Runnable {
+final class BrumCoreView extends FrameLayout implements Runnable, SurfaceHolder.Callback {
     interface RuntimeErrorListener { void onRuntimeError(String message); }
     interface PokedexCaptureListener { void onPokedexCaptureJson(String json); }
 
@@ -28,10 +32,7 @@ final class BrumCoreView extends View implements Runnable {
         new AtomicInteger(), new AtomicInteger(), new AtomicInteger(), new AtomicInteger()
     };
     private int virtualPadPort = 0;
-    private final int[] pixels = new int[2048 * 2048];
-    private int[] shaderScratch;
-    private int shaderOutWidth;
-    private int shaderOutHeight;
+    private int[] pixels = new int[2048 * 2048];
     private final short[] audioSamples = new short[16 * 1024];
     private final Object bitmapLock = new Object();
     private final Paint paint = new Paint();
@@ -50,195 +51,18 @@ final class BrumCoreView extends View implements Runnable {
     private final Paint overlayEffectPaint = new Paint();
     private volatile boolean integerScaling;
     private volatile String videoFilterMode = "none";
+    private volatile int screenLayoutOrdinal = 0;
+    private volatile int screenQuarterTurns = 0;
+    private volatile float screenScale = 1.0f;
+    private volatile boolean softwareRendererDetected;
     private float touchScreenX;
     private float touchScreenY;
     private boolean touchActive;
     private String systemId = "";
     private String coreName = "";
 
-    void setSystemContext(String systemId, String coreName) {
-        this.systemId = systemId == null ? "" : systemId.toLowerCase(java.util.Locale.ROOT);
-        this.coreName = coreName == null ? "" : coreName.toLowerCase(java.util.Locale.ROOT);
-    }
-
-    void setGraphicsPresentation(boolean integerScaling, String filterMode) {
-        this.integerScaling = integerScaling;
-        this.videoFilterMode = filterMode == null ? "none" : filterMode;
-        boolean linear = "bilinear_subtle".equals(this.videoFilterMode) || "sharp_bilinear".equals(this.videoFilterMode);
-        paint.setFilterBitmap(linear);
-        postInvalidateOnAnimation();
-    }
-
-    private int[] ensureShaderScratch() {
-        if (shaderScratch == null) {
-            shaderScratch = new int[2048 * 2048];
-        }
-        return shaderScratch;
-    }
-
-    private int[] prepareFilteredFrame(int[] src, int width, int height) {
-        shaderOutWidth = width;
-        shaderOutHeight = height;
-        String mode = videoFilterMode;
-        if ("cas_sharpen".equals(mode)) {
-            int[] dst = ensureShaderScratch();
-            applyCasSharpenJava(src, dst, width, height, 70);
-            return dst;
-        }
-        if ("edge_upscale_2x".equals(mode)) {
-            if (width > 2 && height > 2 && width <= 640 && height <= 480 && (long) (width * 2) * (height * 2) <= 2048L * 2048L) {
-                int[] dst = ensureShaderScratch();
-                applyEdgeUpscale2xJava(src, dst, width, height);
-                shaderOutWidth = width * 2;
-                shaderOutHeight = height * 2;
-                return dst;
-            }
-            int[] dst = ensureShaderScratch();
-            applyCasSharpenJava(src, dst, width, height, 65);
-            return dst;
-        }
-        if ("sharp_bilinear".equals(mode)) {
-            if (width <= 640 && height <= 480 && (long) (width * 2) * (height * 2) <= 2048L * 2048L) {
-                int[] dst = ensureShaderScratch();
-                applySharpBilinearPrescaleJava(src, dst, width, height);
-                shaderOutWidth = width * 2;
-                shaderOutHeight = height * 2;
-                return dst;
-            }
-            int[] dst = ensureShaderScratch();
-            applyCasSharpenJava(src, dst, width, height, 35);
-            return dst;
-        }
-        return src;
-    }
-
-    private static int channelDiffSum(int a, int b) {
-        int dr = ((a >> 16) & 0xff) - ((b >> 16) & 0xff);
-        int dg = ((a >> 8) & 0xff) - ((b >> 8) & 0xff);
-        int db = (a & 0xff) - (b & 0xff);
-        return (dr < 0 ? -dr : dr) + (dg < 0 ? -dg : dg) + (db < 0 ? -db : db);
-    }
-
-    private static int blend50(int a, int b) {
-        int r = (((a >> 16) & 0xff) + ((b >> 16) & 0xff) + 1) >>> 1;
-        int g = (((a >> 8) & 0xff) + ((b >> 8) & 0xff) + 1) >>> 1;
-        int bl = ((a & 0xff) + (b & 0xff) + 1) >>> 1;
-        return 0xff000000 | (r << 16) | (g << 8) | bl;
-    }
-
-    private static void applyCasSharpenJava(int[] src, int[] dst, int width, int height, int strengthPct) {
-        if (width <= 2 || height <= 2) {
-            System.arraycopy(src, 0, dst, 0, width * height);
-            return;
-        }
-        int strength = Math.max(0, Math.min(120, strengthPct));
-        for (int y = 0; y < height; y++) {
-            int yUp = y > 0 ? y - 1 : 0;
-            int yDn = y + 1 < height ? y + 1 : height - 1;
-            int row = y * width;
-            int rowUp = yUp * width;
-            int rowDn = yDn * width;
-            for (int x = 0; x < width; x++) {
-                int xLt = x > 0 ? x - 1 : 0;
-                int xRt = x + 1 < width ? x + 1 : width - 1;
-                int c = src[row + x];
-                int n = src[rowUp + x];
-                int s = src[rowDn + x];
-                int w = src[row + xLt];
-                int e = src[row + xRt];
-                if (c == n && c == s && c == w && c == e) {
-                    dst[row + x] = 0xff000000 | (c & 0x00ffffff);
-                    continue;
-                }
-                int out = 0xff000000;
-                for (int shift = 16; shift >= 0; shift -= 8) {
-                    int vc = (c >> shift) & 0xff;
-                    int vn = (n >> shift) & 0xff;
-                    int vs = (s >> shift) & 0xff;
-                    int vw = (w >> shift) & 0xff;
-                    int ve = (e >> shift) & 0xff;
-                    int mn = Math.min(vc, Math.min(Math.min(vn, vs), Math.min(vw, ve)));
-                    int mx = Math.max(vc, Math.max(Math.max(vn, vs), Math.max(vw, ve)));
-                    int avg = (vn + vs + vw + ve) >> 2;
-                    int cand = vc + (((vc - avg) * strength) / 100);
-                    if (cand < mn) cand = mn;
-                    else if (cand > mx) cand = mx;
-                    out |= (cand << shift);
-                }
-                dst[row + x] = out;
-            }
-        }
-    }
-
-    private static void applyEdgeUpscale2xJava(int[] src, int[] dst, int width, int height) {
-        int dstW = width * 2;
-        final int tol = 12;
-        for (int y = 0; y < height; y++) {
-            int yUp = y > 0 ? y - 1 : 0;
-            int yDn = y + 1 < height ? y + 1 : height - 1;
-            int row = y * width;
-            int rowUp = yUp * width;
-            int rowDn = yDn * width;
-            int outTop = (y * 2) * dstW;
-            int outBot = outTop + dstW;
-            for (int x = 0; x < width; x++) {
-                int xLt = x > 0 ? x - 1 : 0;
-                int xRt = x + 1 < width ? x + 1 : width - 1;
-                int p = src[row + x] | 0xff000000;
-                int a = src[rowUp + x] | 0xff000000;
-                int d = src[rowDn + x] | 0xff000000;
-                int c = src[row + xLt] | 0xff000000;
-                int b = src[row + xRt] | 0xff000000;
-                int p0 = p, p1 = p, p2 = p, p3 = p;
-                boolean diffAB = channelDiffSum(a, b) > tol;
-                boolean diffCD = channelDiffSum(c, d) > tol;
-                if (channelDiffSum(a, d) > tol && channelDiffSum(c, b) > tol) {
-                    if (channelDiffSum(c, a) <= tol && channelDiffSum(c, d) > tol && diffAB) {
-                        p0 = (c == a) ? a : blend50(c, a);
-                    }
-                    if (channelDiffSum(a, b) <= tol && channelDiffSum(a, c) > tol && channelDiffSum(b, d) > tol) {
-                        p1 = (a == b) ? b : blend50(a, b);
-                    }
-                    if (channelDiffSum(d, c) <= tol && channelDiffSum(d, b) > tol && channelDiffSum(c, a) > tol) {
-                        p2 = (d == c) ? c : blend50(d, c);
-                    }
-                    if (channelDiffSum(b, d) <= tol && diffAB && diffCD) {
-                        p3 = (b == d) ? d : blend50(b, d);
-                    }
-                }
-                int ox = x * 2;
-                dst[outTop + ox] = p0;
-                dst[outTop + ox + 1] = p1;
-                dst[outBot + ox] = p2;
-                dst[outBot + ox + 1] = p3;
-            }
-        }
-    }
-
-    private static void applySharpBilinearPrescaleJava(int[] src, int[] dst, int width, int height) {
-        int dstW = width * 2;
-        for (int y = 0; y < height; y++) {
-            int sRow = y * width;
-            int dTop = (y * 2) * dstW;
-            int dBot = dTop + dstW;
-            for (int x = 0; x < width; x++) {
-                int px = src[sRow + x] | 0xff000000;
-                int ox = x * 2;
-                dst[dTop + ox] = px;
-                dst[dTop + ox + 1] = px;
-                dst[dBot + ox] = px;
-                dst[dBot + ox + 1] = px;
-            }
-        }
-    }
-
-    private void clearTouchPointer() {
-        if (touchActive) {
-            touchActive = false;
-            core.setPointer(0f, 0f, false);
-            postInvalidateOnAnimation();
-        }
-    }
+    private final SurfaceView directSurfaceView;
+    private final RenderCanvasView canvasView;
 
     BrumCoreView(Context context, BrumCoreBridge core, RuntimeErrorListener errorListener) {
         super(context);
@@ -250,7 +74,112 @@ final class BrumCoreView extends View implements Runnable {
         reticlePaint.setStyle(Paint.Style.STROKE);
         reticlePaint.setStrokeWidth(4f);
         reticlePaint.setColor(Color.rgb(157, 255, 59));
+
+        directSurfaceView = new SurfaceView(context);
+        directSurfaceView.getHolder().addCallback(this);
+        addView(directSurfaceView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        canvasView = new RenderCanvasView(context);
+        addView(canvasView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
         prepareAudio();
+        updateDirectSurfaceVisibility();
+    }
+
+    void setSystemContext(String systemId, String coreName) {
+        this.systemId = systemId == null ? "" : systemId.toLowerCase(Locale.ROOT);
+        this.coreName = coreName == null ? "" : coreName.toLowerCase(Locale.ROOT);
+        core.setScreenConfig(this.systemId, screenLayoutOrdinal, screenQuarterTurns, screenScale);
+        core.setDisplayOptions(fillDisplay, integerScaling);
+        updateDirectSurfaceVisibility();
+    }
+
+    void setGraphicsPresentation(boolean integerScaling, String filterMode) {
+        this.integerScaling = integerScaling;
+        this.videoFilterMode = filterMode == null ? "none" : filterMode;
+        boolean linear = "bilinear_subtle".equals(this.videoFilterMode) || "sharp_bilinear".equals(this.videoFilterMode);
+        paint.setFilterBitmap(linear);
+        core.setDisplayOptions(fillDisplay, this.integerScaling);
+        core.setVideoFilterMode(this.videoFilterMode);
+        updateDirectSurfaceVisibility();
+        canvasView.postInvalidateOnAnimation();
+    }
+
+    void setScreenConfig(int layoutOrdinal, int quarterTurns, float scale) {
+        this.screenLayoutOrdinal = Math.max(0, Math.min(7, layoutOrdinal));
+        this.screenQuarterTurns = ((quarterTurns % 4) + 4) % 4;
+        this.screenScale = Math.max(0.25f, Math.min(1.0f, scale));
+        core.setScreenConfig(systemId, this.screenLayoutOrdinal, this.screenQuarterTurns, this.screenScale);
+        clearTouchPointer();
+        updateDirectSurfaceVisibility();
+        canvasView.postInvalidateOnAnimation();
+    }
+
+    int getScreenLayoutOrdinal() { return screenLayoutOrdinal; }
+    int getScreenQuarterTurns() { return screenQuarterTurns; }
+    float getScreenScale() { return screenScale; }
+
+    private boolean isNdsSystem() {
+        return "nds".equals(systemId) || "ds".equals(systemId)
+            || coreName.contains("skyemu") || coreName.contains("desmume") || coreName.contains("melonds");
+    }
+
+    private boolean is3dsSystem() {
+        return "3ds".equals(systemId) || "n3ds".equals(systemId)
+            || coreName.contains("azahar") || coreName.contains("citra");
+    }
+
+    private boolean isCustomSplitLayoutActive() {
+        if (screenQuarterTurns != 0 || screenScale < 0.99f) return true;
+        if (isNdsSystem()) return true;
+        return is3dsSystem() && screenLayoutOrdinal != 0;
+    }
+
+    private boolean shouldUseDirectSurface() {
+        return !softwareRendererDetected
+            && "none".equals(videoFilterMode)
+            && !isCustomSplitLayoutActive();
+    }
+
+    private void updateDirectSurfaceVisibility() {
+        boolean useDirect = shouldUseDirectSurface();
+        if (!useDirect) {
+            core.setDisplaySurface(null);
+            if (directSurfaceView.getVisibility() != View.GONE) {
+                directSurfaceView.setVisibility(View.GONE);
+            }
+        } else {
+            if (directSurfaceView.getVisibility() != View.VISIBLE) {
+                directSurfaceView.setVisibility(View.VISIBLE);
+            }
+            if (directSurfaceView.getHolder().getSurface() != null && directSurfaceView.getHolder().getSurface().isValid()) {
+                core.setDisplaySurface(directSurfaceView.getHolder().getSurface());
+            }
+        }
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        if (shouldUseDirectSurface() && holder != null && holder.getSurface() != null) {
+            core.setDisplaySurface(holder.getSurface());
+        }
+    }
+
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        if (shouldUseDirectSurface() && holder != null && holder.getSurface() != null && width > 0 && height > 0) {
+            core.setDisplaySurface(holder.getSurface());
+        }
+    }
+
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        core.setDisplaySurface(null);
+    }
+
+    private void clearTouchPointer() {
+        if (touchActive) {
+            touchActive = false;
+            core.setPointer(0f, 0f, false);
+            canvasView.postInvalidateOnAnimation();
+        }
     }
 
     void resumeEmulation() {
@@ -299,6 +228,13 @@ final class BrumCoreView extends View implements Runnable {
                 }
             } catch (Throwable ignored) {}
         }
+        synchronized (bitmapLock) {
+            if (bitmap != null) {
+                bitmap.recycle();
+                bitmap = null;
+            }
+        }
+        core.setDisplaySurface(null);
         if (audioTrack != null) { audioTrack.release(); audioTrack = null; }
         core.close();
     }
@@ -316,7 +252,7 @@ final class BrumCoreView extends View implements Runnable {
     }
 
     void setPortButton(int port, int id, boolean pressed) {
-        if (port < 0 || port >= 4 || id < 0 || id >= 16) return;
+        if (port < 0 || port >= 4 || id < 0 || id >= 20) return;
         int bit = 1 << id;
         AtomicInteger target = portMasks[port];
         while (true) {
@@ -345,18 +281,26 @@ final class BrumCoreView extends View implements Runnable {
     }
 
     boolean isFastForward() { return fastForward; }
-    void toggleFillDisplay() { fillDisplay = !fillDisplay; clearTouchPointer(); postInvalidateOnAnimation(); }
+
+    void toggleFillDisplay() {
+        fillDisplay = !fillDisplay;
+        core.setDisplayOptions(fillDisplay, integerScaling);
+        clearTouchPointer();
+        canvasView.postInvalidateOnAnimation();
+    }
+
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         clearTouchPointer();
     }
+
     void onDisplayConfigurationChanged() {
         clearTouchPointer();
-        // Ignore old touch geometry until the next draw calculates the new viewport.
         synchronized (bitmapLock) { displayTarget.setEmpty(); }
         requestLayout();
-        postInvalidateOnAnimation();
+        canvasView.postInvalidateOnAnimation();
     }
+
     boolean fillsDisplay() { return fillDisplay; }
     long playedSeconds() { return Math.max(0L, playedNanos / 1_000_000_000L); }
 
@@ -384,8 +328,6 @@ final class BrumCoreView extends View implements Runnable {
     }
 
     @Override public void run() {
-        // Respect the core's declared cadence rather than imposing 60 Hz on
-        // 75 Hz and future systems. Rendering remains vsync-driven by Android.
         long nextFrame = System.nanoTime();
         long lastAccounting = System.nanoTime();
         try {
@@ -414,26 +356,56 @@ final class BrumCoreView extends View implements Runnable {
                     }
                 }
                 long dimensions = core.copyFrame(pixels);
-                int width = (int) (dimensions >>> 32); int height = (int) dimensions;
-                if (width > 0 && height > 0 && (long) width * height <= pixels.length) {
-                    anyFramePresented = true;
-                    int[] uploadPixels = prepareFilteredFrame(pixels, width, height);
-                    int uploadWidth = shaderOutWidth;
-                    int uploadHeight = shaderOutHeight;
-                    synchronized (bitmapLock) {
-                        if (bitmap == null || bitmap.getWidth() != uploadWidth || bitmap.getHeight() != uploadHeight) {
-                            if (bitmap != null) bitmap.recycle();
-                            bitmap = Bitmap.createBitmap(uploadWidth, uploadHeight, Bitmap.Config.ARGB_8888);
-                            bitmap.setHasAlpha(false);
-                        }
-                        bitmap.setPixels(uploadPixels, 0, uploadWidth, 0, 0, uploadWidth, uploadHeight);
+                int width = (int) (dimensions >>> 32);
+                int height = (int) dimensions;
+                if (width > 0 && height > 0) {
+                    if ((long) width * height > pixels.length && width <= 4096 && height <= 4096) {
+                        pixels = new int[width * height];
+                        dimensions = core.copyFrame(pixels);
+                        width = (int) (dimensions >>> 32);
+                        height = (int) dimensions;
                     }
-                    postInvalidateOnAnimation();
-                } else if (!anyFramePresented && !pspWarned && runLoops >= 120
-                        && ("psp".equals(systemId) || coreName.contains("ppsspp"))) {
-                    pspWarned = true;
-                    android.util.Log.w("BrumCoreView",
-                        "PSP 120 frames sem video visivel: " + diagnosticsJson());
+                    if (width > 0 && height > 0 && (long) width * height <= pixels.length) {
+                        anyFramePresented = true;
+                        if (shouldUseDirectSurface() && !isCustomSplitLayoutActive() && "none".equals(videoFilterMode)) {
+                            // CopyFrame returned non-zero in software mode or while surface was unavailable; check diagnostics lazily via frame path.
+                            if (!softwareRendererDetected && directSurfaceView.getHolder().getSurface() != null
+                                    && directSurfaceView.getHolder().getSurface().isValid()) {
+                                String diag = diagnosticsJson();
+                                if (diag.contains("\"hwActive\":false")) {
+                                    softwareRendererDetected = true;
+                                    post(this::updateDirectSurfaceVisibility);
+                                }
+                            }
+                        }
+                        synchronized (bitmapLock) {
+                            if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
+                                if (bitmap != null) bitmap.recycle();
+                                bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                                bitmap.setHasAlpha(false);
+                            }
+                            bitmap.setPixels(pixels, 0, width, 0, 0, width, height);
+                        }
+                        canvasView.postInvalidateOnAnimation();
+                    }
+                } else {
+                    boolean hadBitmap = false;
+                    synchronized (bitmapLock) {
+                        if (bitmap != null) {
+                            bitmap.recycle();
+                            bitmap = null;
+                            hadBitmap = true;
+                        }
+                    }
+                    if (hadBitmap) {
+                        canvasView.postInvalidateOnAnimation();
+                    }
+                    if (!anyFramePresented && !pspWarned && runLoops >= 120
+                            && ("psp".equals(systemId) || coreName.contains("ppsspp"))) {
+                        pspWarned = true;
+                        android.util.Log.w("BrumCoreView",
+                            "PSP 120 frames sem video visivel: " + diagnosticsJson());
+                    }
                 }
                 if (!fastForward && audioTrack != null) {
                     int count;
@@ -465,50 +437,32 @@ final class BrumCoreView extends View implements Runnable {
         }
     }
 
-    @Override protected void onDraw(Canvas canvas) {
-        super.onDraw(canvas);
-        synchronized (bitmapLock) {
-            if (bitmap == null) return;
-            int bw = bitmap.getWidth();
-            int bh = bitmap.getHeight();
-            float scaleX = getWidth() / (float) bw;
-            float scaleY = getHeight() / (float) bh;
-            float scale = fillDisplay ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY);
-            if (!fillDisplay && integerScaling && scale >= 1f) {
-                scale = (float) Math.floor(scale);
-            }
-            float width = bw * scale;
-            float height = bh * scale;
-            sourceRect.set(0, 0, bw, bh);
-            targetRect.set((getWidth() - width) / 2f, (getHeight() - height) / 2f,
-                (getWidth() + width) / 2f, (getHeight() + height) / 2f);
-            displayTarget.set(targetRect);
-            canvas.drawBitmap(bitmap, sourceRect, targetRect, paint);
-            if ("crt_scanlines".equals(videoFilterMode)) {
-                overlayEffectPaint.setColor(Color.argb(48, 0, 0, 0));
-                overlayEffectPaint.setStrokeWidth(1.5f);
-                for (float y = targetRect.top + 2f; y < targetRect.bottom; y += 4f) {
-                    canvas.drawLine(targetRect.left, y, targetRect.right, y, overlayEffectPaint);
-                }
-            } else if ("lcd_grid".equals(videoFilterMode)) {
-                overlayEffectPaint.setColor(Color.argb(34, 0, 0, 0));
-                overlayEffectPaint.setStrokeWidth(1f);
-                for (float y = targetRect.top + 3f; y < targetRect.bottom; y += 4f) {
-                    canvas.drawLine(targetRect.left, y, targetRect.right, y, overlayEffectPaint);
-                }
-                for (float x = targetRect.left + 3f; x < targetRect.right; x += 4f) {
-                    canvas.drawLine(x, targetRect.top, x, targetRect.bottom, overlayEffectPaint);
-                }
-            }
-        }
-        if (touchActive) {
-            canvas.drawCircle(touchScreenX, touchScreenY, 24f, reticlePaint);
-        }
-    }
-
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
-        if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) return true;
+        if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_MOVE
+                && action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) {
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            clearTouchPointer();
+            return true;
+        }
+        boolean is3ds = is3dsSystem();
+        boolean isNds = isNdsSystem();
+        if (isNds || is3ds) {
+            float[] hit = core.hitTestScreen(event.getX(), event.getY(), getWidth(), getHeight());
+            if (hit.length >= 3 && hit[0] > 0.5f) {
+                touchActive = true;
+                touchScreenX = event.getX();
+                touchScreenY = event.getY();
+                core.setPointer(hit[1], hit[2], true);
+                canvasView.postInvalidateOnAnimation();
+            } else if (action == MotionEvent.ACTION_DOWN || touchActive) {
+                clearTouchPointer();
+            }
+            return true;
+        }
+
         synchronized (bitmapLock) { touchTarget.set(displayTarget); }
         float tw = touchTarget.width();
         float th = touchTarget.height();
@@ -516,49 +470,121 @@ final class BrumCoreView extends View implements Runnable {
             clearTouchPointer();
             return true;
         }
-        boolean is3ds = "3ds".equals(systemId) || "n3ds".equals(systemId) || coreName.contains("azahar") || coreName.contains("citra");
-        boolean isNds = "nds".equals(systemId) || "ds".equals(systemId) || coreName.contains("skyemu") || coreName.contains("desmume") || coreName.contains("melonds");
-        float activeLeft = touchTarget.left;
-        float activeRight = touchTarget.right;
-        float activeTop = touchTarget.top;
-        float activeBottom = touchTarget.bottom;
-        if (is3ds) {
-            activeLeft = touchTarget.left + tw * 0.10f;
-            activeRight = touchTarget.left + tw * 0.90f;
-            activeTop = touchTarget.top + th * 0.50f;
-        } else if (isNds) {
-            activeTop = touchTarget.top + th * 0.50f;
-        }
-        boolean inside = event.getX() >= activeLeft && event.getX() <= activeRight
-            && event.getY() >= activeTop && event.getY() <= activeBottom;
-        boolean pressed;
-        if (action == MotionEvent.ACTION_DOWN) {
-            pressed = inside;
-        } else if (action == MotionEvent.ACTION_MOVE) {
-            pressed = touchActive;
-        } else {
-            pressed = false;
-        }
+        boolean inside = event.getX() >= touchTarget.left && event.getX() <= touchTarget.right
+            && event.getY() >= touchTarget.top && event.getY() <= touchTarget.bottom;
+        boolean pressed = action == MotionEvent.ACTION_DOWN ? inside : touchActive;
         if (!pressed) {
-            touchActive = false;
-            core.setPointer(0f, 0f, false);
-            postInvalidateOnAnimation();
+            clearTouchPointer();
             return true;
         }
-        float clampedX = Math.max(activeLeft, Math.min(activeRight, event.getX()));
-        float clampedY = Math.max(activeTop, Math.min(activeBottom, event.getY()));
+        float clampedX = Math.max(touchTarget.left, Math.min(touchTarget.right, event.getX()));
+        float clampedY = Math.max(touchTarget.top, Math.min(touchTarget.bottom, event.getY()));
         float x = Math.max(-1f, Math.min(1f, ((clampedX - touchTarget.left) / tw) * 2f - 1f));
         float y = Math.max(-1f, Math.min(1f, ((clampedY - touchTarget.top) / th) * 2f - 1f));
-        if (isNds || is3ds) {
-            // Dual-screen Libretro cores (SkyEmu / Azahar) treat Y == 0 as top-half/pen-up boundary
-            y = Math.max(0.002f, y);
-        }
         touchActive = true;
         touchScreenX = clampedX;
         touchScreenY = clampedY;
         core.setPointer(x, y, true);
-        postInvalidateOnAnimation();
+        canvasView.postInvalidateOnAnimation();
         return true;
+    }
+
+    private void drawScanlineOrGrid(Canvas canvas, RectF bounds) {
+        if ("crt_scanlines".equals(videoFilterMode)) {
+            overlayEffectPaint.setColor(Color.argb(48, 0, 0, 0));
+            overlayEffectPaint.setStrokeWidth(1.5f);
+            for (float y = bounds.top + 2f; y < bounds.bottom; y += 4f) {
+                canvas.drawLine(bounds.left, y, bounds.right, y, overlayEffectPaint);
+            }
+        } else if ("lcd_grid".equals(videoFilterMode)) {
+            overlayEffectPaint.setColor(Color.argb(34, 0, 0, 0));
+            overlayEffectPaint.setStrokeWidth(1f);
+            for (float y = bounds.top + 3f; y < bounds.bottom; y += 4f) {
+                canvas.drawLine(bounds.left, y, bounds.right, y, overlayEffectPaint);
+            }
+            for (float x = bounds.left + 3f; x < bounds.right; x += 4f) {
+                canvas.drawLine(x, bounds.top, x, bounds.bottom, overlayEffectPaint);
+            }
+        }
+    }
+
+    private final class RenderCanvasView extends View {
+        RenderCanvasView(Context context) {
+            super(context);
+            setWillNotDraw(false);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            synchronized (bitmapLock) {
+                if (bitmap != null) {
+                    canvas.drawColor(Color.BLACK);
+                    int bw = bitmap.getWidth();
+                    int bh = bitmap.getHeight();
+                    boolean useManager = isNdsSystem() || is3dsSystem()
+                        || screenLayoutOrdinal != 0 || screenQuarterTurns != 0 || screenScale < 0.99f;
+                    float[] placements = useManager ? core.placeScreens(getWidth(), getHeight()) : null;
+                    if (placements != null && placements.length >= 10) {
+                        displayTarget.setEmpty();
+                        for (int i = 0; i + 9 < placements.length; i += 10) {
+                            float cropX = placements[i];
+                            float cropY = placements[i + 1];
+                            float cropW = placements[i + 2];
+                            float cropH = placements[i + 3];
+                            float dstX = placements[i + 4];
+                            float dstY = placements[i + 5];
+                            float dstW = placements[i + 6];
+                            float dstH = placements[i + 7];
+                            int qTurns = ((Math.round(placements[i + 8]) % 4) + 4) % 4;
+
+                            int sx0 = Math.max(0, Math.min(bw - 1, Math.round(cropX * bw)));
+                            int sy0 = Math.max(0, Math.min(bh - 1, Math.round(cropY * bh)));
+                            int sx1 = Math.max(sx0 + 1, Math.min(bw, Math.round((cropX + cropW) * bw)));
+                            int sy1 = Math.max(sy0 + 1, Math.min(bh, Math.round((cropY + cropH) * bh)));
+                            sourceRect.set(sx0, sy0, sx1, sy1);
+
+                            targetRect.set(dstX, dstY, dstX + dstW, dstY + dstH);
+                            if (displayTarget.isEmpty()) displayTarget.set(targetRect);
+                            else displayTarget.union(targetRect);
+
+                            if (qTurns == 0) {
+                                canvas.drawBitmap(bitmap, sourceRect, targetRect, paint);
+                            } else {
+                                canvas.save();
+                                float cx = dstX + dstW * 0.5f;
+                                float cy = dstY + dstH * 0.5f;
+                                canvas.translate(cx, cy);
+                                canvas.rotate(qTurns * 90f);
+                                float uw = (qTurns % 2 == 1) ? dstH : dstW;
+                                float uh = (qTurns % 2 == 1) ? dstW : dstH;
+                                RectF rotatedRect = new RectF(-uw * 0.5f, -uh * 0.5f, uw * 0.5f, uh * 0.5f);
+                                canvas.drawBitmap(bitmap, sourceRect, rotatedRect, paint);
+                                canvas.restore();
+                            }
+                            drawScanlineOrGrid(canvas, targetRect);
+                        }
+                    } else {
+                        float scaleX = getWidth() / (float) bw;
+                        float scaleY = getHeight() / (float) bh;
+                        float scale = fillDisplay ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY);
+                        if (!fillDisplay && integerScaling && scale >= 1f) {
+                            scale = (float) Math.floor(scale);
+                        }
+                        float width = bw * scale;
+                        float height = bh * scale;
+                        sourceRect.set(0, 0, bw, bh);
+                        targetRect.set((getWidth() - width) / 2f, (getHeight() - height) / 2f,
+                            (getWidth() + width) / 2f, (getHeight() + height) / 2f);
+                        displayTarget.set(targetRect);
+                        canvas.drawBitmap(bitmap, sourceRect, targetRect, paint);
+                        drawScanlineOrGrid(canvas, targetRect);
+                    }
+                }
+            }
+            if (touchActive) {
+                canvas.drawCircle(touchScreenX, touchScreenY, 24f, reticlePaint);
+            }
+        }
     }
 
     private void prepareAudio() {

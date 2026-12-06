@@ -46,6 +46,7 @@ public final class IntegratedEmulatorActivity extends Activity {
     private boolean saveSyncSessionRegistered;
     public static final String RESULT_GAME_ID = "gameId";
     public static final String RESULT_ELAPSED_SECONDS = "elapsedSeconds";
+    public static final String RESULT_RA_GAME_ID = "raGameId";
     private static final int ACCENT = Color.rgb(157, 255, 59);
     private static final int[] CONTROLLER_KEYS = {
         KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_SELECT,
@@ -65,6 +66,7 @@ public final class IntegratedEmulatorActivity extends Activity {
     private final List<View> padOverlayViews = new ArrayList<>();
     private VirtualDPadView dpadView;
     private VirtualAnalogView analogView;
+    private VirtualAnalogView rightAnalogView;
     private ImageButton brumMenuButton;
     private Button padModeButton;
     private boolean manualControlsHidden;
@@ -73,7 +75,14 @@ public final class IntegratedEmulatorActivity extends Activity {
     private String currentVideoFilterMode = "none";
     private boolean virtualHapticsEnabled = true;
     private boolean useAnalogStick;
+    private boolean isPspSimultaneous;
     private int virtualPadPort;
+    private volatile int activeRaGameId;
+    private volatile String activeRaState = "";
+    private volatile String activeRaTitle = "";
+    private volatile String activeRaHash = "";
+    private volatile int activeRaUnlocked;
+    private volatile int activeRaTotal;
     private final List<Integer> physicalDeviceIds = new ArrayList<>();
     private final InputManager.InputDeviceListener inputListener = new InputManager.InputDeviceListener() {
         @Override public void onInputDeviceAdded(int deviceId) { syncControllerOverlay(true); }
@@ -115,6 +124,7 @@ public final class IntegratedEmulatorActivity extends Activity {
         }
         hideSystemUI();
         launch = readLaunch(getIntent());
+        activeRaGameId = launch.retroAchievementsGameId;
         try {
             String corePath = getApplicationInfo().nativeLibraryDir + "/" + launch.coreLibraryName;
             if (!new File(corePath).isFile()) throw new IllegalStateException("O núcleo " + launch.coreDisplayName + " não está presente nesta instalação.");
@@ -202,6 +212,7 @@ public final class IntegratedEmulatorActivity extends Activity {
         }
         bridge.configureRetroAchievements(consoleId, raUser.trim(), raToken.trim(), new BrumCoreBridge.RetroAchievementsListener() {
             @Override public void onAchievementConfirmed(String eventId, int gameId, int achievementId, String title, String description, int points, String badgeUrl) {
+                if (gameId > 0) activeRaGameId = gameId;
                 runOnUiThread(() -> {
                     if (closing || achievementOverlay == null) return;
                     achievementOverlay.enqueue(new BrumAchievementOverlay.Payload(
@@ -211,10 +222,20 @@ public final class IntegratedEmulatorActivity extends Activity {
             }
 
             @Override public void onStatusChanged(String state, String message) {
+                onStatusChanged(state, message, activeRaGameId, activeRaTitle, activeRaHash, activeRaUnlocked, activeRaTotal);
+            }
+
+            @Override public void onStatusChanged(String state, String message, int gameId, String gameTitle, String hash, int unlockedCount, int totalAchievements) {
+                if (gameId > 0) activeRaGameId = gameId;
+                activeRaState = state == null ? "" : state;
+                if (gameTitle != null && !gameTitle.isEmpty()) activeRaTitle = gameTitle;
+                if (hash != null && !hash.isEmpty()) activeRaHash = hash;
+                activeRaUnlocked = unlockedCount;
+                activeRaTotal = totalAchievements;
                 runOnUiThread(() -> {
                     if (closing || statusBanner == null) return;
                     statusBanner.setText(BrumAchievementModel.formatStatusBanner(
-                        launch.coreDisplayName, launch.systemId, launch.retroAchievementsGameId, state, missing3dsKeys
+                        launch.coreDisplayName, launch.systemId, activeRaGameId, state, missing3dsKeys, unlockedCount, totalAchievements
                     ));
                 });
             }
@@ -327,36 +348,70 @@ public final class IntegratedEmulatorActivity extends Activity {
         menuParams.topMargin = dp(8);
         root.addView(brumMenuButton, menuParams);
 
-        String sys = launch.systemId == null ? "" : launch.systemId.toLowerCase(Locale.ROOT);
-        boolean isAnalog = "ps2".equals(sys) || "psp".equals(sys) || "3ds".equals(sys);
-        useAnalogStick = isAnalog;
+        String rawSys = launch.systemId == null ? "" : launch.systemId.toLowerCase(Locale.ROOT);
+        String sys = normalizeControlSystemId(rawSys);
+        int[] profile = BrumCoreBridge.virtualControlProfile(sys);
+        boolean hasProfile = profile.length >= 7 && profile[0] != 0;
+        int faceOrdinal = hasProfile ? profile[1] : 2;
+        boolean hasLeftStick = hasProfile && profile[2] != 0;
+        boolean hasRightStick = hasProfile && profile[3] != 0;
+        boolean hasSelect = !hasProfile || profile[4] != 0;
+        boolean hasShoulders = !hasProfile || profile[5] != 0;
+        boolean hasTriggers = hasProfile && profile[6] != 0;
+
+        isPspSimultaneous = "psp".equals(sys);
+        useAnalogStick = hasLeftStick;
+        analogView = null;
+        rightAnalogView = null;
+        padModeButton = null;
 
         dpadView = new VirtualDPadView(this);
-        FrameLayout.LayoutParams dpadParams = frame(152, 152, Gravity.BOTTOM | Gravity.START);
-        dpadParams.setMargins(dp(20), 0, 0, dp(20));
-        root.addView(dpadView, dpadParams);
-        padOverlayViews.add(dpadView);
+        if (isPspSimultaneous) {
+            FrameLayout.LayoutParams dpadParams = frame(136, 136, Gravity.BOTTOM | Gravity.START);
+            dpadParams.setMargins(dp(20), 0, 0, dp(172));
+            root.addView(dpadView, dpadParams);
+            padOverlayViews.add(dpadView);
 
-        if (isAnalog) {
-            analogView = new VirtualAnalogView(this);
-            FrameLayout.LayoutParams stickParams = frame(152, 152, Gravity.BOTTOM | Gravity.START);
+            analogView = new VirtualAnalogView(this, 0);
+            FrameLayout.LayoutParams stickParams = frame(136, 136, Gravity.BOTTOM | Gravity.START);
             stickParams.setMargins(dp(20), 0, 0, dp(20));
             root.addView(analogView, stickParams);
             padOverlayViews.add(analogView);
+        } else {
+            FrameLayout.LayoutParams dpadParams = frame(152, 152, Gravity.BOTTOM | Gravity.START);
+            dpadParams.setMargins(dp(20), 0, 0, dp(20));
+            root.addView(dpadView, dpadParams);
+            padOverlayViews.add(dpadView);
 
-            padModeButton = control("D-PAD");
-            padModeButton.setOnClickListener(v -> toggleAnalogPadMode());
-            FrameLayout.LayoutParams modeParams = frame(72, 34, Gravity.BOTTOM | Gravity.START);
-            modeParams.setMargins(dp(20), 0, 0, dp(180));
-            root.addView(padModeButton, modeParams);
-            padOverlayViews.add(padModeButton);
-            updateAnalogPadVisibility(false);
+            if (hasLeftStick) {
+                analogView = new VirtualAnalogView(this, 0);
+                FrameLayout.LayoutParams stickParams = frame(152, 152, Gravity.BOTTOM | Gravity.START);
+                stickParams.setMargins(dp(20), 0, 0, dp(20));
+                root.addView(analogView, stickParams);
+                padOverlayViews.add(analogView);
+
+                padModeButton = control("D-PAD");
+                padModeButton.setOnClickListener(v -> toggleAnalogPadMode());
+                FrameLayout.LayoutParams modeParams = frame(72, 34, Gravity.BOTTOM | Gravity.START);
+                modeParams.setMargins(dp(20), 0, 0, dp(180));
+                root.addView(padModeButton, modeParams);
+                padOverlayViews.add(padModeButton);
+                updateAnalogPadVisibility(false);
+            }
         }
 
-        buildActionButtonsForSystem(root, sys);
+        if (hasRightStick) {
+            rightAnalogView = new VirtualAnalogView(this, 1);
+            FrameLayout.LayoutParams rStickParams = frame(116, 116, Gravity.BOTTOM | Gravity.END);
+            rStickParams.setMargins(0, 0, dp(196), dp(22));
+            root.addView(rightAnalogView, rStickParams);
+            padOverlayViews.add(rightAnalogView);
+        }
+
+        buildActionButtonsForSystem(root, sys, faceOrdinal, hasSelect, hasShoulders, hasTriggers);
 
         String bannerText = BrumAchievementModel.formatStatusBanner(
-            launch.coreDisplayName, launch.systemId, launch.retroAchievementsGameId, "", isMissing3dsKeys()
+            launch.coreDisplayName, launch.systemId, activeRaGameId, "", isMissing3dsKeys()
         );
         statusBanner = label(bannerText, 9, ACCENT, true);
         statusBanner.setVisibility(View.GONE);
@@ -366,49 +421,114 @@ public final class IntegratedEmulatorActivity extends Activity {
         return root;
     }
 
-    private void buildActionButtonsForSystem(FrameLayout root, String sys) {
-        boolean isTwoBtn = "gb".equals(sys) || "gbc".equals(sys) || "nes".equals(sys) || "pce".equals(sys)
-            || "sms".equals(sys) || "gg".equals(sys) || "gba".equals(sys);
-        boolean hasShoulders = !("gb".equals(sys) || "gbc".equals(sys) || "nes".equals(sys)
-            || "pce".equals(sys) || "sms".equals(sys) || "gg".equals(sys) || "ws".equals(sys) || "wsc".equals(sys));
-        if ("neogeo".equals(sys)) {
+    private static String normalizeControlSystemId(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        if ("snes".equals(s) || "smc".equals(s) || "super nintendo".equals(s)) return "sfc";
+        if ("genesis".equals(s) || "megadrive".equals(s) || "mega drive".equals(s)) return "md";
+        if ("ps1".equals(s) || "psone".equals(s) || "playstation".equals(s)) return "psx";
+        if ("a2600".equals(s) || "atari".equals(s)) return "atari2600";
+        if ("gc".equals(s) || "ngc".equals(s)) return "gamecube";
+        if ("cso".equals(s)) return "psp";
+        if ("n3ds".equals(s)) return "3ds";
+        if ("ds".equals(s)) return "nds";
+        if ("fbneo".equals(s) || "mame".equals(s)) return "arcade";
+        return s;
+    }
+
+    private void buildActionButtonsForSystem(
+            FrameLayout root,
+            String sys,
+            int faceOrdinal,
+            boolean hasSelect,
+            boolean hasShoulders,
+            boolean hasTriggers) {
+        if (faceOrdinal == 0) {
+            // one (Atari 2600)
+            addPadButton(root, "FIRE", 0, Gravity.BOTTOM | Gravity.END, 72, 64);
+        } else if (faceOrdinal == 1) {
+            // two (GB, GBC, GBA, NES, PCE, SMS, GG)
+            boolean sms = "sms".equals(sys) || "gg".equals(sys);
+            boolean pce = "pce".equals(sys);
+            addPadButton(root, pce ? "II" : sms ? "1" : "B", 0, Gravity.BOTTOM | Gravity.END, 118, 56);
+            addPadButton(root, pce ? "I" : sms ? "2" : "A", 8, Gravity.BOTTOM | Gravity.END, 34, 88);
+        } else if (faceOrdinal == 6) {
+            // neoGeo
             addPadButton(root, "A", 0, Gravity.BOTTOM | Gravity.END, 198, 42);
             addPadButton(root, "B", 8, Gravity.BOTTOM | Gravity.END, 138, 42);
             addPadButton(root, "C", 1, Gravity.BOTTOM | Gravity.END, 78, 42);
             addPadButton(root, "D", 9, Gravity.BOTTOM | Gravity.END, 18, 42);
-        } else if ("ws".equals(sys) || "wsc".equals(sys)) {
+        } else if (faceOrdinal == 7) {
+            // wonderSwan
             addPadButton(root, "Y▲", 13, Gravity.BOTTOM | Gravity.END, 96, 152);
             addPadButton(root, "Y◀", 10, Gravity.BOTTOM | Gravity.END, 152, 98);
             addPadButton(root, "Y▶", 11, Gravity.BOTTOM | Gravity.END, 40, 98);
             addPadButton(root, "Y▼", 12, Gravity.BOTTOM | Gravity.END, 96, 44);
             addPadButton(root, "B", 0, Gravity.BOTTOM | Gravity.END, 152, 24);
             addPadButton(root, "A", 8, Gravity.BOTTOM | Gravity.END, 40, 24);
-        } else if (isTwoBtn) {
-            boolean sms = "sms".equals(sys) || "gg".equals(sys);
-            boolean pce = "pce".equals(sys);
-            addPadButton(root, pce ? "II" : sms ? "1" : "B", 0, Gravity.BOTTOM | Gravity.END, 118, 56);
-            addPadButton(root, pce ? "I" : sms ? "2" : "A", 8, Gravity.BOTTOM | Gravity.END, 34, 88);
+        } else if (faceOrdinal == 4) {
+            // segaSix (MD, Sega CD, 32X, Saturn: X=Y(1), Y=X(9), Z=L(10), A=B(0), B=A(8), C=R(11))
+            addPadButton(root, "X", 1, Gravity.BOTTOM | Gravity.END, 154, 110);
+            addPadButton(root, "Y", 9, Gravity.BOTTOM | Gravity.END, 94, 122);
+            addPadButton(root, "Z", 10, Gravity.BOTTOM | Gravity.END, 34, 134);
+            addPadButton(root, "A", 0, Gravity.BOTTOM | Gravity.END, 154, 42);
+            addPadButton(root, "B", 8, Gravity.BOTTOM | Gravity.END, 94, 54);
+            addPadButton(root, "C", 11, Gravity.BOTTOM | Gravity.END, 34, 66);
+        } else if (faceOrdinal == 8) {
+            // arcadeSix (MAME 2016)
+            addPadButton(root, "1", 1, Gravity.BOTTOM | Gravity.END, 154, 114);
+            addPadButton(root, "2", 9, Gravity.BOTTOM | Gravity.END, 94, 114);
+            addPadButton(root, "3", 10, Gravity.BOTTOM | Gravity.END, 34, 114);
+            addPadButton(root, "4", 0, Gravity.BOTTOM | Gravity.END, 154, 46);
+            addPadButton(root, "5", 8, Gravity.BOTTOM | Gravity.END, 94, 46);
+            addPadButton(root, "6", 11, Gravity.BOTTOM | Gravity.END, 34, 46);
+        } else if (faceOrdinal == 5) {
+            // n64 (C-buttons map via N64Input.hpp on bits 16..19)
+            addPadButton(root, "A", 0, Gravity.BOTTOM | Gravity.END, 148, 34);
+            addPadButton(root, "B", 8, Gravity.BOTTOM | Gravity.END, 198, 92);
+            addPadButton(root, "C▲", 16, Gravity.BOTTOM | Gravity.END, 74, 148);
+            addPadButton(root, "C◀", 18, Gravity.BOTTOM | Gravity.END, 118, 104);
+            addPadButton(root, "C▶", 19, Gravity.BOTTOM | Gravity.END, 30, 104);
+            addPadButton(root, "C▼", 17, Gravity.BOTTOM | Gravity.END, 74, 60);
         } else {
-            boolean ps = "ps2".equals(sys) || "psp".equals(sys);
-            addPadButton(root, ps ? "×" : "B", 0, Gravity.BOTTOM | Gravity.END, 126, 36);
-            addPadButton(root, ps ? "○" : "A", 8, Gravity.BOTTOM | Gravity.END, 34, 86);
-            addPadButton(root, ps ? "□" : "Y", 1, Gravity.BOTTOM | Gravity.END, 184, 86);
-            addPadButton(root, ps ? "△" : "X", 9, Gravity.BOTTOM | Gravity.END, 126, 138);
+            // four / sony
+            boolean ps = faceOrdinal == 3;
+            boolean gc = "gamecube".equals(sys);
+            addPadButton(root, ps ? "×" : gc ? "A" : "B", 0, Gravity.BOTTOM | Gravity.END, 126, 36);
+            addPadButton(root, ps ? "○" : gc ? "B" : "A", 8, Gravity.BOTTOM | Gravity.END, 34, 86);
+            addPadButton(root, ps ? "□" : "Y", 1, Gravity.BOTTOM | Gravity.END, 144, 104);
+            addPadButton(root, ps ? "△" : "X", 9, Gravity.BOTTOM | Gravity.END, 80, 146);
         }
 
-        if (hasShoulders) {
-            boolean ps = "ps2".equals(sys);
-            boolean n3ds = "3ds".equals(sys);
-            addShoulderButton(root, ps ? "L1" : "L", 10, Gravity.TOP | Gravity.START, 16);
-            addShoulderButton(root, ps ? "R1" : "R", 11, Gravity.TOP | Gravity.END, 16);
-            if (ps || n3ds) {
-                addShoulderButton(root, n3ds ? "ZL" : "L2", 12, Gravity.TOP | Gravity.START, 92);
-                addShoulderButton(root, n3ds ? "ZR" : "R2", 13, Gravity.TOP | Gravity.END, 92);
+        if ("saturn".equals(sys)) {
+            addShoulderButton(root, "L", 12, Gravity.TOP | Gravity.START, 16);
+            addShoulderButton(root, "R", 13, Gravity.TOP | Gravity.END, 16);
+        } else if ("dreamcast".equals(sys) || "gamecube".equals(sys)) {
+            boolean dc = "dreamcast".equals(sys);
+            addShoulderButton(root, dc ? "LT" : "L", 12, Gravity.TOP | Gravity.START, 16);
+            addShoulderButton(root, dc ? "RT" : "R", 13, Gravity.TOP | Gravity.END, 16);
+            if (!dc) {
+                addShoulderButton(root, "Z", 11, Gravity.TOP | Gravity.END, 92);
+            }
+        } else {
+            if (hasShoulders) {
+                boolean ps = "ps2".equals(sys);
+                addShoulderButton(root, ps ? "L1" : "L", 10, Gravity.TOP | Gravity.START, 16);
+                addShoulderButton(root, ps ? "R1" : "R", 11, Gravity.TOP | Gravity.END, 16);
+            }
+            if (hasTriggers || "n64".equals(sys)) {
+                boolean n3ds = "3ds".equals(sys);
+                boolean n64 = "n64".equals(sys);
+                addShoulderButton(root, n64 ? "Z" : n3ds ? "ZL" : "L2", 12, Gravity.TOP | Gravity.START, 92);
+                if (!n64) {
+                    addShoulderButton(root, n3ds ? "ZR" : "R2", 13, Gravity.TOP | Gravity.END, 92);
+                }
             }
         }
 
-        if (!"sms".equals(sys) && !"gg".equals(sys)) {
-            Button select = gameButton("ws".equals(sys) || "wsc".equals(sys) ? "GIRAR" : "SELECT", 2);
+        if (hasSelect) {
+            String selectLabel = (faceOrdinal == 7) ? "GIRAR" : (faceOrdinal == 4) ? "MODE" : (faceOrdinal == 8) ? "COIN" : "SELECT";
+            Button select = gameButton(selectLabel, 2);
             FrameLayout.LayoutParams selectParams = frame(82, 40, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             selectParams.setMargins(0, 0, dp(47), dp(18));
             root.addView(select, selectParams);
@@ -416,7 +536,7 @@ public final class IntegratedEmulatorActivity extends Activity {
         }
         Button start = gameButton("START", 3);
         FrameLayout.LayoutParams startParams = frame(82, 40, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        startParams.setMargins("sms".equals(sys) || "gg".equals(sys) ? 0 : dp(47), 0, 0, dp(18));
+        startParams.setMargins(hasSelect ? dp(47) : 0, 0, 0, dp(18));
         root.addView(start, startParams);
         padOverlayViews.add(start);
     }
@@ -448,6 +568,11 @@ public final class IntegratedEmulatorActivity extends Activity {
     }
 
     private void updateAnalogPadVisibility(boolean hidden) {
+        if (isPspSimultaneous) {
+            if (dpadView != null) dpadView.setVisibility(hidden ? View.GONE : View.VISIBLE);
+            if (analogView != null) analogView.setVisibility(hidden ? View.GONE : View.VISIBLE);
+            return;
+        }
         if (analogView == null) {
             if (dpadView != null) dpadView.setVisibility(hidden ? View.GONE : View.VISIBLE);
             return;
@@ -466,9 +591,11 @@ public final class IntegratedEmulatorActivity extends Activity {
         updateAnalogPadVisibility(hidden);
         applyVirtualControlsStyle();
         if (hidden && emulatorView != null) {
-            for (int id = 0; id < 16; id++) emulatorView.setButton(id, false);
+            for (int id = 0; id < 20; id++) emulatorView.setButton(id, false);
             emulatorView.setAnalog(0, 0, 0f);
             emulatorView.setAnalog(0, 1, 0f);
+            emulatorView.setAnalog(1, 0, 0f);
+            emulatorView.setAnalog(1, 1, 0f);
         }
         if (notify) {
             Toast.makeText(this, hasPhysical ? "Controle físico conectado." : "Controle desconectado · modo tátil ativo.", Toast.LENGTH_SHORT).show();
@@ -499,7 +626,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             syncControllerOverlay(false);
         });
 
-        if (analogView != null) {
+        if (analogView != null && !isPspSimultaneous) {
             titles.add(useAnalogStick ? "Controle esquerdo: Alternar para D-Pad" : "Controle esquerdo: Alternar para Analógico");
             actions.add(this::toggleAnalogPadMode);
         }
@@ -516,10 +643,11 @@ public final class IntegratedEmulatorActivity extends Activity {
             showStateMenu();
         });
 
-        titles.add(emulatorView.fillsDisplay()
-            ? "Dimensão de tela: Mostrar imagem inteira"
-            : "Dimensão de tela: Preencher tela");
-        actions.add(() -> emulatorView.toggleFillDisplay());
+        titles.add("Dimensão e layout das telas");
+        actions.add(() -> {
+            keepPaused[0] = true;
+            showScreenLayoutDialog();
+        });
 
         titles.add("Gráficos e filtros (ao vivo)");
         actions.add(() -> {
@@ -635,13 +763,77 @@ public final class IntegratedEmulatorActivity extends Activity {
         dialog.show();
     }
 
+    private void showScreenLayoutDialog() {
+        if (emulatorView == null) return;
+        String sys = normalizeControlSystemId(launch != null ? launch.systemId : "");
+        boolean dualScreen = "nds".equals(sys) || "3ds".equals(sys);
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+
+        labels.add(emulatorView.fillsDisplay()
+            ? "Modo de tela: Mostrar imagem inteira"
+            : "Modo de tela: Preencher tela");
+        actions.add(() -> emulatorView.toggleFillDisplay());
+
+        if (dualScreen) {
+            final String[] layoutNames = {
+                "Layout duplo: Vertical",
+                "Layout duplo: Vertical invertido",
+                "Layout duplo: Horizontal",
+                "Layout duplo: Horizontal invertido",
+                "Layout duplo: Tela principal em foco",
+                "Layout duplo: Tela secundária em foco",
+                "Layout duplo: Somente tela principal",
+                "Layout duplo: Somente tela secundária"
+            };
+            int curLayout = emulatorView.getScreenLayoutOrdinal();
+            for (int i = 0; i < layoutNames.length; i++) {
+                final int ord = i;
+                labels.add((i == curLayout ? "✓ " : "") + layoutNames[i]);
+                actions.add(() -> emulatorView.setScreenConfig(ord, emulatorView.getScreenQuarterTurns(), emulatorView.getScreenScale()));
+            }
+        }
+
+        int curTurns = emulatorView.getScreenQuarterTurns();
+        labels.add("Girar tela 90° (atual: " + (curTurns * 90) + "°)");
+        actions.add(() -> emulatorView.setScreenConfig(emulatorView.getScreenLayoutOrdinal(), (curTurns + 1) % 4, emulatorView.getScreenScale()));
+
+        float curScale = emulatorView.getScreenScale();
+        labels.add((curScale >= 0.99f ? "✓ " : "") + "Escala das telas: 100%");
+        actions.add(() -> emulatorView.setScreenConfig(emulatorView.getScreenLayoutOrdinal(), emulatorView.getScreenQuarterTurns(), 1.0f));
+        labels.add((curScale >= 0.89f && curScale < 0.99f ? "✓ " : "") + "Escala das telas: 90%");
+        actions.add(() -> emulatorView.setScreenConfig(emulatorView.getScreenLayoutOrdinal(), emulatorView.getScreenQuarterTurns(), 0.90f));
+        labels.add((curScale < 0.89f ? "✓ " : "") + "Escala das telas: 75%");
+        actions.add(() -> emulatorView.setScreenConfig(emulatorView.getScreenLayoutOrdinal(), emulatorView.getScreenQuarterTurns(), 0.75f));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("DIMENSÃO E LAYOUT DAS TELAS")
+            .setItems(labels.toArray(new String[0]), (d, which) -> {
+                if (which >= 0 && which < actions.size()) actions.get(which).run();
+            })
+            .setNegativeButton("Voltar", null)
+            .create();
+        dialog.setOnDismissListener(d -> {
+            hideSystemUI();
+            if (!closing && emulatorView != null) emulatorView.resumeEmulation();
+        });
+        dialog.show();
+    }
+
     private void showSessionDiagnosticsDialog() {
         String diag = emulatorView == null ? "{}" : emulatorView.diagnosticsJson();
         if (diag == null || diag.isEmpty()) diag = "{}";
+        StringBuilder raInfo = new StringBuilder();
+        raInfo.append("\nRA Estado: ").append(activeRaState.isEmpty() ? "aguardando" : activeRaState);
+        if (activeRaGameId > 0) raInfo.append("\nRA Game ID: ").append(activeRaGameId);
+        if (!activeRaTitle.isEmpty()) raInfo.append("\nRA Título: ").append(activeRaTitle);
+        if (!activeRaHash.isEmpty()) raInfo.append("\nRA Hash: ").append(activeRaHash);
+        if (activeRaTotal > 0) raInfo.append("\nRA Conquistas: ").append(activeRaUnlocked).append("/").append(activeRaTotal);
         AlertDialog dialog = new AlertDialog.Builder(this)
             .setTitle("DIAGNÓSTICO DA SESSÃO")
             .setMessage("Núcleo: " + (launch != null ? launch.coreDisplayName : "") +
                 "\nSistema: " + (launch != null ? launch.systemId : "") +
+                raInfo +
                 "\n\n" + diag)
             .setPositiveButton("Fechar", null)
             .create();
@@ -741,6 +933,7 @@ public final class IntegratedEmulatorActivity extends Activity {
         }
         Intent result = new Intent(); result.putExtra(RESULT_GAME_ID, launch.gameId);
         result.putExtra(RESULT_ELAPSED_SECONDS, emulatorView == null ? 0L : emulatorView.playedSeconds());
+        result.putExtra(RESULT_RA_GAME_ID, activeRaGameId);
         setResult(RESULT_OK, result); finish();
     }
 
@@ -875,10 +1068,12 @@ public final class IntegratedEmulatorActivity extends Activity {
     private final class VirtualAnalogView extends View {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int stickIndex;
         private float nx, ny;
 
-        VirtualAnalogView(Context context) {
+        VirtualAnalogView(Context context, int stickIndex) {
             super(context);
+            this.stickIndex = stickIndex;
             ring.setStyle(Paint.Style.STROKE);
             ring.setStrokeWidth(dp(2));
             ring.setColor(Color.argb(80, 255, 255, 255));
@@ -905,7 +1100,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 nx = 0f; ny = 0f;
-                if (emulatorView != null) { emulatorView.setAnalog(0, 0, 0f); emulatorView.setAnalog(0, 1, 0f); }
+                if (emulatorView != null) { emulatorView.setAnalog(stickIndex, 0, 0f); emulatorView.setAnalog(stickIndex, 1, 0f); }
                 invalidate();
                 return true;
             }
@@ -917,8 +1112,8 @@ public final class IntegratedEmulatorActivity extends Activity {
             nx = mag > 1f ? dx / mag : dx;
             ny = mag > 1f ? dy / mag : dy;
             if (emulatorView != null) {
-                emulatorView.setAnalog(0, 0, nx);
-                emulatorView.setAnalog(0, 1, ny);
+                emulatorView.setAnalog(stickIndex, 0, nx);
+                emulatorView.setAnalog(stickIndex, 1, ny);
             }
             invalidate();
             return true;

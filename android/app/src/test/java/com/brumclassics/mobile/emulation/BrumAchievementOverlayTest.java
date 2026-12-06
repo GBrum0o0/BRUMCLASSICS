@@ -42,6 +42,23 @@ public final class BrumAchievementOverlayTest {
         if (!bannerRaActive.contains("RA ATIVO")) {
             throw new AssertionError("Banner RA ativo incorreto: " + bannerRaActive);
         }
+        String bannerRaCounts = BrumAchievementModel.formatStatusBanner("mGBA", "gba", 515, "active", false, 4, 30);
+        if (!bannerRaCounts.contains("RA ATIVO (4/30)")) {
+            throw new AssertionError("Banner RA com contagem incorreto: " + bannerRaCounts);
+        }
+        if (!"BRUMCLASSICSAndroid/0.46.0".equals(BrumAchievementModel.formatUserAgent(""))) {
+            throw new AssertionError("User-Agent fallback incorreto");
+        }
+        if (!"BRUMCLASSICSAndroid/0.46.0".equals(BrumAchievementModel.formatUserAgent("0.46.0"))) {
+            throw new AssertionError("User-Agent 0.46.0 incorreto");
+        }
+        if (!"+25 PTS".equals(BrumAchievementModel.formatPointsPill("", 25))
+                || !"✦ SHINY".equals(BrumAchievementModel.formatPointsPill(" ✦ SHINY ", 10))) {
+            throw new AssertionError("Formatação de pill incorreta");
+        }
+        if (BrumAchievementModel.COLOR_ACCENT_GREEN != 0xFF9DFF3B || BrumAchievementModel.COLOR_ACCENT_SHINY != 0xFFFFD640) {
+            throw new AssertionError("Cores oficiais BRUM 0.46.0 alteradas");
+        }
 
         System.out.println("BrumAchievementOverlayTest: OK");
     }
