@@ -78,7 +78,7 @@ jobs:
         working-directory: ios
         run: |
           node validate-ios-project.js
-          python3 -m unittest -v test_validate_ipa.py test_prepare_ppsspp_assets.py test_libretro_host_timing.py test_psp_cooperative_stop.py
+          python3 -m unittest -v test_validate_ipa.py test_prepare_ppsspp_assets.py test_libretro_host_timing.py test_psp_cooperative_stop.py test_rotation_lifecycle.py
 
       - name: Instalar XcodeGen
         run: brew install xcodegen
