@@ -255,6 +255,7 @@ public final class IntegratedEmulatorActivity extends Activity {
         ConfigurationLayout.cancelTouches(root);
         if (dpadView != null) dpadView.cancelGesture();
         if (analogView != null) analogView.cancelGesture();
+        if (rightAnalogView != null) rightAnalogView.cancelGesture();
         configurationLayout.reflow(root);
         if (emulatorView != null) emulatorView.onDisplayConfigurationChanged();
         if (achievementOverlay != null) achievementOverlay.onHostConfigurationChanged();
