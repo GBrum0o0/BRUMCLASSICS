@@ -136,8 +136,14 @@ public final class IntegratedEmulatorActivity extends Activity {
                 if (romDescriptor == null) throw new IllegalStateException("O Android não liberou o arquivo do jogo.");
                 romPath = "/proc/self/fd/" + romDescriptor.getFd();
             }
+            boolean pspTexturePackActive = getIntent() != null && getIntent().getBooleanExtra("pspTexturePackActive", false);
+            if (!pspTexturePackActive && "psp".equalsIgnoreCase(launch.systemId) && launch.romFile != null) {
+                try {
+                    pspTexturePackActive = PspTexturePackManager.forAppFilesDir(getFilesDir()).status(launch.romFile).active;
+                } catch (Throwable ignored) {}
+            }
             GraphicsResolutionPack.ResolvedConfig graphicsConfig =
-                GraphicsResolutionPack.resolveForDevice(this, launch.systemId);
+                GraphicsResolutionPack.resolveForDevice(this, launch.systemId, pspTexturePackActive);
             currentIntegerScaling = graphicsConfig.integerScalingEnabled;
             currentVideoFilterMode = graphicsConfig.videoFilterMode == null ? "none" : graphicsConfig.videoFilterMode;
             BrumCoreBridge bridge = new BrumCoreBridge(corePath, romPath, launch, graphicsConfig.coreVariables);
