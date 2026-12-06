@@ -777,6 +777,13 @@ public:
         return out;
     }
 
+    std::vector<brum::pokedex::UniversalCaptureEvent> flushAndDrainPokedexCaptures() {
+        if (pokedexSession) {
+            pokedexSession->onSessionFlushOrExit();
+        }
+        return drainPokedexCaptures();
+    }
+
     std::string diagnosticsJson() {
         std::string lastLog;
         {
@@ -1145,13 +1152,11 @@ Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeCompleteHttp(JNIEnv 
     completeRaHttpRequest(requestId, static_cast<int>(httpStatus), jstringValue(env, responseBody));
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL
-Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeDrainPokedexCaptures(JNIEnv *env, jclass, jlong handle) {
-    auto *session = reinterpret_cast<CoreSession *>(handle);
+static jobjectArray serializePokedexEvents(JNIEnv *env, const std::vector<brum::pokedex::UniversalCaptureEvent> &events) {
     jclass stringClass = env->FindClass("java/lang/String");
-    if (!session || !stringClass) return nullptr;
-    const auto events = session->drainPokedexCaptures();
+    if (!stringClass) return nullptr;
     jobjectArray arr = env->NewObjectArray(static_cast<jsize>(events.size()), stringClass, nullptr);
+    env->DeleteLocalRef(stringClass);
     if (!arr) return nullptr;
     for (std::size_t i = 0; i < events.size(); ++i) {
         const auto &ev = events[i];
@@ -1163,6 +1168,20 @@ Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeDrainPokedexCaptures
         }
     }
     return arr;
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeDrainPokedexCaptures(JNIEnv *env, jclass, jlong handle) {
+    auto *session = reinterpret_cast<CoreSession *>(handle);
+    if (!session) return nullptr;
+    return serializePokedexEvents(env, session->drainPokedexCaptures());
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeFlushAndDrainPokedexCaptures(JNIEnv *env, jclass, jlong handle) {
+    auto *session = reinterpret_cast<CoreSession *>(handle);
+    if (!session) return nullptr;
+    return serializePokedexEvents(env, session->flushAndDrainPokedexCaptures());
 }
 
 extern "C" JNIEXPORT void JNICALL

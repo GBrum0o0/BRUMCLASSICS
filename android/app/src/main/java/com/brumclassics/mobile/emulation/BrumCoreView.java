@@ -286,6 +286,19 @@ final class BrumCoreView extends View implements Runnable {
 
     void destroy() {
         pauseEmulation();
+        PokedexCaptureListener listener = this.pokedexListener;
+        if (listener != null) {
+            try {
+                String[] finalCaptures = core.flushAndDrainPokedexCaptures();
+                if (finalCaptures != null) {
+                    for (String cap : finalCaptures) {
+                        if (cap != null && !cap.isEmpty()) {
+                            listener.onPokedexCaptureJson(cap);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
         if (audioTrack != null) { audioTrack.release(); audioTrack = null; }
         core.close();
     }

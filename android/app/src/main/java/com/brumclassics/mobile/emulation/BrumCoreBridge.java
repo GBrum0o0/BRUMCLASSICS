@@ -174,6 +174,12 @@ public final class BrumCoreBridge implements AutoCloseable {
         return raw != null ? raw : new String[0];
     }
 
+    public String[] flushAndDrainPokedexCaptures() {
+        if (handle == 0) return new String[0];
+        String[] raw = nativeFlushAndDrainPokedexCaptures(handle);
+        return raw != null ? raw : new String[0];
+    }
+
     @Override public void close() {
         long h = handle;
         handle = 0;
@@ -204,5 +210,6 @@ public final class BrumCoreBridge implements AutoCloseable {
     private static native void nativeConfigureRetroAchievements(long handle, int consoleId, String username, String token, Object callbackTarget);
     private static native void nativeCompleteHttp(long requestId, int httpStatus, String responseBody);
     private static native String[] nativeDrainPokedexCaptures(long handle);
+    private static native String[] nativeFlushAndDrainPokedexCaptures(long handle);
     private static native void nativeDestroy(long handle);
 }

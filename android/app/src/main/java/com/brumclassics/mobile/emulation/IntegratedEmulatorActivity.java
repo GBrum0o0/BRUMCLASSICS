@@ -139,7 +139,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             com.brumclassics.mobile.extensions.PokedexUniversalStore localPokedexStore =
                 new com.brumclassics.mobile.extensions.PokedexUniversalStore(this, "primary");
             emulatorView.setPokedexCaptureListener(rawJson -> {
-                if (closing || !localPokedexStore.isExtensionEnabled()) return;
+                if (!localPokedexStore.isExtensionEnabled()) return;
                 try {
                     org.json.JSONObject ev = com.brumclassics.mobile.extensions.PokedexCapturePayload.parse(rawJson);
                     int dex = ev.optInt("nationalDexNumber", 0);
@@ -156,7 +156,7 @@ public final class IntegratedEmulatorActivity extends Activity {
                             null,
                             loc
                         );
-                    if (outcome != null && outcome.recorded && outcome.notification != null && achievementOverlay != null) {
+                    if (!closing && outcome != null && outcome.recorded && outcome.notification != null && achievementOverlay != null) {
                         BrumAchievementOverlay.Payload popup =
                             BrumAchievementOverlay.Payload.fromPokedexNotification(outcome.notification);
                         if (popup != null) achievementOverlay.enqueue(popup);
