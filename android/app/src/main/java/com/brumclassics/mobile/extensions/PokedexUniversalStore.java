@@ -16,22 +16,35 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class PokedexUniversalStore {
+    private static final String PENDING_CAPTURES_FILENAME = "pokedex-pending-captures.json";
     private final File storageDir;
     private final String ownerProfileId;
     private PokedexUniversalEngine engine;
     private static final java.util.concurrent.ConcurrentHashMap<String, Object> FILE_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.Map<String, PokedexUniversalEngine.CaptureRecord>> IN_MEMORY_PENDING = new java.util.concurrent.ConcurrentHashMap<>();
 
     private Object fileLock() { return FILE_LOCKS.computeIfAbsent(storageDir.getAbsolutePath(), key -> new Object()); }
+
+    private java.util.Map<String, PokedexUniversalEngine.CaptureRecord> memoryPendingMap() {
+        return IN_MEMORY_PENDING.computeIfAbsent(storageDir.getAbsolutePath(), key -> new java.util.LinkedHashMap<>());
+    }
 
     private interface Mutation<T> { T apply(PokedexUniversalEngine candidate) throws Exception; }
 
     private <T> T transact(Mutation<T> mutation) throws Exception {
         synchronized (fileLock()) {
             loadFromDisk();
+            List<PokedexUniversalEngine.CaptureRecord> pending = collectPendingCapturesLocked();
             PokedexUniversalEngine candidate = engine.copy();
+            if (!pending.isEmpty()) {
+                candidate.mergeRecords(pending, ownerProfileId);
+            }
             T result = mutation.apply(candidate);
-            if (candidate.getSyncRevision() != engine.getSyncRevision()) saveToDisk(candidate);
+            if (candidate.getSyncRevision() != engine.getSyncRevision()) saveStateAtomic(candidate);
             engine = candidate;
+            if (!pending.isEmpty()) {
+                clearPendingCapturesLocked();
+            }
             return result;
         }
     }
@@ -102,6 +115,10 @@ public final class PokedexUniversalStore {
         return new File(storageDir, "collection-v1.json");
     }
 
+    private File pendingCapturesFile() {
+        return new File(storageDir, PENDING_CAPTURES_FILENAME);
+    }
+
     private File enabledFile() {
         return new File(storageDir, "enabled.json");
     }
@@ -147,6 +164,27 @@ public final class PokedexUniversalStore {
     }
 
     public synchronized void loadFromDisk() {
+        synchronized (fileLock()) {
+            loadCollectionFromDiskLocked();
+            try {
+                drainPendingCapturesLocked();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    public synchronized int flushPendingCaptures() {
+        synchronized (fileLock()) {
+            loadCollectionFromDiskLocked();
+            try {
+                return drainPendingCapturesLocked();
+            } catch (Exception ignored) {
+                return 0;
+            }
+        }
+    }
+
+    private void loadCollectionFromDiskLocked() {
         File file = collectionFile();
         File bakFile = new File(file.getPath() + ".bak");
         if (!file.isFile() && !bakFile.isFile()) return;
@@ -175,7 +213,133 @@ public final class PokedexUniversalStore {
         }
     }
 
+    private int drainPendingCapturesLocked() throws Exception {
+        List<PokedexUniversalEngine.CaptureRecord> pending = collectPendingCapturesLocked();
+        if (pending.isEmpty()) {
+            return 0;
+        }
+        PokedexUniversalEngine candidate = engine.copy();
+        PokedexUniversalEngine.MergeOutcome outcome = candidate.mergeRecords(pending, ownerProfileId);
+        if (candidate.getSyncRevision() != engine.getSyncRevision()) {
+            saveStateAtomic(candidate);
+            engine = candidate;
+        }
+        clearPendingCapturesLocked();
+        return outcome.addedCount + outcome.replacedWithEarlierCount;
+    }
+
+    private List<PokedexUniversalEngine.CaptureRecord> collectPendingCapturesLocked() {
+        java.util.Map<String, PokedexUniversalEngine.CaptureRecord> merged = new java.util.LinkedHashMap<>();
+        File pendingFile = pendingCapturesFile();
+        File pendingBak = new File(pendingFile.getPath() + ".bak");
+        if (pendingFile.isFile() || pendingBak.isFile()) {
+            try {
+                AtomicFile atomic = new AtomicFile(pendingFile);
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                try (FileInputStream in = atomic.openRead()) {
+                    byte[] chunk = new byte[4096];
+                    int read;
+                    while ((read = in.read(chunk)) >= 0) {
+                        buffer.write(chunk, 0, read);
+                    }
+                }
+                JSONObject root = new JSONObject(new String(buffer.toByteArray(), StandardCharsets.UTF_8));
+                JSONArray arr = root.optJSONArray("records");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject obj = arr.optJSONObject(i);
+                        if (obj == null) continue;
+                        try {
+                            PokedexUniversalEngine.CaptureRecord rec = recordFromJson(obj, ownerProfileId);
+                            if (ownerProfileId.equals(rec.ownerProfileId)) {
+                                putEarlierPending(merged, rec);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        java.util.Map<String, PokedexUniversalEngine.CaptureRecord> mem = memoryPendingMap();
+        for (PokedexUniversalEngine.CaptureRecord rec : mem.values()) {
+            if (rec != null && ownerProfileId.equals(rec.ownerProfileId)) {
+                putEarlierPending(merged, rec);
+            }
+        }
+        if (!merged.isEmpty()) {
+            mem.clear();
+            mem.putAll(merged);
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    private static void putEarlierPending(
+            java.util.Map<String, PokedexUniversalEngine.CaptureRecord> target,
+            PokedexUniversalEngine.CaptureRecord candidate) {
+        String key = candidate.key();
+        PokedexUniversalEngine.CaptureRecord existing = target.get(key);
+        if (existing == null || PokedexUniversalEngine.isEarlier(candidate, existing)) {
+            target.put(key, candidate);
+        }
+    }
+
+    private void enqueuePendingCaptureLocked(PokedexUniversalEngine.CaptureRecord record) {
+        java.util.Map<String, PokedexUniversalEngine.CaptureRecord> merged = new java.util.LinkedHashMap<>();
+        for (PokedexUniversalEngine.CaptureRecord existing : collectPendingCapturesLocked()) {
+            putEarlierPending(merged, existing);
+        }
+        putEarlierPending(merged, record);
+        java.util.Map<String, PokedexUniversalEngine.CaptureRecord> mem = memoryPendingMap();
+        mem.clear();
+        mem.putAll(merged);
+        writePendingCapturesBestEffort(merged);
+    }
+
+    private void clearPendingCapturesLocked() {
+        memoryPendingMap().clear();
+        File file = pendingCapturesFile();
+        File bakFile = new File(file.getPath() + ".bak");
+        boolean deletedPrimary = !file.exists() || file.delete();
+        if (bakFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            bakFile.delete();
+        }
+        if (!deletedPrimary) {
+            writePendingCapturesBestEffort(java.util.Collections.emptyMap());
+        }
+    }
+
+    private void writePendingCapturesBestEffort(java.util.Map<String, PokedexUniversalEngine.CaptureRecord> pendingMap) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (PokedexUniversalEngine.CaptureRecord r : pendingMap.values()) {
+                arr.put(recordToJson(r));
+            }
+            JSONObject root = new JSONObject();
+            root.put("schemaVersion", 1);
+            root.put("extensionId", BrumExtensionContract.POKEDEX_EXTENSION_ID);
+            root.put("ownerProfileId", ownerProfileId);
+            root.put("records", arr);
+            AtomicFile atomic = new AtomicFile(pendingCapturesFile());
+            FileOutputStream out = null;
+            try {
+                out = atomic.startWrite();
+                out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+                atomic.finishWrite(out);
+            } catch (Exception e) {
+                if (out != null) atomic.failWrite(out);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void saveToDisk(PokedexUniversalEngine candidate) throws Exception {
+        saveStateAtomic(candidate);
+    }
+
+    private void saveStateAtomic(PokedexUniversalEngine candidate) throws Exception {
         JSONObject root = toSyncStateJson(candidate);
         AtomicFile atomic = new AtomicFile(collectionFile());
         FileOutputStream out = null;
@@ -267,8 +431,36 @@ public final class PokedexUniversalStore {
             String capturedAt,
             String captureLocation
     ) throws Exception {
-        return transact(candidate -> candidate.recordCapture(
-                nationalDexNumber, isShiny, gameTitle, gameId, systemId, capturedAt, captureLocation, "android-mobile"));
+        synchronized (fileLock()) {
+            loadCollectionFromDiskLocked();
+            List<PokedexUniversalEngine.CaptureRecord> pending = collectPendingCapturesLocked();
+            PokedexUniversalEngine candidate = engine.copy();
+            if (!pending.isEmpty()) {
+                candidate.mergeRecords(pending, ownerProfileId);
+            }
+            PokedexUniversalEngine.RecordOutcome outcome = candidate.recordCapture(
+                    nationalDexNumber, isShiny, gameTitle, gameId, systemId, capturedAt, captureLocation, "android-mobile");
+            if (candidate.getSyncRevision() != engine.getSyncRevision()) {
+                try {
+                    saveStateAtomic(candidate);
+                    engine = candidate;
+                    if (!pending.isEmpty()) {
+                        clearPendingCapturesLocked();
+                    }
+                } catch (Exception writeError) {
+                    if (outcome != null && outcome.recorded && outcome.record != null) {
+                        enqueuePendingCaptureLocked(outcome.record);
+                    }
+                    throw writeError;
+                }
+            } else {
+                engine = candidate;
+                if (!pending.isEmpty()) {
+                    clearPendingCapturesLocked();
+                }
+            }
+            return outcome;
+        }
     }
 
     public synchronized PokedexUniversalEngine.MergeOutcome mergeSyncPayload(JSONObject incoming) throws Exception {

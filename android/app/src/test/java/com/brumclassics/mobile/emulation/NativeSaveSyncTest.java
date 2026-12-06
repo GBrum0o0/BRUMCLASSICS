@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Collections;
 
 public final class NativeSaveSyncTest {
     public static void main(String[] args) throws Exception {
@@ -54,7 +55,8 @@ public final class NativeSaveSyncTest {
 
             boolean failed = false;
             try {
-                NativeSaveSync.installBatterySaveAtomically(inA, "0".repeat(64), target);
+                String zeroHash = String.join("", Collections.nCopies(64, "0"));
+                NativeSaveSync.installBatterySaveAtomically(inA, zeroHash, target);
             } catch (IllegalStateException expected) {
                 failed = true;
             }
@@ -65,7 +67,23 @@ public final class NativeSaveSyncTest {
             if (children != null) for (File child : children) child.delete();
             dir.delete();
         }
+
+        // Bounded backoff helper (30s -> 60s -> 120s -> 300s)
+        assertLongEquals(30_000L, NativeSaveSync.retryBackoffMs(0));
+        assertLongEquals(30_000L, NativeSaveSync.retryBackoffMs(1));
+        assertLongEquals(60_000L, NativeSaveSync.retryBackoffMs(2));
+        assertLongEquals(120_000L, NativeSaveSync.retryBackoffMs(3));
+        assertLongEquals(300_000L, NativeSaveSync.retryBackoffMs(4));
+        assertLongEquals(300_000L, NativeSaveSync.retryBackoffMs(5));
+        assertLongEquals(300_000L, NativeSaveSync.retryBackoffMs(99));
+
         System.out.println("NativeSaveSyncTest: OK");
+    }
+
+    private static void assertLongEquals(long expected, long actual) {
+        if (expected != actual) {
+            throw new AssertionError("Esperado " + expected + ", recebido " + actual);
+        }
     }
 
     private static void assertEquals(String expected, String actual) {
