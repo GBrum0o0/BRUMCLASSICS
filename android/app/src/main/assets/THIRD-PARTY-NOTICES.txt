@@ -129,4 +129,11 @@ Libretro API
 License: MIT
 Source: https://github.com/libretro/libretro-common/blob/master/include/libretro.h
 
+ZXing Core
+Copyright © ZXing authors and contributors.
+Version: 3.5.3
+License: Apache License 2.0
+Source: https://github.com/zxing/zxing
+License text: https://www.apache.org/licenses/LICENSE-2.0
+
 ROMs, BIOS files and commercial game content are not distributed with this application.

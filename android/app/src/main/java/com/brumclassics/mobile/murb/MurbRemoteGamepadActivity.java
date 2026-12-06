@@ -16,8 +16,10 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -27,12 +29,21 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.brumclassics.mobile.extensions.KantoPokedexUiHelper;
+import com.brumclassics.mobile.extensions.PokedexUniversalEngine;
+import com.brumclassics.mobile.extensions.PokedexUniversalStore;
+import com.brumclassics.mobile.ui.QrCodeBitmap;
+
 import java.nio.ByteBuffer;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -173,6 +184,11 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
             TextView p2Button = pillButton("P2 LAN", true, v -> showP2Dialog());
             bar.addView(p2Button, marginStart(dp(6)));
         }
+        TextView pokedexButton = pillButton("Pokédex", false, v -> {
+            canvasView.resetTouchesAndEmit();
+            showPokedexOverlayDialog();
+        });
+        bar.addView(pokedexButton, marginStart(dp(6)));
         bar.addView(scaleToggle, marginStart(dp(6)));
         bar.addView(modeToggle, marginStart(dp(6)));
         bar.addView(reconnect, marginStart(dp(6)));
@@ -351,11 +367,282 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
         String msg = target != null
             ? "No segundo celular, abra Controles → Gamepad MURB para PC e conecte:\n\nIP: " + target.host + "\nPorta: " + target.port + "\nToken: " + target.token + "\n\nLink: " + p2Uri
             : p2Uri;
-        new AlertDialog.Builder(this)
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(Color.rgb(9, 10, 12));
+        container.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+        int qrSize = dp(240);
+        Bitmap qrBitmap = QrCodeBitmap.render(p2Uri, qrSize);
+        if (qrBitmap != null) {
+            FrameLayout whiteSquare = new FrameLayout(this);
+            GradientDrawable whiteBg = new GradientDrawable();
+            whiteBg.setColor(Color.WHITE);
+            whiteBg.setCornerRadius(dp(10));
+            whiteSquare.setBackground(whiteBg);
+            whiteSquare.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+            ImageView qrImage = new ImageView(this);
+            qrImage.setImageBitmap(qrBitmap);
+            qrImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            qrImage.setContentDescription("QR Code Jogador 2");
+            whiteSquare.addView(qrImage, new FrameLayout.LayoutParams(qrSize, qrSize));
+
+            LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(-2, -2);
+            qrLp.gravity = Gravity.CENTER_HORIZONTAL;
+            qrLp.bottomMargin = dp(14);
+            container.addView(whiteSquare, qrLp);
+        }
+
+        TextView fallbackText = new TextView(this);
+        fallbackText.setText(msg);
+        fallbackText.setTextColor(Color.rgb(220, 226, 232));
+        fallbackText.setTextSize(12);
+        fallbackText.setTextIsSelectable(true);
+        container.addView(fallbackText, new LinearLayout.LayoutParams(-1, -2));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.rgb(9, 10, 12));
+        scroll.addView(container);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
             .setTitle("Convidar Jogador 2 (Wi-Fi)")
-            .setMessage(msg)
+            .setView(scroll)
             .setPositiveButton("Fechar", null)
-            .show();
+            .create();
+        dialog.setOnDismissListener(d -> hideSystemUI());
+        dialog.show();
+    }
+
+    private void showPokedexOverlayDialog() {
+        PokedexUniversalStore store = new PokedexUniversalStore(this, "primary");
+        float density = getResources().getDisplayMetrics().density;
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(Color.rgb(9, 10, 12));
+        container.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackground(KantoPokedexUiHelper.kantoRedBody(dp(10), dp(2)));
+        header.setPadding(dp(12), dp(10), dp(12), dp(10));
+        header.addView(KantoPokedexUiHelper.kantoOpticalBlueLens(this, 26, density));
+
+        LinearLayout leds = KantoPokedexUiHelper.kantoStatusLeds(this, 8, density);
+        LinearLayout.LayoutParams ledsLp = new LinearLayout.LayoutParams(-2, -2);
+        ledsLp.leftMargin = dp(10);
+        header.addView(leds, ledsLp);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("POKÉDEX UNIVERSAL");
+        titleView.setTextColor(Color.WHITE);
+        titleView.setTextSize(14);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        titleLp.leftMargin = dp(12);
+        header.addView(titleView, titleLp);
+
+        LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(-1, -2);
+        headerLp.bottomMargin = dp(10);
+        container.addView(header, headerLp);
+
+        if (!store.isExtensionEnabled()) {
+            LinearLayout disabledPanel = new LinearLayout(this);
+            disabledPanel.setOrientation(LinearLayout.VERTICAL);
+            disabledPanel.setBackground(KantoPokedexUiHelper.kantoDarkLcdPanel(dp(10), dp(1)));
+            disabledPanel.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+            TextView disabledTitle = new TextView(this);
+            disabledTitle.setText("Extensão Pokédex desativada");
+            disabledTitle.setTextColor(Color.WHITE);
+            disabledTitle.setTextSize(13);
+            disabledTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            disabledPanel.addView(disabledTitle);
+
+            TextView disabledHint = new TextView(this);
+            disabledHint.setText("Ative a Pokédex Universal nas extensões do BRUMCLASSICS+ para visualizar suas capturas durante o jogo.");
+            disabledHint.setTextColor(Color.rgb(160, 174, 192));
+            disabledHint.setTextSize(12);
+            disabledHint.setPadding(0, dp(6), 0, 0);
+            disabledPanel.addView(disabledHint);
+
+            container.addView(disabledPanel, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            store.loadFromDisk();
+            PokedexUniversalEngine.ProjectedView view = store.projectView("all");
+
+            LinearLayout countersRow = new LinearLayout(this);
+            countersRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams normalLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            normalLp.rightMargin = dp(5);
+            LinearLayout.LayoutParams shinyLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            shinyLp.leftMargin = dp(5);
+
+            countersRow.addView(
+                KantoPokedexUiHelper.kantoCounterBox(
+                    this, "NORMAIS", view.normalDiscovered + "/" + view.pokemonTab.size(), Color.rgb(157, 255, 59), density),
+                normalLp);
+            countersRow.addView(
+                KantoPokedexUiHelper.kantoCounterBox(
+                    this, "✦ SHINIES", String.valueOf(view.shinyDiscovered), KantoPokedexUiHelper.SHINY_GOLD, density),
+                shinyLp);
+            LinearLayout.LayoutParams countersLp = new LinearLayout.LayoutParams(-1, -2);
+            countersLp.bottomMargin = dp(10);
+            container.addView(countersRow, countersLp);
+
+            List<PokedexUniversalEngine.ProjectedEntry> entries = collectRecentDiscoveredEntries(view, 30);
+
+            LinearLayout lcdPanel = new LinearLayout(this);
+            lcdPanel.setOrientation(LinearLayout.VERTICAL);
+            lcdPanel.setBackground(KantoPokedexUiHelper.kantoDarkLcdPanel(dp(10), dp(1)));
+            lcdPanel.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+            if (entries.isEmpty()) {
+                TextView empty = new TextView(this);
+                empty.setText("Nenhum Pokémon descoberto ainda.");
+                empty.setTextColor(Color.rgb(160, 174, 192));
+                empty.setTextSize(12);
+                empty.setPadding(dp(6), dp(10), dp(6), dp(10));
+                lcdPanel.addView(empty);
+            } else {
+                ScrollView listScroll = new ScrollView(this);
+                LinearLayout rowsCol = new LinearLayout(this);
+                rowsCol.setOrientation(LinearLayout.VERTICAL);
+                for (int i = 0; i < entries.size(); i++) {
+                    rowsCol.addView(buildPokedexEntryRow(entries.get(i), i > 0));
+                }
+                listScroll.addView(rowsCol);
+                int listHeight = Math.min(dp(220), Math.max(dp(140), getResources().getDisplayMetrics().heightPixels / 2));
+                lcdPanel.addView(listScroll, new LinearLayout.LayoutParams(-1, listHeight));
+            }
+            container.addView(lcdPanel, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setView(container)
+            .setPositiveButton("Fechar", null)
+            .create();
+        dialog.setOnDismissListener(d -> hideSystemUI());
+        dialog.show();
+    }
+
+    private LinearLayout buildPokedexEntryRow(PokedexUniversalEngine.ProjectedEntry entry, boolean addTopMargin) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+
+        GradientDrawable rowBg = new GradientDrawable();
+        rowBg.setColor(Color.rgb(15, 26, 30));
+        rowBg.setCornerRadius(dp(6));
+        rowBg.setStroke(dp(1), entry.isShiny ? KantoPokedexUiHelper.SHINY_GOLD : Color.rgb(31, 49, 56));
+        row.setBackground(rowBg);
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+        if (addTopMargin) rowLp.topMargin = dp(6);
+        row.setLayoutParams(rowLp);
+
+        int accent = entry.isShiny ? KantoPokedexUiHelper.SHINY_GOLD : Color.rgb(157, 255, 59);
+
+        TextView numView = new TextView(this);
+        numView.setText("#" + entry.formattedNumber);
+        numView.setTextColor(accent);
+        numView.setTextSize(12);
+        numView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(dp(48), -2);
+        row.addView(numView, numLp);
+
+        LinearLayout infoCol = new LinearLayout(this);
+        infoCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView nameView = new TextView(this);
+        nameView.setText(entry.name);
+        nameView.setTextColor(Color.WHITE);
+        nameView.setTextSize(13);
+        nameView.setTypeface(Typeface.DEFAULT_BOLD);
+        infoCol.addView(nameView);
+
+        String game = entry.capture != null && entry.capture.firstCapturedGame != null ? entry.capture.firstCapturedGame : "";
+        String location = entry.capture != null && entry.capture.captureLocation != null ? entry.capture.captureLocation : "";
+        String meta = game.isEmpty() ? location : (location.isEmpty() ? game : game + " · " + location);
+        if (!meta.isEmpty()) {
+            TextView metaView = new TextView(this);
+            metaView.setText(meta);
+            metaView.setTextColor(Color.rgb(148, 163, 184));
+            metaView.setTextSize(10);
+            infoCol.addView(metaView);
+        }
+
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        infoLp.leftMargin = dp(6);
+        row.addView(infoCol, infoLp);
+
+        if (entry.isShiny) {
+            TextView shinyBadge = new TextView(this);
+            shinyBadge.setText("✦");
+            shinyBadge.setTextColor(KantoPokedexUiHelper.SHINY_GOLD);
+            shinyBadge.setTextSize(14);
+            shinyBadge.setTypeface(Typeface.DEFAULT_BOLD);
+            shinyBadge.setPadding(dp(8), 0, dp(2), 0);
+            row.addView(shinyBadge);
+        }
+
+        return row;
+    }
+
+    private static List<PokedexUniversalEngine.ProjectedEntry> collectRecentDiscoveredEntries(
+            PokedexUniversalEngine.ProjectedView view, int limit) {
+        List<PokedexUniversalEngine.ProjectedEntry> discovered = new ArrayList<>();
+        if (view != null) {
+            for (PokedexUniversalEngine.ProjectedEntry entry : view.pokemonTab) {
+                if (entry != null && entry.discovered) {
+                    discovered.add(entry);
+                }
+            }
+            for (PokedexUniversalEngine.ProjectedEntry entry : view.shiniesTab) {
+                if (entry != null && entry.discovered) {
+                    discovered.add(entry);
+                }
+            }
+        }
+        Collections.sort(discovered, (a, b) -> {
+            String tsA = (a.capture != null && a.capture.capturedAt != null) ? a.capture.capturedAt.trim() : "";
+            String tsB = (b.capture != null && b.capture.capturedAt != null) ? b.capture.capturedAt.trim() : "";
+            boolean hasA = !tsA.isEmpty();
+            boolean hasB = !tsB.isEmpty();
+            if (hasA != hasB) {
+                return hasA ? -1 : 1;
+            }
+            if (hasA) {
+                Instant instA = parseInstantOrNull(tsA);
+                Instant instB = parseInstantOrNull(tsB);
+                if (instA != null && instB != null) {
+                    int cmp = instB.compareTo(instA);
+                    if (cmp != 0) return cmp;
+                } else {
+                    int cmp = tsB.compareTo(tsA);
+                    if (cmp != 0) return cmp;
+                }
+            }
+            int dexCmp = Integer.compare(a.nationalDexNumber, b.nationalDexNumber);
+            if (dexCmp != 0) return dexCmp;
+            return Boolean.compare(a.isShiny, b.isShiny);
+        });
+        if (discovered.size() > limit) {
+            return new ArrayList<>(discovered.subList(0, limit));
+        }
+        return discovered;
+    }
+
+    private static Instant parseInstantOrNull(String value) {
+        try {
+            return Instant.parse(value);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private void updateStatusPill() {

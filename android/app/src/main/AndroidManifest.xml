@@ -59,5 +59,11 @@
             android:screenOrientation="sensorLandscape"
             android:exported="false"
             android:theme="@style/AppTheme" />
+        <activity
+            android:name=".ui.QrScannerActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:screenOrientation="unspecified"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
     </application>
 </manifest>
