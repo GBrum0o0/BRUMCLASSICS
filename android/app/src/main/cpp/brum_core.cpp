@@ -1,6 +1,7 @@
 #include "brum_libretro_api.h"
 #include "RetroAchievementsRuntime.hpp"
 #include "PokemonFireRedAdapter.hpp"
+#include "ra_http_dispatch.hpp"
 
 #include <jni.h>
 #include <dlfcn.h>
@@ -26,6 +27,20 @@ static JavaVM *g_jvm = nullptr;
 static std::mutex g_httpMutex;
 static std::atomic<jlong> g_nextHttpId{1};
 static std::unordered_map<jlong, brum::RetroAchievementsCallbacks::HttpDoneFn> g_httpCallbacks;
+
+// Remove before invoking: dispatch failures and a late Java response may race.
+// Only the first completion owns the callback; never call it under g_httpMutex.
+static void completeRaHttpRequest(jlong requestId, int status, const std::string &body) {
+    brum::RetroAchievementsCallbacks::HttpDoneFn done;
+    {
+        std::lock_guard<std::mutex> lock(g_httpMutex);
+        auto it = g_httpCallbacks.find(requestId);
+        if (it == g_httpCallbacks.end()) return;
+        done = std::move(it->second);
+        g_httpCallbacks.erase(it);
+    }
+    if (done) done(status, body);
+}
 
 static JNIEnv *attachCurrentThread(bool &didAttach) {
     didAttach = false;
@@ -498,24 +513,13 @@ public:
             bool didAttach = false;
             JNIEnv *jenv = attachCurrentThread(didAttach);
             if (!jenv) {
-                brum::RetroAchievementsCallbacks::HttpDoneFn cbDone;
-                {
-                    std::lock_guard<std::mutex> lock(g_httpMutex);
-                    auto it = g_httpCallbacks.find(reqId);
-                    if (it != g_httpCallbacks.end()) { cbDone = std::move(it->second); g_httpCallbacks.erase(it); }
-                }
-                if (cbDone) cbDone(-2, "");
+                completeRaHttpRequest(reqId, -2, "");
                 return;
             }
-            jstring jUrl = jenv->NewStringUTF(url.c_str());
-            jstring jPost = jenv->NewStringUTF(postData.c_str());
-            jstring jType = jenv->NewStringUTF(contentType.c_str());
-            jenv->CallVoidMethod(targetRef, httpMid, reqId, jUrl, jPost, jType);
-            jenv->DeleteLocalRef(jUrl);
-            jenv->DeleteLocalRef(jPost);
-            jenv->DeleteLocalRef(jType);
-            if (jenv->ExceptionCheck()) jenv->ExceptionClear();
+            const bool dispatched = brum::android::dispatchRaHttpRequest(jenv, targetRef, httpMid,
+                reqId, url, postData, contentType);
             if (didAttach && g_jvm) g_jvm->DetachCurrentThread();
+            if (!dispatched) completeRaHttpRequest(reqId, -2, "");
         };
         cb.getCoreMemory = [this](uint32_t id, void **data, size_t *size) {
             if (!gameLoaded || !core.getMemoryData || !core.getMemorySize) {
@@ -1041,15 +1045,7 @@ Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeConfigureRetroAchiev
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_brumclassics_mobile_emulation_BrumCoreBridge_nativeCompleteHttp(JNIEnv *env, jclass, jlong requestId, jint httpStatus, jstring responseBody) {
-    brum::RetroAchievementsCallbacks::HttpDoneFn done;
-    {
-        std::lock_guard<std::mutex> lock(g_httpMutex);
-        auto it = g_httpCallbacks.find(requestId);
-        if (it == g_httpCallbacks.end()) return;
-        done = std::move(it->second);
-        g_httpCallbacks.erase(it);
-    }
-    if (done) done(static_cast<int>(httpStatus), jstringValue(env, responseBody));
+    completeRaHttpRequest(requestId, static_cast<int>(httpStatus), jstringValue(env, responseBody));
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
