@@ -49,7 +49,7 @@ class Base {
  final View root = new View();
  ConfigurationLayout configurationLayout = new ConfigurationLayout();
  final Live emulatorView = new Live(), canvasView = new Live(), achievementOverlay = new Live();
- final Live dpadView = new Live(), analogView = new Live(), client = new Live();
+ final Live dpadView = new Live(), analogView = new Live(), rightAnalogView = new Live(), client = new Live();
  final Object pairing = new Object();
  int recreations;
  View findViewById(int id) { return root; }
@@ -74,7 +74,7 @@ public class ConfigurationLifecycleProbe {
     throw new AssertionError("configuration restarted runtime or websocket");
    if (activity.pairing != pairing || activity.emulatorView != runtime || activity.client != connection)
     throw new AssertionError("session identity replaced");
-   if (activity instanceof IntegratedHandler && (runtime.refresh != 50 || activity.dpadView.refresh != 50 || activity.analogView.refresh != 50))
+   if (activity instanceof IntegratedHandler && (runtime.refresh != 50 || activity.dpadView.refresh != 50 || activity.analogView.refresh != 50 || activity.rightAnalogView.refresh != 50))
     throw new AssertionError("integrated input geometry not released");
    if (activity instanceof RemoteHandler && activity.canvasView.refresh != 50) throw new AssertionError("remote zones not rebuilt");
   }
