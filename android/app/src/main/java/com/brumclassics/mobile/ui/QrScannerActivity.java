@@ -109,6 +109,7 @@ public final class QrScannerActivity extends Activity {
     private boolean continuousAfSupported;
     private volatile boolean torchEnabled;
     private volatile boolean cameraOpening;
+    private boolean paused;
 
     private boolean permissionRequestedOnce;
     private final AtomicBoolean resultDelivered = new AtomicBoolean(false);
@@ -320,6 +321,7 @@ public final class QrScannerActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        synchronized (cameraLock) { paused = false; }
         hideSystemUI();
         startBackgroundThread();
 
@@ -348,6 +350,7 @@ public final class QrScannerActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        synchronized (cameraLock) { paused = true; }
         closeCamera();
         stopBackgroundThread();
         super.onPause();
@@ -458,7 +461,7 @@ public final class QrScannerActivity extends Activity {
         }
         Handler handler;
         synchronized (cameraLock) {
-            if (cameraDevice != null || cameraOpening) return;
+            if (paused || cameraDevice != null || cameraOpening) return;
             handler = cameraHandler;
             if (handler == null) return;
             cameraOpening = true;
@@ -491,7 +494,7 @@ public final class QrScannerActivity extends Activity {
                 @Override public void onOpened(CameraDevice device) {
                     synchronized (cameraLock) {
                         cameraOpening = false;
-                        if (isFinishing() || isDestroyed() || cameraHandler == null) {
+                        if (paused || isFinishing() || isDestroyed() || cameraHandler == null) {
                             device.close();
                             return;
                         }
@@ -614,7 +617,7 @@ public final class QrScannerActivity extends Activity {
         synchronized (cameraLock) {
             device = cameraDevice;
             handler = cameraHandler;
-            if (device == null || handler == null) return;
+            if (paused || device == null || handler == null) return;
 
             texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
             if (previewSurface != null) {
