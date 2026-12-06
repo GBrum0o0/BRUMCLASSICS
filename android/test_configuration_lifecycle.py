@@ -1,13 +1,32 @@
 """Execute Activity callback bodies with platform-boundary doubles, never a device claim."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent
-JAVA = Path(os.environ.get("BRUM_JAVA_HOME", "C:/Program Files/Android/Android Studio/jbr")) / "bin"
+_JAVA_HOME = os.environ.get("BRUM_JAVA_HOME") or os.environ.get("JAVA_HOME")
+if _JAVA_HOME:
+    JAVA = Path(_JAVA_HOME) / "bin"
+elif os.name == "nt":
+    JAVA = Path("C:/Program Files/Android/Android Studio/jbr/bin")
+else:
+    JAVA = None
 BASE = ROOT / "app/src/main/java/com/brumclassics/mobile"
+
+
+def _java_tool(name):
+    suffix = ".exe" if os.name == "nt" else ""
+    if JAVA is not None:
+        candidate = JAVA / f"{name}{suffix}"
+        if candidate.exists():
+            return str(candidate)
+    resolved = shutil.which(name)
+    if resolved:
+        return resolved
+    return str((JAVA or Path()) / f"{name}{suffix}")
 
 
 def callback(path):
@@ -88,9 +107,9 @@ public class ConfigurationLifecycleProbe {
             directory = Path(tmp)
             path = directory / "ConfigurationLifecycleProbe.java"
             path.write_text(source, encoding="utf-8")
-            result = subprocess.run([str(JAVA / "javac.exe"), "-Xlint:all", "-Werror", "-d", str(directory), str(path)], text=True, capture_output=True)
+            result = subprocess.run([_java_tool("javac"), "-Xlint:all", "-Werror", "-d", str(directory), str(path)], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            result = subprocess.run([str(JAVA / "java.exe"), "-cp", str(directory), "ConfigurationLifecycleProbe"], text=True, capture_output=True)
+            result = subprocess.run([_java_tool("java"), "-cp", str(directory), "ConfigurationLifecycleProbe"], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             print(result.stdout, end="")
 

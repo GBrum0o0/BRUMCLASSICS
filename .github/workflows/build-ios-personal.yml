@@ -44,6 +44,21 @@ jobs:
           "$RUNNER_TEMP/brum-core-tests"
           clang++ -std=c++17 -Wall -Wextra -Werror shared/brum-core/PokemonFireRedAdapter.cpp shared/brum-core/PokemonPlatinumAdapter.cpp shared/brum-core/pokedex_tests.cpp -o "$RUNNER_TEMP/brum-pokedex-tests"
           "$RUNNER_TEMP/brum-pokedex-tests"
+          clang++ -std=c++17 -Wall -Wextra -Werror \
+            -Ishared/brum-core \
+            shared/brum-core/PokemonFireRedAdapter.cpp \
+            shared/brum-core/PokedexCaptureSession.cpp \
+            shared/brum-core/PokemonGen1Adapter.cpp \
+            shared/brum-core/PokemonGen2Adapter.cpp \
+            shared/brum-core/PokemonGen3Adapter.cpp \
+            shared/brum-core/PokemonGen4Adapter.cpp \
+            shared/brum-core/PokemonGen5Adapter.cpp \
+            shared/brum-core/PokemonGen67Adapter.cpp \
+            shared/brum-core/pokedex_native_tests.cpp \
+            -o "$RUNNER_TEMP/brum-pokedex-native-tests"
+          "$RUNNER_TEMP/brum-pokedex-native-tests"
+          clang++ -std=c++17 -Wall -Wextra -Werror -Ishared/brum-core shared/brum-core/pokedex_layout_tests.cpp -o "$RUNNER_TEMP/brum-pokedex-layout-tests"
+          "$RUNNER_TEMP/brum-pokedex-layout-tests"
           mkdir -p "$RUNNER_TEMP/ra_obj"
           RC_SRCS=(
             third_party/rcheevos/src/rc_client.c third_party/rcheevos/src/rc_compat.c

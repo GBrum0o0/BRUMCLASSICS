@@ -1,4 +1,5 @@
 #include "brum_libretro_api.h"
+#include "CoreOptionReconciler.hpp"
 #include "RetroAchievementsRuntime.hpp"
 #include "PokedexCaptureSession.hpp"
 #include "ra_http_dispatch.hpp"
@@ -588,7 +589,7 @@ public:
             variables["dolphin_renderer"] = "Hardware";
             variables["dolphin_dsp_hle"] = "enabled";
             variables["dolphin_dsp_jit"] = "enabled";
-            variables["dolphin_efb_scale"] = "1x (640x528)";
+            variables["dolphin_efb_scale"] = "1";
             // Beetle PSX / Beetle Saturn / Stella 2014 / BlastEm / MAME 2016
             variables["beetle_psx_renderer"] = "software";
             variables["beetle_psx_cpu_dynarec"] = "execute";
@@ -1364,6 +1365,59 @@ private:
         file.seekg(0, std::ios::beg); file.read(reinterpret_cast<char *>(memory), static_cast<std::streamsize>(size));
     }
 
+    static bool isLoggedGraphicsOptionKey(const char *key) {
+        if (!key) return false;
+        return std::strcmp(key, "dolphin_efb_scale") == 0 ||
+               std::strcmp(key, "dolphin_efb_scaled_copy") == 0 ||
+               std::strcmp(key, "dolphin_disable_copy_filter") == 0 ||
+               std::strcmp(key, "citra_resolution_factor") == 0 ||
+               std::strcmp(key, "citra2018_resolution_factor") == 0 ||
+               std::strcmp(key, "ppsspp_internal_resolution") == 0;
+    }
+
+    template <typename OptionDef>
+    static std::vector<brum::core::OptionChoice> collectCoreOptionChoices(const OptionDef &def) {
+        std::vector<brum::core::OptionChoice> choices;
+        for (size_t i = 0; i < 128 && def.values[i].value; ++i) {
+            choices.push_back(brum::core::OptionChoice{
+                def.values[i].value,
+                def.values[i].label ? def.values[i].label : ""
+            });
+        }
+        return choices;
+    }
+
+    void registerOrReconcileCoreOption(const char *key,
+                                       const char *defaultValue,
+                                       const std::vector<brum::core::OptionChoice> &choices) {
+        if (!key || !*key) return;
+        auto it = variables.find(key);
+        if (it != variables.end()) {
+            const std::string requested = it->second;
+            const auto res = brum::core::reconcileCoreOptionValue(key, requested, choices);
+            if (res.changed) {
+                it->second = res.applied;
+            }
+            if (res.changed || isLoggedGraphicsOptionKey(key)) {
+                __android_log_print(
+                    ANDROID_LOG_INFO,
+                    "BrumCore",
+                    "core option %s: requested='%s' applied='%s' matched=%s changed=%s",
+                    key,
+                    requested.c_str(),
+                    res.applied.c_str(),
+                    res.matchedCatalog ? "true" : "false",
+                    res.changed ? "true" : "false");
+            }
+            return;
+        }
+        if (defaultValue) {
+            variables[key] = defaultValue;
+        } else if (!choices.empty()) {
+            variables[key] = choices[0].value;
+        }
+    }
+
     static bool environment(unsigned command, void *data) {
         CoreSession *session = activeSession; if (!session) return false;
         switch (command) {
@@ -1379,10 +1433,9 @@ private:
             case BRUM_RETRO_ENVIRONMENT_SET_VARIABLES: {
                 auto *variable = static_cast<brum_retro_variable *>(data);
                 while (variable && variable->key) {
-                    std::string definition = variable->value ? variable->value : ""; size_t separator = definition.find("; ");
-                    std::string choices = separator == std::string::npos ? definition : definition.substr(separator + 2);
-                    size_t pipe = choices.find('|');
-                    if (session->variables.find(variable->key) == session->variables.end()) session->variables[variable->key] = choices.substr(0, pipe);
+                    const std::string definition = variable->value ? variable->value : "";
+                    const auto choices = brum::core::parseLegacyChoices(definition);
+                    session->registerOrReconcileCoreOption(variable->key, nullptr, choices);
                     variable++;
                 }
                 return true;
@@ -1461,10 +1514,8 @@ private:
                 }
                 if (defs) {
                     for (const auto *def = defs; def->key; ++def) {
-                        if (session->variables.find(def->key) == session->variables.end()) {
-                            const char *val = def->default_value ? def->default_value : def->values[0].value;
-                            if (val) session->variables[def->key] = val;
-                        }
+                        session->registerOrReconcileCoreOption(
+                            def->key, def->default_value, collectCoreOptionChoices(*def));
                     }
                 }
                 return true;
@@ -1481,10 +1532,8 @@ private:
                 }
                 if (opts && opts->definitions) {
                     for (const auto *def = opts->definitions; def->key; ++def) {
-                        if (session->variables.find(def->key) == session->variables.end()) {
-                            const char *val = def->default_value ? def->default_value : def->values[0].value;
-                            if (val) session->variables[def->key] = val;
-                        }
+                        session->registerOrReconcileCoreOption(
+                            def->key, def->default_value, collectCoreOptionChoices(*def));
                     }
                 }
                 return true;

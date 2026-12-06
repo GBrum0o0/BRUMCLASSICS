@@ -418,7 +418,9 @@ public final class GraphicsResolutionRules {
                 break;
             case "gamecube":
             case "wii":
-                vars.put("dolphin_efb_scale", m + "x (" + (640 * m) + "x" + (528 * m) + ")");
+                vars.put("dolphin_efb_scale", String.valueOf(m));
+                vars.put("dolphin_efb_scaled_copy", m > 1 ? "enabled" : "disabled");
+                vars.put("dolphin_disable_copy_filter", m > 1 ? "enabled" : "disabled");
                 break;
             default:
                 break;

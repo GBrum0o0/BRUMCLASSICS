@@ -77,17 +77,90 @@ public final class GraphicsResolutionPackTest {
         // 3DS Azahar citra_resolution_factor bug fix ("1", "2") while preserving citra2018_resolution_factor ("1x Native", "2x Native")
         GraphicsResolutionRules.Settings original = new GraphicsResolutionRules.Settings();
         original.profile = GraphicsResolutionRules.PROFILE_ORIGINAL;
-        GraphicsResolutionRules.ResolvedConfig n3dsOrig = GraphicsResolutionRules.resolve(original, "3ds", GraphicsResolutionRules.TIER_HIGH);
-        if (!"1".equals(n3dsOrig.coreVariables.get("citra_resolution_factor"))
-                || !"1x Native".equals(n3dsOrig.coreVariables.get("citra2018_resolution_factor"))
-                || !GraphicsResolutionRules.FILTER_NONE.equals(n3dsOrig.videoFilterMode)) {
-            throw new AssertionError("Original 3DS deve usar citra_resolution_factor=1 e citra2018_resolution_factor=1x Native sem filtros");
+        for (String sys3ds : new String[] { "3ds", "n3ds" }) {
+            GraphicsResolutionRules.ResolvedConfig n3dsOrig = GraphicsResolutionRules.resolve(original, sys3ds, GraphicsResolutionRules.TIER_HIGH);
+            if (!"3ds".equals(n3dsOrig.systemId)
+                    || n3dsOrig.internalMultiplier != 1
+                    || !"1".equals(n3dsOrig.coreVariables.get("citra_resolution_factor"))
+                    || !"1x Native".equals(n3dsOrig.coreVariables.get("citra2018_resolution_factor"))
+                    || !GraphicsResolutionRules.FILTER_NONE.equals(n3dsOrig.videoFilterMode)) {
+                throw new AssertionError("Original 3DS (" + sys3ds + ") deve usar citra_resolution_factor=1 e citra2018_resolution_factor=1x Native sem filtros");
+            }
+            GraphicsResolutionRules.ResolvedConfig n3dsAutoHigh = GraphicsResolutionRules.resolve(autoSettings, sys3ds, GraphicsResolutionRules.TIER_HIGH);
+            if (!"3ds".equals(n3dsAutoHigh.systemId)
+                    || n3dsAutoHigh.internalMultiplier != 2
+                    || !"2".equals(n3dsAutoHigh.coreVariables.get("citra_resolution_factor"))
+                    || !"2x Native".equals(n3dsAutoHigh.coreVariables.get("citra2018_resolution_factor"))) {
+                throw new AssertionError("Automatic 3DS (" + sys3ds + ") em tier alto deve emitir citra_resolution_factor=2 e citra2018_resolution_factor=2x Native");
+            }
+            GraphicsResolutionRules.ResolvedConfig n3dsEnhanced = GraphicsResolutionRules.resolve(enhanced, sys3ds, GraphicsResolutionRules.TIER_HIGH);
+            if (!"3ds".equals(n3dsEnhanced.systemId)
+                    || n3dsEnhanced.internalMultiplier != 2
+                    || !"2".equals(n3dsEnhanced.coreVariables.get("citra_resolution_factor"))
+                    || !"2x Native".equals(n3dsEnhanced.coreVariables.get("citra2018_resolution_factor"))) {
+                throw new AssertionError("3DS (" + sys3ds + ") 2x deve emitir citra_resolution_factor=2 e citra2018_resolution_factor=2x Native");
+            }
+            GraphicsResolutionRules.Settings custom3ds = new GraphicsResolutionRules.Settings();
+            custom3ds.profile = GraphicsResolutionRules.PROFILE_CUSTOM;
+            custom3ds.globalMultiplier = 3;
+            GraphicsResolutionRules.ResolvedConfig n3dsCustom = GraphicsResolutionRules.resolve(custom3ds, sys3ds, GraphicsResolutionRules.TIER_HIGH);
+            if (!"3ds".equals(n3dsCustom.systemId)
+                    || n3dsCustom.internalMultiplier != 3
+                    || !"3".equals(n3dsCustom.coreVariables.get("citra_resolution_factor"))
+                    || !"3x Native".equals(n3dsCustom.coreVariables.get("citra2018_resolution_factor"))) {
+                throw new AssertionError("3DS (" + sys3ds + ") custom 3x deve emitir citra_resolution_factor=3 e citra2018_resolution_factor=3x Native");
+            }
         }
-        GraphicsResolutionRules.ResolvedConfig n3dsEnhanced = GraphicsResolutionRules.resolve(enhanced, "3ds", GraphicsResolutionRules.TIER_HIGH);
-        if (n3dsEnhanced.internalMultiplier != 2
-                || !"2".equals(n3dsEnhanced.coreVariables.get("citra_resolution_factor"))
-                || !"2x Native".equals(n3dsEnhanced.coreVariables.get("citra2018_resolution_factor"))) {
-            throw new AssertionError("3DS 2x deve emitir citra_resolution_factor=2 e citra2018_resolution_factor=2x Native");
+
+        // Dolphin (GameCube / gc / Wii) numeric efb scale + scaled copy + copy filter parity
+        for (String dolphinSys : new String[] { "gamecube", "gc", "wii" }) {
+            String expectedCanonical = "wii".equals(dolphinSys) ? "wii" : "gamecube";
+            GraphicsResolutionRules.ResolvedConfig dolphinOrig = GraphicsResolutionRules.resolve(original, dolphinSys, GraphicsResolutionRules.TIER_HIGH);
+            if (!expectedCanonical.equals(dolphinOrig.systemId)
+                    || dolphinOrig.internalMultiplier != 1
+                    || !"1".equals(dolphinOrig.coreVariables.get("dolphin_efb_scale"))
+                    || !"disabled".equals(dolphinOrig.coreVariables.get("dolphin_efb_scaled_copy"))
+                    || !"disabled".equals(dolphinOrig.coreVariables.get("dolphin_disable_copy_filter"))) {
+                throw new AssertionError("Dolphin (" + dolphinSys + ") original deve emitir escala 1 e copy flags disabled");
+            }
+            GraphicsResolutionRules.ResolvedConfig dolphinAutoLow = GraphicsResolutionRules.resolve(autoSettings, dolphinSys, GraphicsResolutionRules.TIER_LOW);
+            if (dolphinAutoLow.internalMultiplier != 1
+                    || !"1".equals(dolphinAutoLow.coreVariables.get("dolphin_efb_scale"))
+                    || !"disabled".equals(dolphinAutoLow.coreVariables.get("dolphin_efb_scaled_copy"))
+                    || !"disabled".equals(dolphinAutoLow.coreVariables.get("dolphin_disable_copy_filter"))) {
+                throw new AssertionError("Dolphin (" + dolphinSys + ") automatic tier baixo deve manter 1x e disabled");
+            }
+            GraphicsResolutionRules.ResolvedConfig dolphinAutoMed = GraphicsResolutionRules.resolve(autoSettings, dolphinSys, GraphicsResolutionRules.TIER_MEDIUM);
+            if (dolphinAutoMed.internalMultiplier != 1
+                    || !"1".equals(dolphinAutoMed.coreVariables.get("dolphin_efb_scale"))
+                    || !"disabled".equals(dolphinAutoMed.coreVariables.get("dolphin_efb_scaled_copy"))
+                    || !"disabled".equals(dolphinAutoMed.coreVariables.get("dolphin_disable_copy_filter"))) {
+                throw new AssertionError("Dolphin (" + dolphinSys + ") automatic tier medio (heavy=true) deve manter 1x e disabled");
+            }
+            GraphicsResolutionRules.ResolvedConfig dolphinAutoHigh = GraphicsResolutionRules.resolve(autoSettings, dolphinSys, GraphicsResolutionRules.TIER_HIGH);
+            if (dolphinAutoHigh.internalMultiplier != 2
+                    || !"2".equals(dolphinAutoHigh.coreVariables.get("dolphin_efb_scale"))
+                    || !"enabled".equals(dolphinAutoHigh.coreVariables.get("dolphin_efb_scaled_copy"))
+                    || !"enabled".equals(dolphinAutoHigh.coreVariables.get("dolphin_disable_copy_filter"))) {
+                throw new AssertionError("Dolphin (" + dolphinSys + ") automatic tier alto deve emitir escala 2 e copy flags enabled");
+            }
+            GraphicsResolutionRules.ResolvedConfig dolphinEnh = GraphicsResolutionRules.resolve(enhanced, dolphinSys, GraphicsResolutionRules.TIER_HIGH);
+            if (dolphinEnh.internalMultiplier != 2
+                    || !"2".equals(dolphinEnh.coreVariables.get("dolphin_efb_scale"))
+                    || !"enabled".equals(dolphinEnh.coreVariables.get("dolphin_efb_scaled_copy"))
+                    || !"enabled".equals(dolphinEnh.coreVariables.get("dolphin_disable_copy_filter"))) {
+                throw new AssertionError("Dolphin (" + dolphinSys + ") enhanced deve emitir escala 2 e copy flags enabled");
+            }
+            GraphicsResolutionRules.Settings customDolphin = new GraphicsResolutionRules.Settings();
+            customDolphin.profile = GraphicsResolutionRules.PROFILE_CUSTOM;
+            customDolphin.globalMultiplier = 3;
+            GraphicsResolutionRules.ResolvedConfig dolphinCustom3 = GraphicsResolutionRules.resolve(customDolphin, dolphinSys, GraphicsResolutionRules.TIER_HIGH);
+            if (dolphinCustom3.internalMultiplier != 3
+                    || !"3".equals(dolphinCustom3.coreVariables.get("dolphin_efb_scale"))
+                    || !"enabled".equals(dolphinCustom3.coreVariables.get("dolphin_efb_scaled_copy"))
+                    || !"enabled".equals(dolphinCustom3.coreVariables.get("dolphin_disable_copy_filter"))) {
+                throw new AssertionError("Dolphin (" + dolphinSys + ") custom 3x deve emitir escala 3 e copy flags enabled");
+            }
         }
 
         // Original profile disables PSP texture replacement & anti-ghosting even if a pack exists

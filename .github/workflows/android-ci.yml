@@ -557,6 +557,24 @@ jobs:
           done
           clang++ -std=c++17 -Wall -Wextra -Werror shared/brum-core/PokemonFireRedAdapter.cpp shared/brum-core/PokemonPlatinumAdapter.cpp shared/brum-core/pokedex_tests.cpp -o "$RUNNER_TEMP/brum-pokedex-tests"
           "$RUNNER_TEMP/brum-pokedex-tests"
+          clang++ -std=c++17 -Wall -Wextra -Werror \
+            -Ishared/brum-core \
+            shared/brum-core/PokemonFireRedAdapter.cpp \
+            shared/brum-core/PokedexCaptureSession.cpp \
+            shared/brum-core/PokemonGen1Adapter.cpp \
+            shared/brum-core/PokemonGen2Adapter.cpp \
+            shared/brum-core/PokemonGen3Adapter.cpp \
+            shared/brum-core/PokemonGen4Adapter.cpp \
+            shared/brum-core/PokemonGen5Adapter.cpp \
+            shared/brum-core/PokemonGen67Adapter.cpp \
+            shared/brum-core/pokedex_native_tests.cpp \
+            -o "$RUNNER_TEMP/brum-pokedex-native-tests"
+          "$RUNNER_TEMP/brum-pokedex-native-tests"
+          clang++ -std=c++17 -Wall -Wextra -Werror -Ishared/brum-core shared/brum-core/pokedex_layout_tests.cpp -o "$RUNNER_TEMP/brum-pokedex-layout-tests"
+          "$RUNNER_TEMP/brum-pokedex-layout-tests"
+          clang++ -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp android/app/src/test/cpp/core_option_reconciler_tests.cpp -o "$RUNNER_TEMP/brum-core-option-reconciler-tests"
+          "$RUNNER_TEMP/brum-core-option-reconciler-tests"
+          python3 -m unittest -v android/test_configuration_lifecycle.py
       - name: Store Android build
         uses: actions/upload-artifact@v4
         with:
