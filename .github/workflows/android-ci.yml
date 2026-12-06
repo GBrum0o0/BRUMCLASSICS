@@ -477,6 +477,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/brum-tests"
           javac -encoding UTF-8 -d "$RUNNER_TEMP/brum-tests" \
             android/app/src/main/java/com/brumclassics/mobile/GamingModeRules.java \
+            android/app/src/main/java/com/brumclassics/mobile/GamingModeCatalog.java \
+            android/app/src/main/java/com/brumclassics/mobile/MobileUiRules.java \
             android/app/src/main/java/com/brumclassics/mobile/model/Game.java \
             android/app/src/main/java/com/brumclassics/mobile/model/PerformanceLiveState.java \
             android/app/src/main/java/com/brumclassics/mobile/data/HomeLibrary.java \
@@ -499,11 +501,14 @@ jobs:
             android/app/src/main/java/com/brumclassics/mobile/emulation/RetroAchievementsConsole.java \
             android/app/src/main/java/com/brumclassics/mobile/sync/MobileSyncState.java \
             android/app/src/main/java/com/brumclassics/mobile/murb/MurbRemoteProtocol.java \
+            android/app/src/main/java/com/brumclassics/mobile/murb/MurbTokenMigrationRules.java \
             android/app/src/main/java/com/brumclassics/mobile/extensions/BrumExtensionContract.java \
             android/app/src/main/java/com/brumclassics/mobile/extensions/KantoPokedexPresenter.java \
             android/app/src/main/java/com/brumclassics/mobile/extensions/PokedexSpeciesCatalogData.java \
             android/app/src/main/java/com/brumclassics/mobile/extensions/PokedexUniversalEngine.java \
             android/app/src/test/java/com/brumclassics/mobile/GamingModeRulesTest.java \
+            android/app/src/test/java/com/brumclassics/mobile/GamingModeCatalogTest.java \
+            android/app/src/test/java/com/brumclassics/mobile/MobileUiRulesTest.java \
             android/app/src/test/java/com/brumclassics/mobile/data/HomeLibraryTest.java \
             android/app/src/test/java/com/brumclassics/mobile/data/BCardLibraryTest.java \
             android/app/src/test/java/com/brumclassics/mobile/model/PerformanceLiveStateTest.java \
@@ -521,10 +526,13 @@ jobs:
             android/app/src/test/java/com/brumclassics/mobile/emulation/RetroAchievementsConsoleTest.java \
             android/app/src/test/java/com/brumclassics/mobile/sync/MobileSyncStateTest.java \
             android/app/src/test/java/com/brumclassics/mobile/murb/MurbRemoteProtocolTest.java \
+            android/app/src/test/java/com/brumclassics/mobile/murb/MurbTokenMigrationRulesTest.java \
             android/app/src/test/java/com/brumclassics/mobile/extensions/KantoPokedexPresenterTest.java \
             android/app/src/test/java/com/brumclassics/mobile/extensions/PokedexUniversalEngineTest.java
           for test in \
             com.brumclassics.mobile.GamingModeRulesTest \
+            com.brumclassics.mobile.GamingModeCatalogTest \
+            com.brumclassics.mobile.MobileUiRulesTest \
             com.brumclassics.mobile.data.HomeLibraryTest \
             com.brumclassics.mobile.data.BCardLibraryTest \
             com.brumclassics.mobile.model.PerformanceLiveStateTest \
@@ -542,6 +550,7 @@ jobs:
             com.brumclassics.mobile.emulation.RetroAchievementsConsoleTest \
             com.brumclassics.mobile.sync.MobileSyncStateTest \
             com.brumclassics.mobile.murb.MurbRemoteProtocolTest \
+            com.brumclassics.mobile.murb.MurbTokenMigrationRulesTest \
             com.brumclassics.mobile.extensions.KantoPokedexPresenterTest \
             com.brumclassics.mobile.extensions.PokedexUniversalEngineTest; do
             java -cp "$RUNNER_TEMP/brum-tests" "$test"
