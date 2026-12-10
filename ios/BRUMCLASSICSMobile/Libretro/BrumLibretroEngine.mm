@@ -44,7 +44,7 @@ static const void *BrumHardwareFrameBuffer = (const void *)(intptr_t)-1;
 static NSString *BrumMobileUserAgent(void) {
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     if (![version isKindOfClass:NSString.class] || !version.length) {
-        version = @"0.46.0";
+        version = @"0.47.0";
     }
     return [NSString stringWithFormat:@"BRUMCLASSICSMobile/%@", version];
 }
@@ -3464,7 +3464,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 
     NSString *userAgent = BrumMobileUserAgent();
     brum::RetroAchievementsCallbacks cb;
-    cb.userAgent = userAgent.UTF8String ?: "BRUMCLASSICSMobile/0.46.0";
+    cb.userAgent = userAgent.UTF8String ?: "BRUMCLASSICSMobile/0.47.0";
     cb.httpPost = [userAgent](const std::string &urlStr,
                               const std::string &postData,
                               const std::string &contentType,

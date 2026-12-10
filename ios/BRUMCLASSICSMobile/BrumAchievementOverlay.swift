@@ -4,7 +4,7 @@ import UIKit
 enum BrumOverlayClientMetadata {
     static var userAgent: String {
         let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
-            .flatMap { $0.isEmpty ? nil : $0 } ?? "0.46.0"
+            .flatMap { $0.isEmpty ? nil : $0 } ?? "0.47.0"
         return "BRUMCLASSICSMobile/\(version)"
     }
 }

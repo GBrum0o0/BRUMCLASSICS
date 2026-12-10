@@ -607,10 +607,12 @@ jobs:
             gh release create "$TAG" "$APK_OUT" SHA256SUMS.txt \
               --target "$GITHUB_SHA" \
               --title "BRUMCLASSICS+ Android ${VERSION}" \
+              --latest=false \
               --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" "$APK_OUT" SHA256SUMS.txt \
               --target "$GITHUB_SHA" \
               --title "BRUMCLASSICS+ Android ${VERSION}" \
+              --latest=false \
               --notes "Atualização BRUMCLASSICS+ Android ${VERSION}."
           fi
