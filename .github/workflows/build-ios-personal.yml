@@ -87,7 +87,8 @@ jobs:
             -Ithird_party/rcheevos/include -Ithird_party/rcheevos/src -Ishared/brum-core -Ishared/brum-core/libretro_shim \
             shared/brum-core/RetroAchievementsRuntime.cpp shared/brum-core/ra_tests.cpp "$RUNNER_TEMP/ra_obj/"*.o \
             -o "$RUNNER_TEMP/brum-ra-tests"
-          "$RUNNER_TEMP/brum-ra-tests"
+          mkdir -p "$RUNNER_TEMP/brum-ra-test-output"
+          BRUM_RA_TEST_OUTPUT_DIR="$RUNNER_TEMP/brum-ra-test-output" "$RUNNER_TEMP/brum-ra-tests"
 
       - name: Validar projeto e testes do pacote
         working-directory: ios
