@@ -161,8 +161,11 @@ if (fs.readFileSync(path.join(root, '..', '.github', 'workflows', 'build-ios-per
 const updateManifest = JSON.parse(fs.readFileSync(path.join(root, 'ios-update.json'), 'utf8'));
 const publishedUpdateManifest = JSON.parse(fs.readFileSync(path.join(root, '..', 'ios-update.json'), 'utf8'));
 const workflow = fs.readFileSync(path.join(root, '..', '.github', 'workflows', 'build-ios-personal.yml'), 'utf8');
+const coreReuseCondition = '        if: ${{ !inputs.reuse_published_cores }}';
+const coreStepHasUnsupportedCondition = (step) => step.split(/\r?\n/).some((line) => line.trimStart().startsWith('if:') && line !== coreReuseCondition);
+if (workflow.includes(coreReuseCondition) && (!workflow.includes('if: inputs.reuse_published_cores') || !workflow.includes('python3 reuse_published_cores.py') || !fs.existsSync(path.join(root, 'reuse_published_cores.py')))) throw new Error('Reutilização de dependências exige restauração verificada.');
 const pspStep = workflow.match(/      - name: Compilar núcleo integrado PPSSPP sem JIT[\s\S]*?(?=\n      - name:)/)?.[0];
-if (!pspStep || !pspStep.includes('bash build-heavy-experimental.sh ppsspp "$APP"') || pspStep.includes('if:')) throw new Error('PPSSPP precisa ser compilado no pacote normal.');
+if (!pspStep || !pspStep.includes('bash build-heavy-experimental.sh ppsspp "$APP"') || coreStepHasUnsupportedCondition(pspStep)) throw new Error('PPSSPP precisa estar disponível no pacote normal.');
 const promotedSteps = [
   ['Compilar núcleo integrado Mupen64Plus-Next sem JIT', ['12edd2c74a517ff86dfa8cfc71ad75e4c10486d5', 'mupen64plus_next_libretro_ios.dylib', 'Mupen64Plus-Next-LICENSE.txt']],
   ['Compilar núcleo integrado Beetle PSX', ['5ec9909f2654fb2041315a13fac0b704c5065c0e', 'mednafen_psx_libretro_ios.dylib', 'Beetle-PSX-LICENSE.txt']],
@@ -177,7 +180,7 @@ const promotedSteps = [
 for (const [stepName, markers] of promotedSteps) {
   const escaped = stepName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const block = workflow.match(new RegExp(`      - name: ${escaped}[\\s\\S]*?(?=\\n      - name:)`))?.[0];
-  if (!block || block.includes('\n        if:')) throw new Error(`Etapa ${stepName} precisa estar ativa no pacote normal.`);
+  if (!block || coreStepHasUnsupportedCondition(block)) throw new Error(`Etapa ${stepName} precisa estar ativa no pacote normal.`);
   for (const marker of markers) {
     if (!block.includes(marker)) throw new Error(`Etapa ${stepName} incompleta: ${marker}`);
   }

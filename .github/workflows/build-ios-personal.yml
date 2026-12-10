@@ -6,10 +6,17 @@ on:
       experimental:
         type: boolean
         default: false
+      reuse_published_cores:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       experimental:
         description: "Build de teste com Arcade/3DS/GameCube e demais backends experimentais; não publicar release"
+        type: boolean
+        default: false
+      reuse_published_cores:
+        description: "Reutilizar núcleos oficiais somente quando receitas/pins/patches forem idênticos"
         type: boolean
         default: false
   push:
@@ -94,7 +101,7 @@ jobs:
         working-directory: ios
         run: |
           node validate-ios-project.js
-          python3 -m unittest -v test_validate_ipa.py test_prepare_ppsspp_assets.py test_libretro_host_timing.py test_psp_cooperative_stop.py test_rotation_lifecycle.py
+          python3 -m unittest -v test_validate_ipa.py test_prepare_ppsspp_assets.py test_libretro_host_timing.py test_psp_cooperative_stop.py test_rotation_lifecycle.py test_reuse_published_cores.py
 
       - name: Instalar XcodeGen
         run: brew install xcodegen
@@ -156,7 +163,16 @@ jobs:
           CODE_SIGNING_REQUIRED=NO
           build
 
+      - name: Reutilizar dependências oficiais inalteradas
+        if: inputs.reuse_published_cores
+        working-directory: ios
+        run: |
+          python3 reuse_published_cores.py \
+            --app build/DerivedData/Build/Products/Release-iphoneos/BRUMCLASSICSMobile.app \
+            --report build/CORE-REUSE-PROVENANCE.json
+
       - name: Compilar núcleo integrado mGBA
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -201,6 +217,7 @@ jobs:
           file "$APP/Frameworks/mgba_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado SkyEmu
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -238,6 +255,7 @@ jobs:
           file "$APP/Frameworks/skyemu_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado Geolith
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -257,6 +275,7 @@ jobs:
           file "$APP/Frameworks/geolith_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado Gearsystem
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -282,6 +301,7 @@ jobs:
           file "$APP/Frameworks/gearsystem_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado Nestopia
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -302,6 +322,7 @@ jobs:
           file "$APP/Frameworks/nestopia_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado Beetle PCE Fast
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -332,6 +353,7 @@ jobs:
           file "$APP/Frameworks/mednafen_pce_fast_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado bsnes-mercury Performance
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -352,6 +374,7 @@ jobs:
           file "$APP/Frameworks/bsnes_mercury_performance_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado Beetle WonderSwan
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -372,6 +395,7 @@ jobs:
           file "$APP/Frameworks/mednafen_wswan_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado PPSSPP sem JIT
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -380,6 +404,7 @@ jobs:
           bash build-heavy-experimental.sh ppsspp "$APP"
 
       - name: Compilar núcleo integrado Mupen64Plus-Next sem JIT
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -401,6 +426,7 @@ jobs:
           file "$APP/Frameworks/mupen64plus_next_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado Beetle PSX
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -421,6 +447,7 @@ jobs:
           file "$APP/Frameworks/mednafen_psx_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado Beetle Saturn
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -441,6 +468,7 @@ jobs:
           file "$APP/Frameworks/mednafen_saturn_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado Stella 2014
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -461,6 +489,7 @@ jobs:
           file "$APP/Frameworks/stella2014_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado BlastEm
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -483,6 +512,7 @@ jobs:
           file "$APP/Frameworks/blastem_libretro_ios.dylib" | grep -q arm64
 
       - name: Compilar núcleo integrado Flycast sem JIT
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -491,6 +521,7 @@ jobs:
           bash build-heavy-experimental.sh flycast "$APP"
 
       - name: Compilar núcleo integrado Dolphin sem JIT
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -499,6 +530,7 @@ jobs:
           bash build-heavy-experimental.sh dolphin "$APP"
 
       - name: Compilar núcleo integrado Azahar (Software) sem JIT
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -507,6 +539,7 @@ jobs:
           bash build-heavy-experimental.sh azahar "$APP"
 
       - name: Compilar núcleo integrado MAME 2016
+        if: ${{ !inputs.reuse_published_cores }}
         working-directory: ios
         shell: bash
         run: |
@@ -539,6 +572,7 @@ jobs:
             ios/build/BRUMCLASSICS-MOVEL-IOS-*.ipa
             ios/build/BRUMCLASSICS-MOVEL-IOS-*.ipa.sha256
             ios/build/IPA-VALIDATION.json
+            ios/build/CORE-REUSE-PROVENANCE.json
           retention-days: 30
           if-no-files-found: error
 
