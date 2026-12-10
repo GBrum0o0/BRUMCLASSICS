@@ -235,7 +235,7 @@ jobs:
           "$TOOLCHAIN/bin/llvm-ar" crs "$STUB_DIR/librt.a"
           LDFLAGS="-L$STUB_DIR" make -C "$SOURCE" -j4 \
             platform=unix IS_X86=0 HAVE_LIGHTREC=1 HAVE_CDROM=0 \
-            LINK_STATIC_LIBCPLUSPLUS=0 PTHREAD_FLAGS="" EXTRA_FLAGS="-UHAVE_SHM" \
+            LINK_STATIC_LIBCPLUSPLUS=0 PTHREAD_FLAGS="" \
             CC="$TOOLCHAIN/bin/aarch64-linux-android26-clang" \
             CXX="$TOOLCHAIN/bin/aarch64-linux-android26-clang++" \
             AR="$TOOLCHAIN/bin/llvm-ar" \
