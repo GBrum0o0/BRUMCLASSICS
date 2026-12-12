@@ -86,6 +86,24 @@ public final class BridgeClient {
         void onResult(String state, String message);
     }
 
+    public interface CompanionSwitchCallback {
+        void onResult(CompanionSwitchReply reply);
+        void onError(String message);
+    }
+
+    public static final class CompanionSwitchReply {
+        public final CompanionSwitchProtocol.State state;
+        public final String operationId, gameId, message, sourceTitle;
+
+        private CompanionSwitchReply(JSONObject value) {
+            operationId = value.optString("operationId", "");
+            state = CompanionSwitchProtocol.parse(value.optString("state", ""), operationId);
+            gameId = value.optString("gameId", "");
+            message = value.optString("message", "");
+            sourceTitle = value.optString("sourceGameTitle", "");
+        }
+    }
+
     public interface MomentCallback {
         void onCaptured(byte[] png, JSONObject metadata);
         void onError(String safeMessage);
@@ -849,6 +867,9 @@ public final class BridgeClient {
     private volatile String activeHost = null;
     private volatile long lastHostVerifiedElapsedMs = 0L;
     private volatile String lastSnapshotEtag = null;
+    private final Object companionPairingLock = new Object();
+    private final AtomicInteger companionPairingGeneration = new AtomicInteger();
+    private volatile int companionSwitchCapabilityGeneration = -1;
     private final Object networkCallbackLock = new Object();
     private ConnectivityManager.NetworkCallback networkCallback = null;
     private boolean initialNetworkSeen = false;
@@ -886,6 +907,108 @@ public final class BridgeClient {
         return !preferences.getString("host", "").isEmpty()
             && !preferences.getString("token", "").isEmpty()
             && !preferences.getString("tls_pin", "").isEmpty();
+    }
+
+    public CompanionSwitchSession companionSwitchSession() {
+        synchronized (companionPairingLock) {
+            int generation = companionPairingGeneration.get();
+            if (!isConfigured() || companionSwitchCapabilityGeneration != generation) return null;
+            return new CompanionSwitchSession(generation, preferences.getString("tls_pin", ""),
+                preferences.getString("token", ""), preferences.getInt("port", 46991));
+        }
+    }
+
+    public final class CompanionSwitchSession {
+        private final int generation, port;
+        private final String pin, token;
+
+        private CompanionSwitchSession(int generation, String pin, String token, int port) {
+            this.generation = generation;
+            this.pin = pin;
+            this.token = token;
+            this.port = port;
+        }
+
+        public void prepare(String gameId, CompanionSwitchCallback callback) {
+            send("prepare", gameId, "", false, callback);
+        }
+
+        public void start(String operationId, boolean confirmed, CompanionSwitchCallback callback) {
+            send("start", "", operationId, confirmed, callback);
+        }
+
+        public void status(String operationId, CompanionSwitchCallback callback) {
+            send("status", "", operationId, false, callback);
+        }
+
+        public void cancel(String operationId, CompanionSwitchCallback callback) {
+            send("cancel", "", operationId, false, callback);
+        }
+
+        private void verifyPairing() {
+            if (generation != companionPairingGeneration.get()) {
+                throw new IllegalStateException("O pareamento mudou. Abra a biblioteca do novo computador.");
+            }
+        }
+
+        private void send(String action, String gameId, String operationId, boolean confirmed,
+                CompanionSwitchCallback callback) {
+            executor.execute(() -> {
+                try {
+                    boolean preparing = "prepare".equals(action);
+                    if (preparing ? gameId.isEmpty() || gameId.length() > 180 : !CompanionSwitchProtocol.validOperationId(operationId)) {
+                        throw new IllegalArgumentException("Solicitação de troca inválida.");
+                    }
+                    verifyPairing();
+                    String host = resolveReachableHost(false);
+                    verifyPairing();
+                    JSONObject request = new JSONObject().put("action", action);
+                    if (preparing) request.put("gameId", gameId);
+                    else request.put("operationId", operationId);
+                    if ("start".equals(action)) request.put("confirmed", confirmed);
+                    // Pin and bearer are captured together for the selected paired computer.
+                    // A failed mutation is never resent to an alternate address by the transport.
+                    HttpURLConnection conn = PinnedTls.open(
+                        "https://" + host + ":" + port + CompanionSwitchProtocol.ENDPOINT, pin);
+                    CompanionSwitchReply reply;
+                    try {
+                        configure(conn, "POST", false);
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setRequestProperty("Authorization", "Bearer " + token);
+                        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                        conn.setDoOutput(true);
+                        byte[] bytes = request.toString().getBytes(StandardCharsets.UTF_8);
+                        conn.setFixedLengthStreamingMode(bytes.length);
+                        verifyPairing();
+                        try (OutputStream output = conn.getOutputStream()) { output.write(bytes); }
+                        int status = conn.getResponseCode();
+                        if (status == 404) throw new IllegalStateException("Atualize o Brum Classics no computador para trocar de jogo.");
+                        if (status == 401 || status == 403) throw new IllegalStateException("A troca exige pareamento seguro com o computador.");
+                        if (status != 200) throw new IllegalStateException("O computador não confirmou a operação.");
+                        reply = new CompanionSwitchReply(new JSONObject(readResponse(conn, 8 * 1024)));
+                        if (preparing && !reply.operationId.isEmpty() && !gameId.equals(reply.gameId)) {
+                            throw new IllegalStateException("O computador respondeu para outro jogo.");
+                        }
+                        if (!preparing && reply.state != CompanionSwitchProtocol.State.UNKNOWN_OPERATION
+                                && !CompanionSwitchProtocol.matchesOperation(operationId, reply.operationId)) {
+                            throw new IllegalStateException("O computador respondeu a outra operação.");
+                        }
+                        verifyPairing();
+                    } finally {
+                        conn.disconnect();
+                    }
+                    post(() -> {
+                        if (generation == companionPairingGeneration.get()) {
+                            callback.onResult(reply);
+                        } else {
+                            callback.onError("O pareamento mudou durante a troca.");
+                        }
+                    });
+                } catch (Exception error) {
+                    post(() -> callback.onError(safeMessage(error)));
+                }
+            });
+        }
     }
 
     public PspSaveSyncClient pspSaves() throws java.io.IOException { return new PspSaveSyncClient(context, preferences, baseUrl()); }
@@ -1101,14 +1224,18 @@ public final class BridgeClient {
                     }
                     stopRealtime();
                     lastSnapshotEtag = null;
-                    preferences.edit()
-                            .putString("host", host)
-                            .putString("alternate_hosts", android.text.TextUtils.join(",", safeAlternates))
-                            .putString(PREF_ACTIVE_HOST, host)
-                            .putInt("port", port)
-                            .putString("token", token)
-                            .putString("tls_pin", pin)
-                            .apply();
+                    synchronized (companionPairingLock) {
+                        companionPairingGeneration.incrementAndGet();
+                        companionSwitchCapabilityGeneration = -1;
+                        preferences.edit()
+                                .putString("host", host)
+                                .putString("alternate_hosts", android.text.TextUtils.join(",", safeAlternates))
+                                .putString(PREF_ACTIVE_HOST, host)
+                                .putInt("port", port)
+                                .putString("token", token)
+                                .putString("tls_pin", pin)
+                                .apply();
+                    }
                     activeHost = host;
                     lastHostVerifiedElapsedMs = SystemClock.elapsedRealtime();
                     post(callback::onSuccess);
@@ -1132,6 +1259,7 @@ public final class BridgeClient {
         executor.execute(() -> {
             try {
                 postStatus("syncing", "Sincronizando biblioteca...");
+                final int pairingGeneration = companionPairingGeneration.get();
                 final boolean hasCachedSnapshot = snapshotFile.isFile() && snapshotFile.length() > 0L;
                 final String requestEtag = hasCachedSnapshot ? lastSnapshotEtag : null;
                 String raw = callEndpointWithFallback("/v1/snapshot", "GET", true, 12000, true, (connection, host) -> {
@@ -1161,9 +1289,18 @@ public final class BridgeClient {
                             : null;
                     return body;
                 });
+                if (pairingGeneration != companionPairingGeneration.get()) return;
                 if (raw != null) {
+                    JSONObject launcher = new JSONObject(raw).optJSONObject("launcher");
+                    companionSwitchCapabilityGeneration = launcher != null
+                        && launcher.optInt("companionSwitchVersion", 0) == CompanionSwitchProtocol.VERSION
+                        ? pairingGeneration : -1;
                     writeSnapshotAtomically(raw);
-                    post(() -> { if (listener != null) listener.onSnapshot(raw); });
+                    post(() -> {
+                        if (pairingGeneration == companionPairingGeneration.get() && listener != null) {
+                            listener.onSnapshot(raw);
+                        }
+                    });
                 }
                 preferences.edit().putLong("last_successful_sync", System.currentTimeMillis()).apply();
                 postStatus("connected", endpointLabel());
@@ -1751,7 +1888,11 @@ public final class BridgeClient {
         activeHost = null;
         lastHostVerifiedElapsedMs = 0L;
         lastSnapshotEtag = null;
-        preferences.edit().clear().apply();
+        synchronized (companionPairingLock) {
+            companionPairingGeneration.incrementAndGet();
+            companionSwitchCapabilityGeneration = -1;
+            preferences.edit().clear().apply();
+        }
     }
 
     public void close() {

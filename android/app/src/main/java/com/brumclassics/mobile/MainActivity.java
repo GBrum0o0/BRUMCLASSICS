@@ -100,6 +100,7 @@ import com.brumclassics.mobile.sync.PspSaveSyncClient;
 import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
 import com.brumclassics.mobile.emulation.PspAutoSaveSync;
 import com.brumclassics.mobile.sync.MobileSyncState;
+import com.brumclassics.mobile.ui.CompanionSwitchDialog;
 import com.brumclassics.mobile.ui.QrScannerActivity;
 import com.brumclassics.mobile.update.MobileUpdateManager;
 
@@ -235,6 +236,7 @@ public final class MainActivity extends Activity {
     private org.json.JSONObject lifeHub = new org.json.JSONObject();
     private org.json.JSONObject sessionStatus = new org.json.JSONObject();
     private org.json.JSONObject companion = new org.json.JSONObject();
+    private CompanionSwitchDialog companionSwitchDialog;
     private org.json.JSONObject performance = new org.json.JSONObject();
     private org.json.JSONObject notificationSnapshot = new org.json.JSONObject();
     private final Map<String, TextView> performanceValues = new HashMap<>();
@@ -613,6 +615,7 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(nativeAutoRetry);
         if (achievementOverlay != null) achievementOverlay.destroy();
         handler.removeCallbacks(performanceExpiry);
+        if (companionSwitchDialog != null) companionSwitchDialog.close();
         bridgeClient.close();
         updateManager.close();
         retroAchievements.close();
@@ -635,6 +638,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (companionSwitchDialog != null) companionSwitchDialog.resume();
         pspAutoForeground = true;
         handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 1000);
         handler.removeCallbacks(nativeAutoRetry); handler.postDelayed(nativeAutoRetry, 1000);
@@ -668,6 +672,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (companionSwitchDialog != null) companionSwitchDialog.pause();
         pspAutoForeground = false;
         handler.removeCallbacks(pspAutoRetry);
         handler.removeCallbacks(nativeAutoRetry);
@@ -837,6 +842,11 @@ public final class MainActivity extends Activity {
         return object;
     }
 
+    private void openCompanionLibrary() {
+        if (companionSwitchDialog == null) companionSwitchDialog = new CompanionSwitchDialog(this, bridgeClient);
+        companionSwitchDialog.show(games);
+    }
+
     private void showCompanion() {
         performanceValues.clear();
         performancePanel = null;
@@ -851,6 +861,9 @@ public final class MainActivity extends Activity {
         }
         TextView liveStatus = text("●  " + syncDetail.toUpperCase(Locale.ROOT), 8, "connected".equals(syncState) ? ACCENT : MUTED, true);
         liveStatus.setLetterSpacing(.1f); page.addView(liveStatus, margins(-1, 22, -1, 16));
+        Button computerLibrary = button("BIBLIOTECA DO COMPUTADOR");
+        computerLibrary.setOnClickListener(v -> openCompanionLibrary());
+        page.addView(computerLibrary, margins(-1, 0, -1, 16, 48));
 
         String activeGameId = companion.optString("gameId", "");
         Game activeGame = null;
@@ -913,6 +926,16 @@ public final class MainActivity extends Activity {
         EditText objectives = companionEditor("OBJETIVOS", notes.optString("objectives", ""), "Missões, itens e próximos passos...");
         EditText tips = companionEditor("DICAS", notes.optString("tips", ""), "Estratégias e lembretes pessoais...");
         EditText commands = companionEditor("COMANDOS", notes.optString("commands", ""), "Atalhos, combinações e controles...");
+        computerLibrary.setOnClickListener(v -> {
+            if (!whereStopped.getText().toString().equals(notes.optString("whereStopped", ""))
+                    || !objectives.getText().toString().equals(notes.optString("objectives", ""))
+                    || !tips.getText().toString().equals(notes.optString("tips", ""))
+                    || !commands.getText().toString().equals(notes.optString("commands", ""))) {
+                Toast.makeText(this, "Salve suas anotações antes de trocar de jogo.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            openCompanionLibrary();
+        });
         page.addView(companionField("ONDE PAREI", whereStopped), margins(-1, 8, -1, 0));
         page.addView(companionField("OBJETIVOS", objectives), margins(-1, 8, -1, 0));
         page.addView(companionField("DICAS", tips), margins(-1, 8, -1, 0));
