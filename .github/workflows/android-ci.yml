@@ -611,6 +611,14 @@ jobs:
             echo "APK não encontrado em $APK_SRC"
             exit 1
           fi
+          # A different certificate cannot update the existing installation.
+          EXPECTED_SIGNER="f2faa380efafaba8b58643b7db9974a03110ff36d87c1cdd9a05fdebe6ddf1a3"
+          SIGNER_REPORT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK_SRC")
+          mapfile -t SIGNERS < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p' <<< "$SIGNER_REPORT")
+          if [ "${#SIGNERS[@]}" -ne 1 ] || [ "${SIGNERS[0]}" != "$EXPECTED_SIGNER" ]; then
+            echo "::error title=Android signing::O certificado da APK não corresponde ao da versão oficial instalada. Release não publicada."
+            exit 1
+          fi
           cp "$APK_SRC" "$APK_OUT"
           sha256sum "$APK_OUT" > SHA256SUMS.txt
           if gh release view "$TAG" >/dev/null 2>&1; then
