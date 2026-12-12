@@ -494,6 +494,11 @@ actor BridgeClient {
         let _: ServerEnvelope<EmptyResult> = try await request(path: "/v1/remote", method: "POST", body: data)
     }
 
+    func companionSwitch(_ command: CompanionSwitchCommand) async throws -> CompanionSwitchResult {
+        let body = try JSONEncoder().encode(command)
+        return try await request(path: "/v1/companion/switch-game", method: "POST", body: body)
+    }
+
     func launchStream(gameID: String, mode: String) async throws -> StreamingSession {
         let body = try JSONSerialization.data(withJSONObject: [
             "command": "stream_game", "requestId": UUID().uuidString,
@@ -706,6 +711,7 @@ actor BridgeClient {
 
     private func dataRequestWithResponse(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, maximumBytes: Int = 24 * 1024 * 1024, additionalHeaders: [String: String] = [:], acceptNotModified: Bool = false, timeout: TimeInterval = 8, profileID: String? = nil) async throws -> (Data, HTTPURLResponse) {
         let isRemoteLaunchPost = (method == "POST" && path == "/v1/remote")
+        let isCompanionSwitchPost = (method == "POST" && path == "/v1/companion/switch-game")
         let networkFailureCodes: Set<URLError.Code> = [.cannotConnectToHost, .timedOut, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost]
 
         if let overrideHost {
@@ -732,7 +738,9 @@ actor BridgeClient {
         } catch let error as BridgeError { throw error }
         catch let error as URLError where networkFailureCodes.contains(error.code) {
             lastHostVerifiedUptime = 0
-            if error.code == .timedOut && isRemoteLaunchPost { throw BridgeError.unreachable }
+            if isCompanionSwitchPost || (error.code == .timedOut && isRemoteLaunchPost) {
+                throw BridgeError.unreachable
+            }
             if candidates.count > 1 {
                 let fallback = try await resolveReachableHost(force: true)
                 if fallback != firstHost {

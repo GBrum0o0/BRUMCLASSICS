@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CompanionView: View {
     @EnvironmentObject private var store: AppStore
+    @State private var gamePickerOpen = false
     private var recentNotes: [Game] { Array(store.snapshot.games.filter { $0.notes.hasContent }.sorted { $0.notes.updatedAt > $1.notes.updatedAt }.prefix(4)) }
 
     var body: some View {
@@ -42,6 +43,13 @@ struct CompanionView: View {
                         Button { store.selectedGame = game } label: { SettingsRow(icon: "note.text", title: game.title, detail: "Disponível offline · consultar e editar") }.buttonStyle(.plain)
                     }
                 }
+                if store.canSwitchCompanionGame {
+                    Button { gamePickerOpen = true } label: {
+                        SettingsRow(icon: "gamecontroller", title: "JOGAR NO COMPUTADOR", detail: "Escolha um jogo instalado na biblioteca do PC.")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("companion-switch-open")
+                }
                 if store.pendingCount > 0 { Text("\(store.pendingCount) alteração(ões) salva(s) no iPhone aguardando sincronização.").font(.caption).foregroundStyle(BrumTheme.primary) }
                 NavigationLink { MomentsView() } label: { SettingsRow(icon: "photo.on.rectangle.angled", title: "BRUMMOMENTS", detail: "Sua galeria pessoal, disponível offline") }
                     .accessibilityIdentifier("companion-moments-link")
@@ -53,6 +61,7 @@ struct CompanionView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(BrumTheme.background.ignoresSafeArea())
         .refreshable { await store.refresh() }
+        .sheet(isPresented: $gamePickerOpen) { CompanionGamePicker() }
     }
 }
 

@@ -74,6 +74,7 @@ final class AppStore: ObservableObject {
     var isPaired: Bool { configuration != nil && SecureStore.read(Self.tokenAccount) != nil }
     var activeGame: Game? { guard snapshot.companion?.active == true else { return nil }; return snapshot.games.first { $0.id == snapshot.companion?.gameId } }
     var companionGame: Game? { guard let game = activeGame, game.notes.hasContent else { return nil }; return game }
+    var canSwitchCompanionGame: Bool { connection == .online && snapshot.launcher?.companionSwitchVersion == 1 }
     var canCaptureMoment: Bool { connection == .online && activeGame != nil && !capturingMoment }
     var syncSummary: MobileSyncSummary { .make(connection: connection, paired: isPaired, cachedGames: snapshot.games.count, pending: pendingCount, lastSuccess: lastSuccessfulSyncAt) }
     var syncIndicatorState: SyncIndicatorState {
@@ -503,6 +504,11 @@ final class AppStore: ObservableObject {
             try await bridge.remote(command: "bcard_launch", payload: ["gameId": game.id, "mode": mode], requestID: UUID().uuidString)
             return nil
         } catch { return error.localizedDescription }
+    }
+
+    func companionSwitch(_ command: CompanionSwitchCommand) async throws -> CompanionSwitchResult {
+        guard canSwitchCompanionGame else { throw BridgeError.unreachable }
+        return try await bridge.companionSwitch(command)
     }
 
     func launchStream(_ game: Game, mode: String = "new") async -> Result<StreamingSession, Error> {

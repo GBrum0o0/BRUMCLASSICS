@@ -11,8 +11,13 @@ struct LibrarySnapshot: Codable, Equatable {
     var performance: PerformanceState?
     var notifications: MobileNotificationSnapshot?
     var experience: MobileExperience?
+    var launcher: LauncherCapabilities? = nil
 
     static let empty = LibrarySnapshot(protocolVersion: 10, revision: 0, generatedAt: "", games: [], collections: [], activity: [], companion: nil, performance: nil, notifications: nil, experience: nil)
+}
+
+struct LauncherCapabilities: Codable, Equatable {
+    let companionSwitchVersion: Int?
 }
 
 struct MobileExperience: Codable, Equatable {
