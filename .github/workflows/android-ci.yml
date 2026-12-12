@@ -2,6 +2,9 @@ name: Android CI
 
 on:
   push:
+    # Path filters do not apply to tags. Android releases are built from main.
+    branches:
+      - "**"
     paths:
       - "android/**"
       - "shared/brum-core/**"
@@ -411,12 +414,18 @@ jobs:
           set -euo pipefail
           GRADLE_LOG="$RUNNER_TEMP/gradle-build.log"
           GRADLE_ERRORS="$RUNNER_TEMP/gradle-errors.log"
+          df -h "$PWD" "$RUNNER_TEMP"
           set +e
-          ./gradlew :app:assembleDebug --no-daemon 2>&1 | tee "$GRADLE_LOG"
-          GRADLE_STATUS=${PIPESTATUS[0]}
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$GRADLE_LOG"
+          BUILD_PIPE_STATUS=("${PIPESTATUS[@]}")
           set -e
+          GRADLE_STATUS=${BUILD_PIPE_STATUS[0]}
+          if [ "$GRADLE_STATUS" -eq 0 ] && [ "${BUILD_PIPE_STATUS[1]}" -ne 0 ]; then
+            echo '::error title=Gradle::Não foi possível gravar o log completo da compilação.'
+            exit "${BUILD_PIPE_STATUS[1]}"
+          fi
           if [ "$GRADLE_STATUS" -ne 0 ]; then
-            grep -E 'error:|fatal error:|CMake Error|undefined reference|FAILED:|ld\.lld:|FAILURE:' "$GRADLE_LOG" \
+            grep -E 'error:|fatal error:|CMake Error|undefined reference|FAILED:|ld\.lld:|FAILURE:|^Caused by:|^Execution failed for task|No space left' "$GRADLE_LOG" \
               | tail -n 25 > "$GRADLE_ERRORS" || true
             if [ ! -s "$GRADLE_ERRORS" ]; then tail -n 25 "$GRADLE_LOG" > "$GRADLE_ERRORS"; fi
             while IFS= read -r LINE; do
