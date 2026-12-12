@@ -415,8 +415,11 @@ jobs:
           GRADLE_LOG="$RUNNER_TEMP/gradle-build.log"
           GRADLE_ERRORS="$RUNNER_TEMP/gradle-errors.log"
           df -h "$PWD" "$RUNNER_TEMP"
+          free -h
           set +e
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$GRADLE_LOG"
+          # The ZIP compressor needs heap for the arm64 native libraries.
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain \
+            '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8' 2>&1 | tee "$GRADLE_LOG"
           BUILD_PIPE_STATUS=("${PIPESTATUS[@]}")
           set -e
           GRADLE_STATUS=${BUILD_PIPE_STATUS[0]}
