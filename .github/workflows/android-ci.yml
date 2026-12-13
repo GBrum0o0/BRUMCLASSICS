@@ -512,6 +512,7 @@ jobs:
             android/app/src/main/java/com/brumclassics/mobile/emulation/CoreTiming.java \
             android/app/src/main/java/com/brumclassics/mobile/emulation/RetroAchievementsConsole.java \
             android/app/src/main/java/com/brumclassics/mobile/sync/MobileSyncState.java \
+            android/app/src/main/java/com/brumclassics/mobile/sync/CompanionSwitchProtocol.java \
             android/app/src/main/java/com/brumclassics/mobile/murb/MurbRemoteProtocol.java \
             android/app/src/main/java/com/brumclassics/mobile/murb/MurbTokenMigrationRules.java \
             android/app/src/main/java/com/brumclassics/mobile/extensions/BrumExtensionContract.java \
@@ -537,6 +538,7 @@ jobs:
             android/app/src/test/java/com/brumclassics/mobile/emulation/CoreTimingTest.java \
             android/app/src/test/java/com/brumclassics/mobile/emulation/RetroAchievementsConsoleTest.java \
             android/app/src/test/java/com/brumclassics/mobile/sync/MobileSyncStateTest.java \
+            android/app/src/test/java/com/brumclassics/mobile/sync/CompanionSwitchProtocolTest.java \
             android/app/src/test/java/com/brumclassics/mobile/murb/MurbRemoteProtocolTest.java \
             android/app/src/test/java/com/brumclassics/mobile/murb/MurbTokenMigrationRulesTest.java \
             android/app/src/test/java/com/brumclassics/mobile/extensions/KantoPokedexPresenterTest.java \
@@ -561,6 +563,7 @@ jobs:
             com.brumclassics.mobile.emulation.CoreTimingTest \
             com.brumclassics.mobile.emulation.RetroAchievementsConsoleTest \
             com.brumclassics.mobile.sync.MobileSyncStateTest \
+            com.brumclassics.mobile.sync.CompanionSwitchProtocolTest \
             com.brumclassics.mobile.murb.MurbRemoteProtocolTest \
             com.brumclassics.mobile.murb.MurbTokenMigrationRulesTest \
             com.brumclassics.mobile.extensions.KantoPokedexPresenterTest \
