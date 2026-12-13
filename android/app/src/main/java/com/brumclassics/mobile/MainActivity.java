@@ -6731,8 +6731,7 @@ public final class MainActivity extends Activity {
 
         List<Game> noteConflictGames = new ArrayList<>();
         for (Game g : games) {
-            String summary = bridgeClient.companionConflictSummary(g.id);
-            if (summary != null && !summary.isEmpty()) noteConflictGames.add(g);
+            if (bridgeClient.companionNotes(g).optBoolean("conflict", false)) noteConflictGames.add(g);
         }
         int saveConflicts = nativeAutoSaveQueue == null ? 0 : nativeAutoSaveQueue.conflictCount();
         int totalConflicts = saveConflicts + noteConflictGames.size();
