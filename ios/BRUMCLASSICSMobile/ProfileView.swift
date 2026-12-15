@@ -369,6 +369,8 @@ struct MobileSettingsView: View {
                 Toggle("Ocultar controles na tela com joystick conectado", isOn: $autoHidePadWithController)
             }
 
+            TuchoPreferencesSection()
+
             Section("Emulação, Áudio e Saves") {
                 Toggle("Auto Save Sync com o PC (ao abrir/sair)", isOn: $autoSaveSync)
                 NavigationLink("Compatibilidade RetroArch (tela e áudio)") {
