@@ -159,7 +159,7 @@ private struct TuchoHomeButton: View {
             if state == .online { react(.happy, "Computador conectado.") }
         }
         .onChange(of: store.lastSuccessfulSyncAt) { timestamp in
-            guard let timestamp, store.connection == .online,
+            guard let timestamp, store.connection == .online, !store.lastSyncFailed,
                   abs(timestamp.timeIntervalSinceNow) < 4 else { return }
             react(.happy, "Biblioteca sincronizada.")
         }
