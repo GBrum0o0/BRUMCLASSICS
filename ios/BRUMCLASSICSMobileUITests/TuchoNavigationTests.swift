@@ -1,6 +1,10 @@
 import XCTest
 
-final class TuchoNavigationTests: XCTestCase {
+final class AssistantTuchoNavigationTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
     func testTuchoOpensAssistantAndNavigatesToExistingLibrary() {
         let app = XCUIApplication()
         app.launchArguments += ["-brum_tucho_presence", "visible"]
