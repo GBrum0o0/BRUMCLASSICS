@@ -55,11 +55,12 @@ final class TuchoNavigationTests: XCTestCase {
             XCTAssertFalse(app.buttons["tucho-home-access"].exists)
             settings.tap()
 
-            let preferences = app.staticTexts["Tucho"]
-            for _ in 0..<5 where !preferences.isHittable {
+            XCTAssertTrue(app.navigationBars["Configurações"].waitForExistence(timeout: 5))
+            let preferences = app.descendants(matching: .any).matching(identifier: "tucho-mute").firstMatch
+            for _ in 0..<3 where !preferences.isHittable {
                 app.swipeUp()
             }
-            XCTAssertTrue(preferences.exists)
+            XCTAssertTrue(preferences.exists, "Preferências indisponíveis em " + mode)
             let hiddenAccess = app.descendants(matching: .any).matching(identifier: "tucho-hidden-access").firstMatch
             if mode == "hidden" {
                 for _ in 0..<3 where !hiddenAccess.isHittable {

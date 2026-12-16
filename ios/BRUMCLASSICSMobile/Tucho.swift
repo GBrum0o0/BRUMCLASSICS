@@ -39,6 +39,7 @@ struct TuchoPreferencesSection: View {
                 }
             }
             Toggle("Silenciar reações", isOn: $muted)
+                .accessibilityIdentifier("tucho-mute")
                 .disabled(presence == .disabled)
             if presence == .hidden {
                 NavigationLink("Abrir Tucho") {

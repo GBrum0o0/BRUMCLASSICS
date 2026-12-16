@@ -359,6 +359,8 @@ struct MobileSettingsView: View {
                 }
             }
 
+            TuchoPreferencesSection()
+
             Section("Vídeo e Resolução") {
                 NavigationLink("Resolução e Filtros") { GraphicsResolutionSettingsView() }
                 Toggle("Preencher tela por padrão ao iniciar jogo", isOn: $defaultFillDisplay)
@@ -368,8 +370,6 @@ struct MobileSettingsView: View {
                 Toggle("Vibração tátil nos botões virtuais", isOn: $virtualHaptics)
                 Toggle("Ocultar controles na tela com joystick conectado", isOn: $autoHidePadWithController)
             }
-
-            TuchoPreferencesSection()
 
             Section("Emulação, Áudio e Saves") {
                 Toggle("Auto Save Sync com o PC (ao abrir/sair)", isOn: $autoSaveSync)
