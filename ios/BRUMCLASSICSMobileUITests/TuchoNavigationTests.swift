@@ -79,4 +79,71 @@ final class AssistantTuchoNavigationTests: XCTestCase {
             app.terminate()
         }
     }
+
+    func testTuchoPresencePersistsAcrossRelaunches() {
+        let app = XCUIApplication()
+        // No preference launch arguments: exercise the persisted choice made in Settings.
+        app.launch()
+        openPresenceSettings(app)
+        selectPresence("Desativado", in: app)
+        assertMutePreference(enabled: false, in: app)
+        app.navigationBars["Configurações"].buttons["Fechar"].tap()
+        XCTAssertTrue(app.buttons["home-settings"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["tucho-home-access"].exists)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["home-settings"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["tucho-home-access"].exists)
+        openPresenceSettings(app)
+        assertMutePreference(enabled: false, in: app)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "tucho-hidden-access").firstMatch.exists)
+
+        // The previous assertion may have scrolled the picker above the viewport.
+        app.swipeDown()
+        selectPresence("Visível no Início", in: app)
+        assertMutePreference(enabled: true, in: app)
+        app.navigationBars["Configurações"].buttons["Fechar"].tap()
+        XCTAssertTrue(app.buttons["tucho-home-access"].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["tucho-home-access"].waitForExistence(timeout: 15))
+        app.terminate()
+    }
+
+    private func openPresenceSettings(_ app: XCUIApplication) {
+        let settings = app.buttons["home-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Configurações"].waitForExistence(timeout: 5))
+    }
+
+    private func selectPresence(_ label: String, in app: XCUIApplication) {
+        let picker = app.descendants(matching: .any).matching(identifier: "tucho-presence").firstMatch
+        for _ in 0..<4 where !picker.isHittable { app.swipeUp() }
+        XCTAssertTrue(picker.isHittable)
+        picker.tap()
+
+        let option = app.buttons[label].firstMatch
+        if option.waitForExistence(timeout: 3), option.isHittable {
+            option.tap()
+        } else {
+            let text = app.staticTexts[label].firstMatch
+            XCTAssertTrue(text.waitForExistence(timeout: 5))
+            XCTAssertTrue(text.isHittable)
+            text.tap()
+        }
+        if app.navigationBars["Presença no Início"].exists {
+            app.navigationBars["Presença no Início"].buttons.firstMatch.tap()
+        }
+        XCTAssertTrue(app.navigationBars["Configurações"].waitForExistence(timeout: 5))
+    }
+
+    private func assertMutePreference(enabled: Bool, in app: XCUIApplication) {
+        let mute = app.switches["tucho-mute"]
+        for _ in 0..<4 where !mute.exists { app.swipeUp() }
+        XCTAssertTrue(mute.waitForExistence(timeout: 5))
+        XCTAssertEqual(mute.isEnabled, enabled)
+    }
 }

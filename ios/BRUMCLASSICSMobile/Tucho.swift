@@ -38,6 +38,7 @@ struct TuchoPreferencesSection: View {
                     Text(mode.label).tag(mode)
                 }
             }
+            .accessibilityIdentifier("tucho-presence")
             Toggle("Silenciar reações", isOn: $muted)
                 .accessibilityIdentifier("tucho-mute")
                 .disabled(presence == .disabled)
