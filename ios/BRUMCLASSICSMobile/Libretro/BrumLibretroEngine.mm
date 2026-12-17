@@ -1969,6 +1969,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         _brumMenuButton.tintColor = UIColor.whiteColor;
     }
     _brumMenuButton.accessibilityLabel = @"Menu rápido BRUMCLASSICS+";
+    _brumMenuButton.accessibilityIdentifier = @"brum-core-quick-menu";
     _brumMenuButton.accessibilityHint = @"Abre controles, ajustes, slots, dimensão de tela, gráficos, avanço rápido e saída.";
     [_brumMenuButton addTarget:self action:@selector(showBrumQuickMenu) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_brumMenuButton];
@@ -2998,7 +2999,11 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     UIAlertAction *slotsAction = [UIAlertAction actionWithTitle:@"Estados rápidos (Slots)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         [self continueMenuAfterDismissal:^{ [self showStateMenu]; }];
     }];
-    slotsAction.enabled = _gameLoaded && (self.capabilities & BrumBackendSaveState) != 0;
+    // Opening the menu must not measure a save state. Some cores synchronize
+    // their emulation thread inside serializeSize; probe only in showStateMenu.
+    slotsAction.enabled = _gameLoaded && _sessionFrames > 0 && _core.serializeSize &&
+        _core.serialize && _core.unserialize &&
+        (!_hasCachedSerializeSize || (_cachedSerializeSize > 0 && _cachedSerializeSize <= 64 * 1024 * 1024));
     [menu addAction:slotsAction];
 
     if (_screenManager.screens.size() > 1) {

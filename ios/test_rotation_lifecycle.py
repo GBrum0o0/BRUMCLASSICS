@@ -10,6 +10,12 @@ import unittest
 ENGINE = Path(__file__).parent / "BRUMCLASSICSMobile/Libretro/BrumLibretroEngine.mm"
 
 class RotationLifecycleTests(unittest.TestCase):
+    def test_quick_menu_does_not_probe_core_capabilities(self):
+        body = ENGINE.read_text(encoding="utf-8").split("- (void)showBrumQuickMenu {", 1)[1]
+        menu = body.split("- (void)showControlsAdjustmentMenu {", 1)[0]
+        self.assertNotIn("self.capabilities", menu)
+        self.assertNotRegex(menu, r"_core\.[A-Za-z_]+\(")
+
     def compile_and_run(self, source):
         with tempfile.TemporaryDirectory(prefix="brum-rotation-") as temporary:
             root = Path(temporary)
