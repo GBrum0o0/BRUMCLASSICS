@@ -1,0 +1,61 @@
+name: Tucho iPhone Test Package
+
+on:
+  push:
+    branches:
+      - codex/brum-tucho-ios-ci-20261215
+    paths:
+      - .github/workflows/test-tucho-ios-package.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test-ipa:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project and validate input recipes
+        working-directory: ios
+        run: |
+          node validate-ios-project.js
+          ./generate-project.sh
+
+      - name: Build unsigned arm64 application
+        working-directory: ios
+        run: >-
+          xcodebuild -project BRUMCLASSICSMobile.xcodeproj
+          -scheme BRUMCLASSICSMobile -configuration Release -sdk iphoneos
+          -derivedDataPath build/DerivedData
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+      - name: Restore verified unchanged official cores
+        working-directory: ios
+        run: |
+          python3 reuse_published_cores.py \
+            --app build/DerivedData/Build/Products/Release-iphoneos/BRUMCLASSICSMobile.app \
+            --report build/CORE-REUSE-PROVENANCE.json
+
+      - name: Package and validate unsigned test IPA
+        working-directory: ios
+        run: |
+          python3 package_ipa.py build/DerivedData/Build/Products/Release-iphoneos/BRUMCLASSICSMobile.app build
+
+      - name: Keep test IPA and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: BRUMCLASSICS-TUCHO-MENU-TESTE-IOS
+          path: |
+            ios/build/BRUMCLASSICS-MOVEL-IOS-*.ipa
+            ios/build/BRUMCLASSICS-MOVEL-IOS-*.ipa.sha256
+            ios/build/IPA-VALIDATION.json
+            ios/build/CORE-REUSE-PROVENANCE.json
+          retention-days: 7
+          if-no-files-found: error
