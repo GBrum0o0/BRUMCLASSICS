@@ -99,8 +99,8 @@ final class AssistantTuchoNavigationTests: XCTestCase {
         assertMutePreference(enabled: false, in: app)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "tucho-hidden-access").firstMatch.exists)
 
-        // The previous assertion may have scrolled the picker above the viewport.
-        app.swipeDown()
+        // Settings is a sheet: dragging down may close the entire sheet.
+        // The picker is directly above the mute switch in the same section.
         selectPresence("Visível no Início", in: app)
         assertMutePreference(enabled: true, in: app)
         app.navigationBars["Configurações"].buttons["Fechar"].tap()
@@ -120,6 +120,7 @@ final class AssistantTuchoNavigationTests: XCTestCase {
     }
 
     private func selectPresence(_ label: String, in app: XCUIApplication) {
+        XCTAssertTrue(app.navigationBars["Configurações"].exists)
         let picker = app.descendants(matching: .any).matching(identifier: "tucho-presence").firstMatch
         for _ in 0..<4 where !picker.isHittable { app.swipeUp() }
         XCTAssertTrue(picker.isHittable)
