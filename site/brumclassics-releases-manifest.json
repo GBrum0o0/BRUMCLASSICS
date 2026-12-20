@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "product": "brumclassics",
+  "repository": "GBrum0o0/BRUMCLASSICS",
+  "generatedAt": "2026-12-20T20:29:46.967Z",
+  "channels": {
+    "desktopPortable": {
+      "product": "brumclassics-desktop",
+      "channel": "official",
+      "platform": "windows",
+      "architecture": "x64",
+      "packageType": "portable",
+      "tag": "v2.1.65",
+      "version": "2.1.65",
+      "releaseId": 490295274,
+      "publishedAt": "2026-12-20T18:38:56Z",
+      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/v2.1.65",
+      "sourceCommit": "07b6704a6067d581c5440ea6262104a06c2c0b73",
+      "releaseTargetCommitish": "80c7c7dbf653cec97eaaf28775cfbb325d7162ee",
+      "sourceCommitMatchesTargetCommitish": false,
+      "provenanceAsset": {
+        "id": 912026225,
+        "name": "BRUMCLASSICS-DESKTOP-PROVENANCE.json",
+        "size": 543,
+        "sha256": "996ab3b0e025fdbc4857a261bc6ff02ca96d649de3286389d0fdce23511ce1bf",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.65/BRUMCLASSICS-DESKTOP-PROVENANCE.json"
+      },
+      "checksumAsset": {
+        "id": 912026136,
+        "name": "SHA256SUMS.txt",
+        "size": 185,
+        "sha256": "a2197091d2331bdb06d4f65a77837eb2abdd027fec7bf8ac4d03c3633e04dcc8",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.65/SHA256SUMS.txt",
+        "verified": true
+      },
+      "artifact": {
+        "id": 912018804,
+        "name": "BRUMCLASSICS-OFICIAL.exe",
+        "size": 684668222,
+        "sha256": "11bfaa550bd7d43c79f46ecdae807defd378af612ea14db8d908815c89bbdc0c",
+        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/912018804",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.65/BRUMCLASSICS-OFICIAL.exe"
+      }
+    },
+    "desktopModular": null,
+    "android": {
+      "product": "brumclassics-plus-android",
+      "channel": "official",
+      "platform": "android",
+      "applicationId": "com.brumclassics.mobile",
+      "tag": "android-v0.45.0",
+      "version": "0.45.0",
+      "releaseId": 463239786,
+      "publishedAt": "2026-11-30T10:54:44Z",
+      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/android-v0.45.0",
+      "targetCommitish": "8d07353f8c0f30fdb425a2c6c27e6c2c6ff47684",
+      "checksumAsset": {
+        "id": 812294537,
+        "name": "SHA256SUMS.txt",
+        "size": 97,
+        "sha256": "fed72e873691454cf5e3dd39a46e779ae21e889564d766a3ecb1d9e52d41bcd4",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.45.0/SHA256SUMS.txt",
+        "verified": true
+      },
+      "signing": null,
+      "artifact": {
+        "id": 812294352,
+        "name": "BRUMCLASSICS-MOVEL-0.45.0.apk",
+        "size": 27665784,
+        "sha256": "9da6d76f94ee6f70eb690c0767020465513841f20c1ca1c6053a668e80550606",
+        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/812294352",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.45.0/BRUMCLASSICS-MOVEL-0.45.0.apk"
+      }
+    },
+    "ios": {
+      "product": "brumclassics-plus-ios",
+      "channel": "official",
+      "platform": "ios",
+      "bundleIdentifier": "com.brumclassics.mobile.ios",
+      "tag": "ios-v0.48.0",
+      "version": "0.48.0",
+      "buildVersion": "81",
+      "releaseId": 490377315,
+      "publishedAt": "2026-12-20T20:25:42Z",
+      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.48.0",
+      "targetCommitish": "4cf5f6133065ec5b8f98937efc1a8f55a5a79206",
+      "checksumAsset": {
+        "id": 912416844,
+        "name": "BRUMCLASSICS-MOVEL-IOS-0.48.0.ipa.sha256",
+        "size": 100,
+        "sha256": "6ee5f45914008f1ff4158c9fce9e210f14258ef22461903f3e38a8fd515fded3",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.0/BRUMCLASSICS-MOVEL-IOS-0.48.0.ipa.sha256",
+        "verified": true
+      },
+      "validation": {
+        "ok": true,
+        "build": "81",
+        "bundleId": "com.brumclassics.mobile.ios",
+        "architecture": "arm64",
+        "signing": "unsigned; requires AltStore or Sideloadly",
+        "integratedCoresCount": 18,
+        "entries": 2803
+      },
+      "artifact": {
+        "id": 912416840,
+        "name": "BRUMCLASSICS-MOVEL-IOS-0.48.0.ipa",
+        "size": 69667546,
+        "sha256": "8a9df9cfdf0cd826a8ce978cd97149472191cb9dc769ac93fe3160bab105e0f7",
+        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/912416840",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.0/BRUMCLASSICS-MOVEL-IOS-0.48.0.ipa"
+      }
+    },
+    "sidestore": {
+      "identifier": "com.brumclassics.sidestore.source",
+      "name": "BRUMCLASSICS Oficial (iOS)",
+      "sourceUrl": "https://raw.githubusercontent.com/GBrum0o0/BRUMCLASSICS/sidestore-source/sidestore-source.json",
+      "bundleIdentifier": "com.brumclassics.mobile.ios",
+      "currentVersion": "0.48.0",
+      "buildVersion": "81",
+      "versionDate": "2026-12-20T20:25:42Z",
+      "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.0/BRUMCLASSICS-MOVEL-IOS-0.48.0.ipa",
+      "size": 69667546,
+      "sha256": "8a9df9cfdf0cd826a8ce978cd97149472191cb9dc769ac93fe3160bab105e0f7",
+      "minOSVersion": "16.0",
+      "historyCount": 19
+    }
+  }
+}
