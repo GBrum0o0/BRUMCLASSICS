@@ -191,7 +191,8 @@ final class ClassicDriveCloudServiceTests: XCTestCase {
         XCTAssertEqual(verifiedURL, localURL)
 
         // removeLocalCopy removes ONLY the downloaded ROM, keeping saves and catalog metadata intact
-        let validItem = try XCTUnwrap((await service.currentCheckpoint()).items.first { $0.id == "validFile_1234567890" })
+        let beforeRemoveCp = await service.currentCheckpoint()
+        let validItem = try XCTUnwrap(beforeRemoveCp.items.first { $0.id == "validFile_1234567890" })
         let updated = try await service.removeLocalCopy(item: validItem)
         XCTAssertNil(updated.downloadedLocalPath)
         XCTAssertEqual(updated.downloadStatus, "cloud")
