@@ -54,6 +54,14 @@ public final class CompanionSwitchDialog {
     }
 
     public void show(List<Game> games, boolean pcOnline) {
+        showInternal(null, games, pcOnline);
+    }
+
+    public void showForGame(Game target, List<Game> games, boolean pcOnline) {
+        showInternal(target, games, pcOnline);
+    }
+
+    private void showInternal(Game preselected, List<Game> games, boolean pcOnline) {
         if (closed || dialog != null) return;
         if (requesting && selected != null) {
             showProgress("Aguardando resposta do computador…");
@@ -77,6 +85,18 @@ public final class CompanionSwitchDialog {
         if (pairedSession == null) {
             showMessage("Sincronize a biblioteca do computador. Se a troca continuar indisponível, atualize o Brum Classics no PC.");
             bridge.fetchSnapshot();
+            return;
+        }
+        if (preselected != null) {
+            if (!preselected.installed) {
+                showMessage("Este jogo não foi encontrado instalado na biblioteca do computador pareado.");
+                return;
+            }
+            session = pairedSession;
+            selected = preselected;
+            state = null;
+            showProgress("Verificando disponibilidade no computador…");
+            send(Action.PREPARE, false);
             return;
         }
         List<Game> choices = CompanionSwitchProtocol.filterSelectableGames(games);

@@ -3,6 +3,10 @@ import Network
 import SwiftUI
 import UIKit
 
+extension Notification.Name {
+    static let brumLanSaveSynced = Notification.Name("BrumLanSaveSynced")
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     enum ConnectionState: Equatable { case offline, connecting, online, error(String) }
@@ -891,6 +895,15 @@ final class AppStore: ObservableObject {
         }
         if event["type"] as? String == "pokedex_synced" {
             _ = await syncPokedexWithLauncher(profileID: "primary")
+            return
+        }
+        if event["type"] as? String == "save_synced" {
+            var info: [String: Any] = [:]
+            if let cid = event["canonicalGameId"] as? String { info["canonicalGameId"] = cid }
+            if let gid = event["gameId"] as? String { info["gameId"] = gid }
+            if let sys = event["systemId"] as? String { info["systemId"] = sys }
+            if let rev = event["revisionId"] as? String { info["revisionId"] = rev }
+            NotificationCenter.default.post(name: .brumLanSaveSynced, object: nil, userInfo: info)
             return
         }
         if event["type"] as? String == "remote_gamepad_session" {

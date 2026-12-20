@@ -1,11 +1,16 @@
+import CryptoKit
 import XCTest
 @testable import BRUMCLASSICSMobile
 
 private final class MockDriveTransport: ClassicDriveHTTPTransport, @unchecked Sendable {
     var failSecondFolder = false
     var downloadPayload = Data("GBA_ROM_BYTES".utf8)
+    var driveV3FolderJSON: Data?
 
     func fetchFolderPage(folderID: String, bearerToken: String?) async throws -> (statusCode: Int, body: Data) {
+        if folderID == "v3Folder_123456", let json = driveV3FolderJSON {
+            return (200, json)
+        }
         if folderID == "rootFolder_123456" {
             // Mix real nested Google Drive embeddedfolderview flip-entry HTML with HTML entities,
             // resourcekey params, PC executables, and >100 subfolders to cover real-world responses.
@@ -108,5 +113,103 @@ final class ClassicDriveCloudServiceTests: XCTestCase {
         let afterState = await service.availabilityState(for: updatedItem)
         XCTAssertEqual(afterState, .available)
         XCTAssertEqual(ClassicAvailabilityState.resolve(isClassic: true, installedLocally: false, availableInCloud: false, isDownloading: false), .onComputer)
+    }
+
+    func testRemoveLocalCopyPreservesSavesAndCatalogAndMd5VerificationAndUnsupportedConsole() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("brum-drive-d3-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let romBytes = Data("VALID_GBA_FIRERED_ROM".utf8)
+        let validMd5 = Insecure.MD5.hash(data: romBytes).map { String(format: "%02x", $0) }.joined()
+        let wrongMd5 = String(repeating: "0", count: 32)
+
+        let transport = MockDriveTransport()
+        transport.downloadPayload = romBytes
+        transport.driveV3FolderJSON = Data("""
+        {
+          "files": [
+            {
+              "id": "validFile_1234567890",
+              "name": "FireRed (U).gba",
+              "mimeType": "application/octet-stream",
+              "size": "\(romBytes.count)",
+              "md5Checksum": "\(validMd5)"
+            },
+            {
+              "id": "corruptFile_1234567890",
+              "name": "Corrupt (U).gba",
+              "mimeType": "application/octet-stream",
+              "size": "\(romBytes.count)",
+              "md5Checksum": "\(wrongMd5)"
+            },
+            {
+              "id": "wiiuFolder_1234567890",
+              "name": "Wii U",
+              "mimeType": "application/vnd.google-apps.folder"
+            }
+          ]
+        }
+        """.utf8)
+
+        let savesDir = tempDir.appendingPathComponent("Saves/gba", isDirectory: true)
+        try FileManager.default.createDirectory(at: savesDir, withIntermediateDirectories: true)
+        let saveFile = savesDir.appendingPathComponent("firered.srm")
+        try Data("BATTERY_SAVE".utf8).write(to: saveFile)
+
+        let downloadsDir = tempDir.appendingPathComponent("downloads", isDirectory: true)
+        let service = ClassicDriveCloudService(
+            stateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
+            defaultDownloadRoot: downloadsDir,
+            transport: transport
+        )
+
+        let scan = try await service.startOrRefreshScan(folderURL: "https://drive.google.com/drive/folders/v3Folder_123456")
+        XCTAssertEqual(scan.items.first(where: { $0.id == "validFile_1234567890" })?.md5Checksum, validMd5)
+
+        // Mismatched MD5 must fail cleanly, discard temp file, and never mark as installed
+        do {
+            _ = try await service.downloadGame(fileID: "corruptFile_1234567890")
+            XCTFail("Expected MD5 checksum mismatch to fail")
+        } catch let err as ClassicDriveError {
+            if case .checksumMismatch = err {
+                // expected
+            } else {
+                XCTFail("Expected checksumMismatch error, got \(err)")
+            }
+        }
+        let cpAfterFail = await service.currentCheckpoint()
+        let corruptItem = try XCTUnwrap(cpAfterFail.items.first { $0.id == "corruptFile_1234567890" })
+        XCTAssertNil(corruptItem.downloadedLocalPath)
+        XCTAssertEqual(corruptItem.downloadStatus, "cloud")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: downloadsDir.appendingPathComponent("corruptFile_1234567890/Corrupt (U).gba").path))
+
+        // Valid MD5 download succeeds and passes pre-launch integrity check
+        let localURL = try await service.downloadGame(fileID: "validFile_1234567890")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: localURL.path))
+        let verifiedURL = try await service.verifyLocalCopyIntegrity(fileID: "validFile_1234567890")
+        XCTAssertEqual(verifiedURL, localURL)
+
+        // removeLocalCopy removes ONLY the downloaded ROM, keeping saves and catalog metadata intact
+        let validItem = try XCTUnwrap((await service.currentCheckpoint()).items.first { $0.id == "validFile_1234567890" })
+        let updated = try await service.removeLocalCopy(item: validItem)
+        XCTAssertNil(updated.downloadedLocalPath)
+        XCTAssertEqual(updated.downloadStatus, "cloud")
+        XCTAssertEqual(updated.md5Checksum, validMd5)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: localURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: saveFile.path), "Saves must never be removed by removeLocalCopy")
+
+        let cpAfterRemove = await service.currentCheckpoint()
+        XCTAssertTrue(cpAfterRemove.items.contains { $0.id == "validFile_1234567890" && $0.title == "FireRed" })
+
+        // Unsupported consoles (Wii U, Wii, PS2) route to PC Companion instead of claiming native support
+        XCTAssertFalse(ClassicDriveSupport.isSupportedOnDevice(systemHint: "wiiu", filename: "MarioKart8.wud", requireInstalledLibrary: false))
+        XCTAssertFalse(ClassicDriveSupport.isSupportedOnDevice(systemHint: "ps2", filename: "FFX.iso", requireInstalledLibrary: false))
+        XCTAssertFalse(ClassicDriveSupport.isSupportedOnDevice(systemHint: "wii", filename: "Galaxy.iso", requireInstalledLibrary: false))
+        XCTAssertTrue(ClassicDriveSupport.isSupportedOnDevice(systemHint: "gba", filename: "FireRed (U).gba", requireInstalledLibrary: false))
+        XCTAssertEqual(
+            ClassicAvailabilityState.resolve(isClassic: true, installedLocally: false, availableInCloud: true, isDownloading: false, supportedOnDevice: false),
+            .incompatible
+        )
     }
 }

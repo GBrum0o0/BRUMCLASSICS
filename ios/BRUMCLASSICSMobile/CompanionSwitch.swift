@@ -29,12 +29,14 @@ struct CompanionSwitchResult: Decodable, Equatable {
 struct CompanionGamePicker: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    var initialGame: Game? = nil
     @State private var search = ""
     @State private var operation: CompanionSwitchResult?
     @State private var requesting = false
     @State private var confirming = false
     @State private var notice = ""
     @State private var pendingStatusID: String?
+    @State private var didAutoPrepareInitial = false
 
     private var games: [Game] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -107,6 +109,12 @@ struct CompanionGamePicker: View {
             .task(id: operation?.isWorking == true ? operation?.operationId : nil) {
                 guard let id = operation?.operationId, operation?.isWorking == true else { return }
                 await poll(id)
+            }
+            .task {
+                guard !didAutoPrepareInitial, let initialGame,
+                      store.canSwitchCompanionGame, operation == nil, pendingStatusID == nil else { return }
+                didAutoPrepareInitial = true
+                send(.init(action: .prepare, gameId: initialGame.id))
             }
         }
         .interactiveDismissDisabled(tracking)

@@ -77,6 +77,25 @@ public final class NativeSaveSyncTest {
         assertLongEquals(300_000L, NativeSaveSync.retryBackoffMs(5));
         assertLongEquals(300_000L, NativeSaveSync.retryBackoffMs(99));
 
+        // LAN save_synced auto-pull guard: idle vs active emulator
+        String fireRedId = "classic:gba:sha256:" + String.join("", Collections.nCopies(64, "a"));
+        String platinumId = "classic:nds:sha256:" + String.join("", Collections.nCopies(64, "b"));
+        if (!NativeSaveSync.shouldAutoPullOnLanEvent(fireRedId, "", false, true)) {
+            throw new AssertionError("Auto-pull LAN deveria executar quando emulador está ocioso.");
+        }
+        if (NativeSaveSync.shouldAutoPullOnLanEvent(fireRedId, fireRedId.toUpperCase(), true, true)) {
+            throw new AssertionError("Auto-pull LAN deve ser bloqueado quando o mesmo jogo está ativo no emulador.");
+        }
+        if (NativeSaveSync.shouldAutoPullOnLanEvent("", fireRedId, true, true)) {
+            throw new AssertionError("Auto-pull LAN genérico deve ser bloqueado enquanto qualquer jogo estiver ativo.");
+        }
+        if (!NativeSaveSync.shouldAutoPullOnLanEvent(platinumId, fireRedId, true, true)) {
+            throw new AssertionError("Auto-pull LAN de outro jogo distinto não deve ser bloqueado.");
+        }
+        if (NativeSaveSync.shouldAutoPullOnLanEvent(fireRedId, "", false, false)) {
+            throw new AssertionError("Auto-pull LAN deve respeitar auto_save_sync=false.");
+        }
+
         System.out.println("NativeSaveSyncTest: OK");
     }
 

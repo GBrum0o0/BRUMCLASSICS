@@ -1430,6 +1430,7 @@ private struct GamingROMDetailView: View {
     @State private var saveConflictDetail = ""
     @State private var actionMessage = ""
     @State private var associationTarget: PocketClassic?
+    @State private var removingDriveCopy = false
 
     private var activeROM: ROMFolderGame { selectedDiscROM ?? rom }
     private var unifiedSources: GamingUnifiedSources? { catalogSnapshot.sourcesByEntryID["local:\(rom.id)"] }
@@ -1437,9 +1438,12 @@ private struct GamingROMDetailView: View {
         let list = unifiedSources?.localROMs ?? []
         return list.isEmpty ? [rom] : list
     }
-    private var missingDriveItems: [ClassicDriveGameItem] {
-        let localNames = Set(availableLocalDiscs.map { $0.filename.lowercased() })
-        return (unifiedSources?.driveItems ?? []).filter { !localNames.contains($0.name.lowercased()) }
+    private var matchedDriveItemForActiveROM: ClassicDriveGameItem? {
+        guard activeROM.relativePath.hasPrefix(ROMFolderScanner.drivePrefix) else { return nil }
+        return (unifiedSources?.driveItems ?? []).first {
+            $0.name.caseInsensitiveCompare(activeROM.filename) == .orderedSame ||
+            ($0.downloadedLocalPath.map { URL(fileURLWithPath: $0).lastPathComponent.caseInsensitiveCompare(activeROM.filename) == .orderedSame } ?? false)
+        }
     }
     private var linkedSourcesSummary: String {
         var labels = [GamingModePresentation.localAvailabilityLabel]
@@ -1604,6 +1608,39 @@ private struct GamingROMDetailView: View {
                         }
                         .buttonStyle(.bordered).tint(BrumTheme.primary)
                         .disabled(store.connection != .online || syncingNativeSave)
+                    }
+                    if let driveItem = matchedDriveItemForActiveROM {
+                        Button(role: .destructive) {
+                            removingDriveCopy = true
+                            Task {
+                                do {
+                                    _ = try await ClassicDriveCloudService.shared.removeLocalCopy(item: driveItem)
+                                    await pocket.refreshROMFolder()
+                                    await MainActor.run {
+                                        removingDriveCopy = false
+                                        actionMessage = "Cópia local removida. O catálogo, saves e arquivo na nuvem foram preservados."
+                                        let remaining = availableLocalDiscs.filter { $0.id != activeROM.id }
+                                        if let next = remaining.first {
+                                            selectedDiscROM = next
+                                        } else {
+                                            dismiss()
+                                        }
+                                    }
+                                } catch {
+                                    await MainActor.run {
+                                        removingDriveCopy = false
+                                        actionMessage = error.localizedDescription
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(removingDriveCopy ? "REMOVENDO CÓPIA LOCAL…" : "Liberar espaço local", systemImage: "trash")
+                                .font(.caption.bold())
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                        }
+                        .buttonStyle(.bordered).tint(.orange)
+                        .disabled(removingDriveCopy)
+                        .accessibilityIdentifier("gaming-rom-remove-local")
                     }
                     if let game = linkedPCGame {
                         Button {
@@ -1884,6 +1921,10 @@ private struct GamingDriveTile: View {
     let openDetails: () -> Void
     let onDownload: () -> Void
 
+    private var supportedOnDevice: Bool {
+        ClassicDriveSupport.isSupportedOnDevice(item)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
@@ -1896,9 +1937,9 @@ private struct GamingDriveTile: View {
                             .aspectRatio(0.72, contentMode: .fit)
                             .overlay {
                                 VStack(spacing: 8) {
-                                    Image(systemName: "icloud.and.arrow.down.fill")
+                                    Image(systemName: supportedOnDevice ? "icloud.and.arrow.down.fill" : "desktopcomputer")
                                         .font(.system(size: 30, weight: .semibold))
-                                        .foregroundStyle(Color.cyan)
+                                        .foregroundStyle(supportedOnDevice ? Color.cyan : Color.orange)
                                     Text(platformLabel)
                                         .font(.caption2.bold())
                                         .foregroundStyle(BrumTheme.muted)
@@ -1909,31 +1950,37 @@ private struct GamingDriveTile: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Ver detalhes de \(item.title)")
 
-                Button(action: onDownload) {
-                    ZStack {
-                        Circle().fill(BrumTheme.background.opacity(0.9))
-                        Circle().stroke((isDownloading ? Color.orange : Color.cyan).opacity(0.75), lineWidth: 1)
-                        if isDownloading {
-                            ProgressView().tint(.orange).controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 19, weight: .bold))
-                                .foregroundStyle(Color.cyan)
+                if supportedOnDevice {
+                    Button(action: onDownload) {
+                        ZStack {
+                            Circle().fill(BrumTheme.background.opacity(0.9))
+                            Circle().stroke((isDownloading ? Color.orange : Color.cyan).opacity(0.75), lineWidth: 1)
+                            if isDownloading {
+                                ProgressView().tint(.orange).controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.system(size: 19, weight: .bold))
+                                    .foregroundStyle(Color.cyan)
+                            }
                         }
+                        .frame(width: 34, height: 34)
                     }
-                    .frame(width: 34, height: 34)
+                    .buttonStyle(.plain)
+                    .padding(8)
+                    .accessibilityLabel(isDownloading ? "Cancelar download de \(item.title)" : "Baixar \(item.title) do Google Drive")
+                    .accessibilityIdentifier("gaming-drive-download-\(item.id)")
                 }
-                .buttonStyle(.plain)
-                .padding(8)
-                .accessibilityLabel(isDownloading ? "Cancelar download de \(item.title)" : "Baixar \(item.title) do Google Drive")
-                .accessibilityIdentifier("gaming-drive-download-\(item.id)")
             }
 
             Button(action: openDetails) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(platformLabel).font(.caption2.bold()).tracking(1).foregroundStyle(BrumTheme.muted)
                     Text(item.title).font(.subheadline.bold()).foregroundStyle(BrumTheme.text).lineLimit(2).multilineTextAlignment(.leading)
-                    if isDownloading {
+                    if !supportedOnDevice {
+                        Text(matchedPC != nil ? "Incompatível · PC" : ClassicAvailabilityState.incompatible.label)
+                            .font(.caption2.bold())
+                            .foregroundStyle(.orange)
+                    } else if isDownloading {
                         let pctText = progress.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
                         Text("Baixando… \(pctText)")
                             .font(.caption2.bold())
@@ -1966,6 +2013,9 @@ private struct GamingDriveDetailView: View {
     @State private var statusMessage = ""
     @State private var downloadedROM: ROMFolderGame?
     @State private var launchIntegrated = false
+    @State private var removingLocal = false
+    @State private var showCompanionSwitch = false
+    @State private var companionTargetGame: Game?
 
     init(item: ClassicDriveGameItem, matchedPC: Game?) {
         self.item = item
@@ -1976,6 +2026,19 @@ private struct GamingDriveDetailView: View {
     private var driveDiscs: [ClassicDriveGameItem] {
         let list = catalogSnapshot.sourcesByEntryID["drive:\(item.id)"]?.driveItems ?? []
         return list.isEmpty ? [currentItem] : list
+    }
+
+    private var isSupportedOnDevice: Bool {
+        ClassicDriveSupport.isSupportedOnDevice(currentItem)
+    }
+
+    private var resolvedPCGame: Game? {
+        if let matchedPC, matchedPC.installed { return matchedPC }
+        let cleaned = ROMTitleRules.clean(currentItem.title)
+        return store.snapshot.games.first {
+            $0.installed && GamingModeCatalog.isEligibleComputerClassic($0) &&
+            ROMTitleRules.clean($0.title).caseInsensitiveCompare(cleaned) == .orderedSame
+        }
     }
 
     private var resolvedPlatform: String {
@@ -1995,8 +2058,16 @@ private struct GamingDriveDetailView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     GamingHero(title: currentItem.title, platform: resolvedPlatform, artwork: GamingArtwork(game: matchedPC, rom: downloadedROM)) {
                         VStack(alignment: .leading, spacing: 10) {
-                            GamingAvailabilityBadge(kind: downloadedROM != nil ? .available : (downloading ? .downloading : .inCloud))
-                            if let rom = downloadedROM {
+                            GamingAvailabilityBadge(
+                                kind: !isSupportedOnDevice
+                                    ? .unavailable
+                                    : (downloadedROM != nil ? .available : (downloading ? .downloading : .inCloud))
+                            )
+                            if !isSupportedOnDevice {
+                                Text("Console sem emulação nativa neste iPhone. Você pode jogar remotamente no PC.")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            } else if let rom = downloadedROM {
                                 Text("Salvo em \(rom.filename) para jogar offline.")
                                     .font(.caption)
                                     .foregroundStyle(BrumTheme.primary)
@@ -2027,7 +2098,28 @@ private struct GamingDriveDetailView: View {
                         }
                     }
 
-                    if let rom = downloadedROM {
+                    if !isSupportedOnDevice {
+                        BrumCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Incompatível com execução nativa no iPhone")
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.orange)
+                                Text("O sistema \(resolvedPlatform) não possui suporte nativo neste aparelho. O download local não é oferecido para evitar arquivos não jogáveis.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Button {
+                            triggerCompanionPCPlay()
+                        } label: {
+                            Label("Jogar no computador (Companion)", systemImage: "desktopcomputer")
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .accessibilityIdentifier("gaming-drive-companion-pc")
+                    } else if let rom = downloadedROM {
                         Button {
                             launchIntegrated = true
                         } label: {
@@ -2037,6 +2129,18 @@ private struct GamingDriveDetailView: View {
                         }
                         .buttonStyle(PrimaryButtonStyle())
                         .accessibilityIdentifier("gaming-drive-detail-play")
+
+                        Button(role: .destructive) {
+                            removeLocalCopy()
+                        } label: {
+                            Label(removingLocal ? "REMOVENDO CÓPIA LOCAL…" : "Liberar espaço local", systemImage: "trash")
+                                .font(.caption.bold())
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.orange)
+                        .disabled(removingLocal)
+                        .accessibilityIdentifier("gaming-drive-remove-local")
                     } else if downloading {
                         VStack(alignment: .leading, spacing: 10) {
                             if let progressFraction {
@@ -2069,12 +2173,25 @@ private struct GamingDriveDetailView: View {
                         .tint(.cyan)
                         .foregroundStyle(.black)
                         .accessibilityIdentifier("gaming-drive-detail-download")
+                        if currentItem.downloadedLocalPath != nil {
+                            Button(role: .destructive) {
+                                removeLocalCopy()
+                            } label: {
+                                Label(removingLocal ? "REMOVENDO CÓPIA LOCAL…" : "Liberar espaço local", systemImage: "trash")
+                                    .font(.caption.bold())
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.orange)
+                            .disabled(removingLocal)
+                            .accessibilityIdentifier("gaming-drive-remove-local")
+                        }
                     }
 
                     if !statusMessage.isEmpty {
                         Text(statusMessage)
                             .font(.caption)
-                            .foregroundStyle(statusMessage.lowercased().contains("falha") || statusMessage.lowercased().contains("erro") ? Color.orange : BrumTheme.primary)
+                            .foregroundStyle(statusMessage.lowercased().contains("falha") || statusMessage.lowercased().contains("erro") || statusMessage.lowercased().contains("não") || statusMessage.lowercased().contains("offline") ? Color.orange : BrumTheme.primary)
                     }
 
                     GamingInfoCard(title: "Informações do jogo", items: [
@@ -2104,6 +2221,11 @@ private struct GamingDriveDetailView: View {
                 IntegratedEmulatorView(rom: downloadedROM, returnsToPortrait: false)
             }
         }
+        .sheet(isPresented: $showCompanionSwitch) {
+            CompanionGamePicker(initialGame: companionTargetGame)
+                .environmentObject(store)
+                .preferredColorScheme(.dark)
+        }
     }
 
     private var progressSummary: String {
@@ -2120,6 +2242,55 @@ private struct GamingDriveDetailView: View {
     private func refreshDownloadedROM() {
         let filename = (currentItem.downloadedLocalPath.map { URL(fileURLWithPath: $0).lastPathComponent }) ?? currentItem.name
         downloadedROM = pocket.romFolderGames.first { $0.filename.caseInsensitiveCompare(filename) == .orderedSame }
+    }
+
+    private func removeLocalCopy() {
+        removingLocal = true
+        statusMessage = ""
+        Task {
+            do {
+                let updated = try await ClassicDriveCloudService.shared.removeLocalCopy(item: currentItem)
+                await pocket.refreshROMFolder()
+                await MainActor.run {
+                    currentItem = updated
+                    downloadedROM = nil
+                    removingLocal = false
+                    statusMessage = "Cópia local removida. O catálogo, saves e arquivo na nuvem foram preservados."
+                }
+            } catch {
+                await MainActor.run {
+                    removingLocal = false
+                    statusMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func triggerCompanionPCPlay() {
+        guard store.isPaired else {
+            statusMessage = "Computador não pareado. Pareie este iPhone em Perfil para jogar via Companion."
+            return
+        }
+        guard store.connection == .online else {
+            statusMessage = "Computador offline na rede local. Abra o Brum Classics Desktop para jogar via Companion."
+            return
+        }
+        guard let pcGame = resolvedPCGame, pcGame.installed else {
+            statusMessage = "Este jogo não foi encontrado instalado na biblioteca do computador pareado."
+            return
+        }
+        if store.canSwitchCompanionGame {
+            companionTargetGame = pcGame
+            showCompanionSwitch = true
+            return
+        }
+        statusMessage = "Iniciando \(pcGame.title) no computador…"
+        Task {
+            let err = await store.launchBCard(pcGame)
+            await MainActor.run {
+                statusMessage = err ?? "Jogo iniciado no computador."
+            }
+        }
     }
 
     private func startDownload() {
@@ -2284,6 +2455,29 @@ private struct GamingGameView: View {
                             }
                             .buttonStyle(PrimaryButtonStyle())
                             .accessibilityIdentifier("gaming-pc-drive-play-local")
+
+                            Button(role: .destructive) {
+                                Task {
+                                    do {
+                                        _ = try await ClassicDriveCloudService.shared.removeLocalCopy(item: driveItem)
+                                        await pocket.refreshROMFolder()
+                                        await MainActor.run {
+                                            self.downloadedROM = nil
+                                            self.launchState = "Cópia local removida. O catálogo, saves e arquivo na nuvem foram preservados."
+                                        }
+                                    } catch {
+                                        await MainActor.run {
+                                            self.launchState = error.localizedDescription
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label("Liberar espaço local", systemImage: "trash")
+                                    .font(.caption.bold())
+                                    .frame(maxWidth: .infinity, minHeight: 42)
+                            }
+                            .buttonStyle(.bordered).tint(.orange)
+                            .accessibilityIdentifier("gaming-pc-drive-remove-local")
                         } else if downloadingDrive {
                             HStack(spacing: 10) {
                                 ProgressView(value: driveProgress ?? 0).tint(.cyan)

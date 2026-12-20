@@ -162,13 +162,80 @@ public final class ClassicDriveCloudService {
         }
     }
 
+    public synchronized boolean removeLocalCopy(String fileId) throws Exception {
+        if (fileId == null || fileId.trim().isEmpty()) return false;
+        if (activeDownloads.containsKey(fileId)) {
+            throw new IllegalStateException("Cancele o download em andamento antes de remover a cópia local.");
+        }
+        CloudGameEntry entry = checkpoint.itemsById.get(fileId);
+        if (entry == null) return false;
+        File internalDir = new File(context.getFilesDir(), "drive-roms");
+        File externalDir = context.getExternalFilesDir("drive-roms");
+        boolean removed = ClassicDriveCloudRules.removeLocalCopyFromEntry(
+                entry, getStorageDirectory(), internalDir, externalDir);
+        if (removed) {
+            checkpoint.updatedAtMs = System.currentTimeMillis();
+            saveCheckpoint(checkpoint);
+            if (repository != null) {
+                repository.clearDownloadedClassicLocation(fileId);
+            }
+        }
+        return removed;
+    }
+
+    public File verifyLocalCopyIntegrity(String fileId) throws Exception {
+        CloudGameEntry target;
+        synchronized (this) {
+            target = checkpoint.itemsById.get(fileId);
+        }
+        if (target == null || !ClassicDriveCloudRules.isAvailabilityPlayableLocally(target.downloadedLocalPath)) {
+            throw new IllegalStateException("Cópia local do Google Drive ausente.");
+        }
+        File file = new File(target.downloadedLocalPath);
+        ClassicDriveCloudRules.verifyChecksum(file, target.md5Checksum, target.sha256Checksum);
+        return file;
+    }
+
+    private void enrichDriveV3MetadataIfAuthenticated(CloudGameEntry target) {
+        if (target == null) return;
+        if (!target.md5Checksum.isEmpty() || !target.sha256Checksum.isEmpty()) return;
+        String token = getBearerToken();
+        if (token == null || token.trim().isEmpty()) return;
+        HttpURLConnection conn = null;
+        try {
+            String apiUrl = "https://www.googleapis.com/drive/v3/files/"
+                    + java.net.URLEncoder.encode(target.id, StandardCharsets.UTF_8.name())
+                    + "?fields=id,name,size,md5Checksum,sha256Checksum&supportsAllDrives=true";
+            if (!ClassicDriveCloudRules.isAllowedDriveApiUrl(apiUrl)) return;
+            conn = (HttpURLConnection) new URL(apiUrl).openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("User-Agent", "BRUMCLASSICS");
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return;
+            String body = readSmallHtml(conn.getInputStream());
+            JSONObject obj = new JSONObject(body);
+            String md5 = obj.optString("md5Checksum", "").trim().toLowerCase(Locale.ROOT);
+            String sha256 = obj.optString("sha256Checksum", "").trim().toLowerCase(Locale.ROOT);
+            synchronized (this) {
+                if (target.md5Checksum.isEmpty() && !md5.isEmpty()) target.md5Checksum = md5;
+                if (target.sha256Checksum.isEmpty() && !sha256.isEmpty()) target.sha256Checksum = sha256;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private File executeDownload(CloudGameEntry target, AtomicBoolean cancelled, DownloadProgressListener listener) throws Exception {
         File dir = getStorageDirectory();
         String safeName = new File(target.name).getName();
         File finalFile = new File(dir, target.id + "_" + safeName);
         File tempFile = new File(dir, target.id + "_" + safeName + ".part");
         try {
+            enrichDriveV3MetadataIfAuthenticated(target);
             long received = executeDownloadAttempt(target, target.downloadUrl, tempFile, cancelled, listener, true);
+            ClassicDriveCloudRules.verifyChecksum(tempFile, target.md5Checksum, target.sha256Checksum);
             if (finalFile.exists() && !finalFile.delete()) {
                 throw new IOException("Não foi possível atualizar o arquivo local.");
             }
@@ -191,6 +258,8 @@ public final class ClassicDriveCloudService {
         } catch (Exception err) {
             tempFile.delete();
             synchronized (this) {
+                target.downloadedLocalPath = "";
+                target.downloadedBytes = 0L;
                 target.downloadStatus = "cloud";
                 target.downloadError = err.getMessage() == null ? "Falha no download" : err.getMessage();
                 saveCheckpointQuietly();
@@ -350,6 +419,8 @@ public final class ClassicDriveCloudService {
             obj.put("sizeBytes", e.sizeBytes);
             obj.put("systemHint", e.systemHint);
             obj.put("downloadUrl", e.downloadUrl);
+            obj.put("md5Checksum", e.md5Checksum);
+            obj.put("sha256Checksum", e.sha256Checksum);
             obj.put("downloadedLocalPath", e.downloadedLocalPath);
             obj.put("downloadedBytes", e.downloadedBytes);
             obj.put("downloadStatus", e.downloadStatus);
@@ -414,6 +485,8 @@ public final class ClassicDriveCloudService {
                     obj.optString("systemHint"),
                     obj.optString("downloadUrl")
                 );
+                entry.md5Checksum = obj.optString("md5Checksum", "");
+                entry.sha256Checksum = obj.optString("sha256Checksum", "");
                 entry.downloadedLocalPath = obj.optString("downloadedLocalPath", "");
                 entry.downloadedBytes = obj.optLong("downloadedBytes", 0L);
                 entry.downloadStatus = obj.optString("downloadStatus", ClassicDriveCloudRules.isAvailabilityPlayableLocally(entry.downloadedLocalPath) ? "available" : "cloud");
