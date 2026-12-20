@@ -102,6 +102,7 @@ import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
 import com.brumclassics.mobile.emulation.PspAutoSaveSync;
 import com.brumclassics.mobile.sync.MobileSyncState;
 import com.brumclassics.mobile.ui.CompanionSwitchDialog;
+import com.brumclassics.mobile.ui.CompanionTrackpadDialog;
 import com.brumclassics.mobile.ui.QrScannerActivity;
 import com.brumclassics.mobile.update.MobileUpdateManager;
 
@@ -239,6 +240,7 @@ public final class MainActivity extends Activity {
     private org.json.JSONObject sessionStatus = new org.json.JSONObject();
     private org.json.JSONObject companion = new org.json.JSONObject();
     private CompanionSwitchDialog companionSwitchDialog;
+    private CompanionTrackpadDialog companionTrackpadDialog;
     private org.json.JSONObject performance = new org.json.JSONObject();
     private org.json.JSONObject notificationSnapshot = new org.json.JSONObject();
     private final Map<String, TextView> performanceValues = new HashMap<>();
@@ -384,6 +386,10 @@ public final class MainActivity extends Activity {
                 } else if ("remote_gamepad_session".equals(type)) {
                     activeRemoteGamepadSession = (payload != null && payload.optBoolean("active", false)) ? payload : null;
                     if ("gaming".equals(currentScreen)) showGamingMode();
+                } else if ("remote_input_state".equals(type)) {
+                    boolean enabled = payload != null && payload.optBoolean("enabled", false);
+                    if (companionTrackpadDialog != null) companionTrackpadDialog.onRemoteInputStateChanged(enabled);
+                    if ("companion".equals(currentScreen)) showCompanion();
                 } else if ("install_changed".equals(type)) {
                     org.json.JSONObject update = payload.optJSONObject("update");
                     syncDetail = update == null ? "Download atualizado" : "Download · " + Math.round(update.optDouble("percent", 0)) + "% · " + update.optString("state", "em andamento");
@@ -619,6 +625,7 @@ public final class MainActivity extends Activity {
         if (achievementOverlay != null) achievementOverlay.destroy();
         handler.removeCallbacks(performanceExpiry);
         if (companionSwitchDialog != null) companionSwitchDialog.close();
+        if (companionTrackpadDialog != null) companionTrackpadDialog.close();
         bridgeClient.close();
         updateManager.close();
         retroAchievements.close();
@@ -676,6 +683,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         if (companionSwitchDialog != null) companionSwitchDialog.pause();
+        if (companionTrackpadDialog != null) companionTrackpadDialog.pause();
         pspAutoForeground = false;
         handler.removeCallbacks(pspAutoRetry);
         handler.removeCallbacks(nativeAutoRetry);
@@ -850,6 +858,11 @@ public final class MainActivity extends Activity {
         companionSwitchDialog.show(games, "connected".equals(syncState));
     }
 
+    private void openCompanionTrackpad() {
+        if (companionTrackpadDialog == null) companionTrackpadDialog = new CompanionTrackpadDialog(this, bridgeClient);
+        companionTrackpadDialog.show();
+    }
+
     private void showCompanion() {
         performanceValues.clear();
         performancePanel = null;
@@ -867,6 +880,13 @@ public final class MainActivity extends Activity {
         Button computerLibrary = button("BIBLIOTECA DO COMPUTADOR");
         computerLibrary.setOnClickListener(v -> openCompanionLibrary());
         page.addView(computerLibrary, margins(-1, 0, -1, 16, 48));
+        if (bridgeClient.isRemoteTrackpadSupported()) {
+            Button trackpadButton = button(bridgeClient.isRemoteInputEnabled()
+                    ? "TRACKPAD & TECLADO · ATIVO"
+                    : "TRACKPAD & TECLADO (OPT-IN)");
+            trackpadButton.setOnClickListener(v -> openCompanionTrackpad());
+            page.addView(trackpadButton, margins(-1, 0, -1, 16, 48));
+        }
 
         String activeGameId = companion.optString("gameId", "");
         Game activeGame = null;

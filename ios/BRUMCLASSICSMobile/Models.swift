@@ -12,6 +12,7 @@ struct LibrarySnapshot: Codable, Equatable {
     var notifications: MobileNotificationSnapshot?
     var experience: MobileExperience?
     var launcher: LauncherCapabilities? = nil
+    var capabilities: SnapshotCapabilities? = nil
     var libraryAuthoritativeEmpty: Bool? = nil
     var hasMore: Bool? = nil
     var nextCursor: String? = nil
@@ -21,6 +22,17 @@ struct LibrarySnapshot: Codable, Equatable {
 
 struct LauncherCapabilities: Codable, Equatable {
     let companionSwitchVersion: Int?
+}
+
+struct SnapshotCapabilities: Codable, Equatable {
+    let compactSnapshot: Bool?
+    let paginatedLibrary: Bool?
+    let companionSwitchVersion: Int?
+    let snapshotVersion: Int?
+    let onDemandGameAchievements: Bool?
+    let profileLockStatus: Bool?
+    let remoteTrackpad: Bool?
+    let remoteInputEnabled: Bool?
 }
 
 struct MobileExperience: Codable, Equatable {

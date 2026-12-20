@@ -29,6 +29,8 @@ final class AppStore: ObservableObject {
     @Published private(set) var activeSaveSyncCount = 0
     @Published private(set) var pendingPspSaveSyncCount = 0
     @Published private(set) var activeRemoteGamepadSession: MurbRemoteLaunchTarget?
+    @Published private(set) var remoteInputEnabled = false
+    @Published private(set) var remoteInputStatusMessage: String?
     @Published var selectedGame: Game?
     @Published var message: String?
 
@@ -77,6 +79,7 @@ final class AppStore: ObservableObject {
     var activeGame: Game? { guard snapshot.companion?.active == true else { return nil }; return snapshot.games.first { $0.id == snapshot.companion?.gameId } }
     var companionGame: Game? { guard let game = activeGame, game.notes.hasContent else { return nil }; return game }
     var canSwitchCompanionGame: Bool { connection == .online && snapshot.launcher?.companionSwitchVersion == 1 }
+    var canUseRemoteTrackpad: Bool { isPaired && snapshot.capabilities?.remoteTrackpad == true }
     var canCaptureMoment: Bool { connection == .online && activeGame != nil && !capturingMoment }
     var syncSummary: MobileSyncSummary { .make(connection: connection, paired: isPaired, cachedGames: snapshot.games.count, pending: pendingCount, lastSuccess: lastSuccessfulSyncAt, profileLocked: isProfileLocked) }
     var syncIndicatorState: SyncIndicatorState {
@@ -366,6 +369,8 @@ final class AppStore: ObservableObject {
         SecureStore.remove(Self.tokenAccount)
         UserDefaults.standard.removeObject(forKey: Self.configurationKey)
         configuration = nil; connection = .offline
+        remoteInputEnabled = false
+        remoteInputStatusMessage = nil
         isSyncing = false
         lastSyncFailed = false
         pokedexSyncFailed = false
@@ -422,6 +427,7 @@ final class AppStore: ObservableObject {
                     }
                     let previousPerformance = self.snapshot.performance
                     if !keepCachedLibrary { self.snapshot = fresh }
+                    self.remoteInputEnabled = fresh.capabilities?.remoteInputEnabled ?? false
                     self.applyLocalLaunches()
                     if previousPerformance?.sampledAt != fresh.performance?.sampledAt { self.performanceReceivedUptime = fresh.performance?.active == true ? ProcessInfo.processInfo.systemUptime : nil }
                     await self.overlayPending(expectedFingerprint: fingerprint)
@@ -590,6 +596,49 @@ final class AppStore: ObservableObject {
             return .success(result)
         } catch {
             return .failure(error)
+        }
+    }
+
+    func sendRemoteInput(_ payload: [String: Any], preferWebSocket: Bool = false) async {
+        guard isPaired, canUseRemoteTrackpad else {
+            remoteInputStatusMessage = "Trackpad remoto indisponível para este pareamento."
+            return
+        }
+        do {
+            let res = try await bridge.sendRemoteInput(payload, preferWebSocket: preferWebSocket)
+            if res.ok {
+                remoteInputStatusMessage = nil
+            } else {
+                if res.code == "REMOTE_INPUT_DISABLED" {
+                    remoteInputEnabled = false
+                }
+                remoteInputStatusMessage = Self.remoteInputErrorMessage(for: res.code)
+            }
+        } catch {
+            remoteInputStatusMessage = error.localizedDescription
+        }
+    }
+
+    nonisolated static func remoteInputErrorMessage(for code: String?) -> String {
+        switch code {
+        case "REMOTE_INPUT_DISABLED":
+            return "Controle remoto desativado no computador. Ative em Configurações → MÓVEL."
+        case "INPUT_BLOCKED_ELEVATED_WINDOW":
+            return "Janela elevada ativa no PC — entrada bloqueada pelo Windows (UIPI)."
+        case "SECURE_DESKTOP_ACTIVE":
+            return "Tela protegida ou bloqueio do Windows ativo — entrada bloqueada."
+        case "PROFILE_LOCKED":
+            return "Desbloqueie o perfil ativo no computador para continuar."
+        case "LAN_ORIGIN_REQUIRED":
+            return "Disponível apenas na mesma rede local (LAN)."
+        case "SECURE_TRANSPORT_REQUIRED":
+            return "Conexão TLS obrigatória para controle remoto."
+        case "RATE_LIMITED":
+            return "Muitos comandos em sequência; aguarde um instante."
+        case "INVALID_OP":
+            return "Comando não permitido pelo controle remoto."
+        default:
+            return "Não foi possível enviar o comando ao computador."
         }
     }
 
@@ -860,6 +909,24 @@ final class AppStore: ObservableObject {
                 )
             } else {
                 activeRemoteGamepadSession = nil
+            }
+            return
+        }
+        if event["type"] as? String == "remote_input_state" {
+            remoteInputEnabled = (event["enabled"] as? Bool) ?? false
+            if !remoteInputEnabled {
+                remoteInputStatusMessage = "Desativado no computador. Ative em Configurações → MÓVEL."
+            } else {
+                remoteInputStatusMessage = nil
+            }
+            return
+        }
+        if event["type"] as? String == "remote_input_result" {
+            let ok = (event["ok"] as? Bool) ?? false
+            if ok {
+                remoteInputStatusMessage = nil
+            } else {
+                remoteInputStatusMessage = Self.remoteInputErrorMessage(for: event["code"] as? String)
             }
             return
         }

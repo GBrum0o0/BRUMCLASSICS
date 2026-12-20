@@ -50,6 +50,16 @@ struct CompanionView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("companion-switch-open")
                 }
+                if store.isPaired && store.snapshot.capabilities?.remoteTrackpad == true {
+                    NavigationLink { CompanionTrackpadView() } label: {
+                        SettingsRow(
+                            icon: "rectangle.and.hand.point.up.left",
+                            title: "TRACKPAD & TECLADO",
+                            detail: store.remoteInputEnabled ? "Ativo no computador · controle remoto opt-in" : "Desativado no PC · ative em Configurações → Móvel"
+                        )
+                    }
+                    .accessibilityIdentifier("companion-trackpad-link")
+                }
                 if store.pendingCount > 0 { Text("\(store.pendingCount) alteração(ões) salva(s) no iPhone aguardando sincronização.").font(.caption).foregroundStyle(BrumTheme.primary) }
                 NavigationLink { MomentsView() } label: { SettingsRow(icon: "photo.on.rectangle.angled", title: "BRUMMOMENTS", detail: "Sua galeria pessoal, disponível offline") }
                     .accessibilityIdentifier("companion-moments-link")

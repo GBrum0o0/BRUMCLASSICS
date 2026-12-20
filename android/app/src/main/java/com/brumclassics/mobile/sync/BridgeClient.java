@@ -808,6 +808,10 @@ public final class BridgeClient {
         });
     }
 
+    public interface RemoteInputCallback {
+        void onResult(boolean ok, String code);
+    }
+
     public void sendRemote(String command, JSONObject payload, PairCallback callback) {
         if (!isConfigured()) { callback.onError("Conecte este celular ao launcher primeiro."); return; }
         executor.execute(() -> {
@@ -845,7 +849,73 @@ public final class BridgeClient {
 
     private final Context context;
     private final SharedPreferences preferences;
+    public void sendRemoteInput(JSONObject payload, RemoteInputCallback callback) {
+        if (!isConfigured()) {
+            if (callback != null) post(() -> callback.onResult(false, "NOT_PAIRED"));
+            return;
+        }
+        final String serialized = payload == null ? "{}" : payload.toString();
+        remoteInputExecutor.execute(() -> {
+            HttpURLConnection connection = null;
+            byte[] bytes = serialized.getBytes(StandardCharsets.UTF_8);
+            try {
+                String host = resolveReachableHost(false);
+                int port = preferences.getInt("port", 46991);
+                connection = open("https://" + host + ":" + port + "/v1/remote-input", "POST", true, 3000);
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(bytes.length);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(bytes);
+                }
+                int code = connection.getResponseCode();
+                if (code == 401) {
+                    clearPairing();
+                    if (callback != null) post(() -> callback.onResult(false, "DEVICE_REVOKED"));
+                    return;
+                }
+                String responseText = readAnyResponse(connection, 16 * 1024);
+                JSONObject parsed = responseText.isEmpty() ? new JSONObject() : new JSONObject(responseText);
+                boolean ok = parsed.optBoolean("ok", code >= 200 && code < 300);
+                String errCode = parsed.optString("code", ok ? "" : "REMOTE_INPUT_FAILED");
+                if ("REMOTE_INPUT_DISABLED".equals(errCode)) {
+                    remoteInputEnabled = false;
+                }
+                if (callback != null) post(() -> callback.onResult(ok, errCode));
+            } catch (Exception error) {
+                if (callback != null) post(() -> callback.onResult(false, "UNREACHABLE"));
+            } finally {
+                java.util.Arrays.fill(bytes, (byte) 0);
+                if (connection != null) {
+                    try { connection.disconnect(); } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
+    private static String readAnyResponse(HttpURLConnection connection, int maxBytes) throws Exception {
+        InputStream stream = connection.getResponseCode() >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        if (stream == null) return "";
+        try (InputStream in = stream) {
+            byte[] buf = new byte[1024];
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            int read;
+            int total = 0;
+            while ((read = in.read(buf)) != -1) {
+                total += read;
+                if (total > maxBytes) break;
+                out.write(buf, 0, read);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
     private final ExecutorService executor = Executors.newFixedThreadPool(5);
+    private final ExecutorService remoteInputExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "BRUM-remote-input");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final ExecutorService companionExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService probeExecutor = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "BRUM-bridge-probe");
@@ -876,6 +946,8 @@ public final class BridgeClient {
     private final Object companionPairingLock = new Object();
     private final AtomicInteger companionPairingGeneration = new AtomicInteger();
     private volatile int companionSwitchCapabilityGeneration = -1;
+    private volatile int remoteTrackpadCapabilityGeneration = -1;
+    private volatile boolean remoteInputEnabled = false;
     private final Object networkCallbackLock = new Object();
     private ConnectivityManager.NetworkCallback networkCallback = null;
     private boolean initialNetworkSeen = false;
@@ -917,6 +989,16 @@ public final class BridgeClient {
         return !preferences.getString("host", "").isEmpty()
             && !preferences.getString("token", "").isEmpty()
             && !preferences.getString("tls_pin", "").isEmpty();
+    }
+
+    public boolean isRemoteTrackpadSupported() {
+        synchronized (companionPairingLock) {
+            return isConfigured() && remoteTrackpadCapabilityGeneration == companionPairingGeneration.get();
+        }
+    }
+
+    public boolean isRemoteInputEnabled() {
+        return isConfigured() && remoteInputEnabled;
     }
 
     public CompanionSwitchSession companionSwitchSession() {
@@ -1242,6 +1324,8 @@ public final class BridgeClient {
                     synchronized (companionPairingLock) {
                         companionPairingGeneration.incrementAndGet();
                         companionSwitchCapabilityGeneration = -1;
+                        remoteTrackpadCapabilityGeneration = -1;
+                        remoteInputEnabled = false;
                         preferences.edit()
                                 .putString("host", host)
                                 .putString("alternate_hosts", android.text.TextUtils.join(",", safeAlternates))
@@ -1292,6 +1376,11 @@ public final class BridgeClient {
                     companionSwitchCapabilityGeneration = launcher != null
                         && launcher.optInt("companionSwitchVersion", 0) == CompanionSwitchProtocol.VERSION
                         ? pairingGeneration : -1;
+                    JSONObject capabilities = root.optJSONObject("capabilities");
+                    remoteTrackpadCapabilityGeneration = capabilities != null
+                        && capabilities.optBoolean("remoteTrackpad", false)
+                        ? pairingGeneration : -1;
+                    remoteInputEnabled = capabilities != null && capabilities.optBoolean("remoteInputEnabled", false);
                     if (SnapshotResilienceRules.shouldPreserveCachedLibrary(
                             freshGames.length(), cachedHadGames, authoritativeEmpty)) {
                         postError(SnapshotResilienceRules.EMPTY_SNAPSHOT_NOTICE);
@@ -1923,6 +2012,9 @@ public final class BridgeClient {
             realtimeRetryMs.set(REALTIME_MIN_RETRY_MS);
             JSONObject payload = new JSONObject(raw);
             String type = payload.optString("type", eventType);
+            if ("remote_input_state".equals(type)) {
+                remoteInputEnabled = payload.optBoolean("enabled", false);
+            }
             post(() -> { if (listener != null) listener.onEvent(type, payload); });
             boolean libraryEvent = "library_changed".equals(type) || "achievement_unlocked".equals(type)
                 || "collections_changed".equals(type) || "session_completed".equals(type) || "activity_changed".equals(type)
@@ -2075,6 +2167,8 @@ public final class BridgeClient {
         synchronized (companionPairingLock) {
             companionPairingGeneration.incrementAndGet();
             companionSwitchCapabilityGeneration = -1;
+            remoteTrackpadCapabilityGeneration = -1;
+            remoteInputEnabled = false;
             preferences.edit().clear().apply();
         }
     }
@@ -2082,6 +2176,7 @@ public final class BridgeClient {
     public void close() {
         stopRealtime();
         executor.shutdownNow();
+        remoteInputExecutor.shutdownNow();
         companionExecutor.shutdownNow();
         probeExecutor.shutdownNow();
     }

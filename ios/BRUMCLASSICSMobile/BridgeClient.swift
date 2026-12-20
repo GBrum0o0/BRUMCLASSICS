@@ -120,6 +120,43 @@ actor BridgeClient {
     struct StreamingLaunchResult: Decodable { let ok: Bool; let session: StreamingSession }
     struct NotificationReadResponse: Decodable { let ok: Bool; let unread: Int }
     struct MomentResponse: Decodable { let id: String; let gameId: String; let gameTitle: String; let capturedAt: String; let imagePath: String }
+    struct RemoteInputResult: Decodable, Equatable { let ok: Bool; let code: String? }
+
+    func sendRemoteInput(_ payload: [String: Any], preferWebSocket: Bool = false) async throws -> RemoteInputResult {
+        if preferWebSocket, let socket, socket.state == .running {
+            let envelope: [String: Any] = [
+                "type": "remote_input",
+                "requestId": UUID().uuidString,
+                "payload": payload
+            ]
+            let data = try JSONSerialization.data(withJSONObject: envelope)
+            if let text = String(data: data, encoding: .utf8) {
+                try await socket.send(.string(text))
+                return RemoteInputResult(ok: true, code: nil)
+            }
+        }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let host = try await resolveReachableHost(force: false)
+        guard var request = try makeRequest(path: "/v1/remote-input", authenticated: true, overrideHost: host, timeout: 4) else {
+            throw BridgeError.notPaired
+        }
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw BridgeError.invalidResponse("Resposta de rede inválida.")
+        }
+        if http.statusCode == 401 { throw BridgeError.unauthorized }
+        if http.statusCode == 423 { return RemoteInputResult(ok: false, code: "PROFILE_LOCKED") }
+        if let decoded = try? JSONDecoder().decode(RemoteInputResult.self, from: data) {
+            return decoded
+        }
+        if (200...299).contains(http.statusCode) {
+            return RemoteInputResult(ok: true, code: nil)
+        }
+        return RemoteInputResult(ok: false, code: "REMOTE_INPUT_FAILED")
+    }
 
     private let delegate = PinnedSessionDelegate()
     private lazy var session: URLSession = {
