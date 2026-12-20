@@ -21,12 +21,22 @@
       "tintColor": "#10B981",
       "category": "games",
       "screenshotURLs": [],
-      "version": "0.48.0",
-      "versionDate": "2026-12-20T20:25:42Z",
-      "versionDescription": "# BRUMCLASSICS+ iOS 0.48.0 — build 81\n\n- **Companion (A5/A6):** selecao e troca bidirecional de jogos instalados do PC e suporte condicional ao mini trackpad e teclado remoto pareado via TLS.\n- **Comunicacao PC <-> iPhone (B1/B2):** timeout de 20 s, guarda de cache vazio, ETag persistido, HTTP 423 para perfil bloqueado, cards comuns sem nome interno de backend e notificacoes ocultas preservadas.\n- **Brum Cloud (D3/D4):** conferencia MD5/SHA-256 nos downloads do Drive, botao Liberar espaco local preservando saves/catalogo, acao Jogar no computador (Companion) em consoles incompativeis, fila offline exclusiva para .srm e pull automatico seguro em LAN.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50671046871. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
-      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.0/BRUMCLASSICS-MOVEL-IOS-0.48.0.ipa",
-      "size": 69667546,
+      "version": "0.48.1",
+      "versionDate": "2026-12-20T22:07:27Z",
+      "versionDescription": "# BRUMCLASSICS+ iOS 0.48.1 — build 82\n\n- Corrige o fechamento inesperado do jogo ao tocar na logo do BRUM CLASSICS durante uma partida no Gaming Mode para abrir as configurações rápidas.\n- Evita sondar serializeSize() sem pausa ou contexto GL ativo ao abrir o menu rápido, corrige apresentação hospedada pelo .fullScreenCover do SwiftUI e blinda save states / persistSaveRAM.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50684470697. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
+      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.1/BRUMCLASSICS-MOVEL-IOS-0.48.1.ipa",
+      "size": 69667860,
       "versions": [
+        {
+          "version": "0.48.1",
+          "buildVersion": "82",
+          "date": "2026-12-20T22:07:27Z",
+          "localizedDescription": "# BRUMCLASSICS+ iOS 0.48.1 — build 82\n\n- Corrige o fechamento inesperado do jogo ao tocar na logo do BRUM CLASSICS durante uma partida no Gaming Mode para abrir as configurações rápidas.\n- Evita sondar serializeSize() sem pausa ou contexto GL ativo ao abrir o menu rápido, corrige apresentação hospedada pelo .fullScreenCover do SwiftUI e blinda save states / persistSaveRAM.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50684470697. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
+          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.1/BRUMCLASSICS-MOVEL-IOS-0.48.1.ipa",
+          "size": 69667860,
+          "sha256": "d2fd4baab51e3567072c058766587507be2d1a4afe7f683d5494158087fa2a0a",
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.48.0",
           "buildVersion": "81",
