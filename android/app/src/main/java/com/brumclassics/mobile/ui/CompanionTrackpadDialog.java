@@ -322,7 +322,7 @@ public final class CompanionTrackpadDialog {
 
     private void dispatchOp(JSONObject op) {
         bridge.sendRemoteInput(op, (ok, code) -> {
-            if (statusView == null) return;
+            if (statusView == null || dialog == null || !dialog.isShowing()) return;
             if (ok) {
                 statusView.setText("Ativo no computador · comando enviado");
                 statusView.setTextColor(ACCENT);
