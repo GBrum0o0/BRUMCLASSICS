@@ -40,6 +40,11 @@ struct BRUMCLASSICSMobileApp: App {
                         }
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .brumLanSaveSynced)) { note in
+                    Task {
+                        await pocket.handleLanSaveSyncedEvent(note.userInfo, launcher: store)
+                    }
+                }
                 .task(id: scenePhase) {
                     guard scenePhase == .active else { return }
                     while !Task.isCancelled {

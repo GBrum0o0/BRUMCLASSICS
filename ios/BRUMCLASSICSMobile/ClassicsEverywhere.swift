@@ -318,6 +318,8 @@ enum DirectSaveSyncOutcome: Sendable {
     private var allSaveQueuesRunning = false
     private var nativeRetryAfter: [String: Date] = [:]
     private var nativeAwaitingUser: Set<String> = []
+    private let nativeSaveQueue = NativeAutoSaveQueue()
+    private let saveConflictStore = SaveConflictStore()
     var saveSyncLocalFilesAvailable: Bool {
         !integratedSessionActive && !preparingIntegratedLaunch && !pspSaveTransferActive
     }
@@ -550,6 +552,17 @@ enum DirectSaveSyncOutcome: Sendable {
             record.title = matched.title
             await update(record)
         }
+        if rom.relativePath.hasPrefix(ROMFolderScanner.drivePrefix) {
+            let cp = await ClassicDriveCloudService.shared.currentCheckpoint()
+            if let driveMatch = cp.items.first(where: { item in
+                if let local = item.downloadedLocalPath {
+                    return URL(fileURLWithPath: local).lastPathComponent.caseInsensitiveCompare(rom.filename) == .orderedSame
+                }
+                return item.name.caseInsensitiveCompare(rom.filename) == .orderedSame
+            }) {
+                _ = try await ClassicDriveCloudService.shared.verifyLocalCopyIntegrity(fileID: driveMatch.id)
+            }
+        }
         activeIntegratedROM = rom
         if IntegratedEmulatorSupport.system(for: rom) == .playStationPortable {
             try PspSaveTransfer.recover(root: PspSaveTransfer.savedataRoot(), historyRoot: PspSaveTransfer.historyRoot())
@@ -567,8 +580,8 @@ enum DirectSaveSyncOutcome: Sendable {
                 retroAchievementsGameID: Int(record.retroAchievementID) ?? 0
             )
         }.value
+        activeIntegratedIdentity = descriptor.identity
         if descriptor.identity.systemID == .playStationPortable {
-            activeIntegratedIdentity = descriptor.identity
             if Self.autoSaveSyncEnabled {
                 setPspSavePending(rom, launcher: launcher, pending: true)
                 if launcher.connection == .online {
@@ -615,21 +628,85 @@ enum DirectSaveSyncOutcome: Sendable {
            launcher.connection == .online {
             await syncPspSaveAutomatically(finishedROM, identity: finishedIdentity, launcher: launcher)
         }
-        if let finishedROM, Self.autoSaveSyncEnabled, launcher.connection == .online,
+        if let finishedROM, Self.autoSaveSyncEnabled,
            IntegratedEmulatorSupport.system(for: finishedROM) != .playStationPortable {
+            await handlePostEmulatorNativeSaveSync(finishedROM, identity: finishedIdentity, launcher: launcher)
+        }
+        await syncHours(launcher: launcher)
+    }
+
+    private func handlePostEmulatorNativeSaveSync(_ rom: ROMFolderGame, identity explicitIdentity: CanonicalGameIdentity?, launcher: AppStore) async {
+        do {
+            let resolvedIdentity: CanonicalGameIdentity
+            if let explicitIdentity {
+                resolvedIdentity = explicitIdentity
+            } else {
+                let stagedROM = try await romFolder.stageForIntegratedPlay(rom)
+                let expectedSystem = IntegratedEmulatorSupport.system(for: rom)
+                resolvedIdentity = try await Task.detached(priority: .userInitiated) {
+                    try ROMContentInspector.inspect(url: stagedROM, filename: rom.filename, expectedSystem: expectedSystem)
+                }.value
+            }
+            guard let local = try NativeSaveTransfer.inspectLocalBatterySave(for: resolvedIdentity) else { return }
+            let record = games.first(where: { $0.filename.caseInsensitiveCompare(rom.filename) == .orderedSame })
+            let gameID = [record?.launcherGameID, launcherGame(for: rom, launcher: launcher)?.id]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
+            let queueEntry = NativeAutoSaveQueue.Entry(
+                gameKey: resolvedIdentity.canonicalGameID,
+                linkedGameId: gameID,
+                title: rom.title,
+                systemId: resolvedIdentity.systemID.rawValue,
+                savePath: local.file.path,
+                manifestPath: local.file.deletingPathExtension().appendingPathExtension("save.json").path,
+                sha256: local.sha256
+            )
+            guard launcher.connection == .online else {
+                try nativeSaveQueue.enqueue(queueEntry)
+                lastSaveSyncSummary = "Sincronização em rede local (LAN): save .srm salvo na fila offline e será enviado ao reconectar."
+                return
+            }
             do {
-                let outcome = try await syncNativeSaveDirectly(finishedROM, launcher: launcher)
+                let outcome = try await syncNativeSaveDirectly(rom, launcher: launcher)
                 switch outcome {
-                case .conflict:
+                case .conflict(let pcRev, let phoneRev, let resolvedID):
+                    try? nativeSaveQueue.enqueue(queueEntry)
+                    nativeSaveQueue.markConflict(gameKey: queueEntry.gameKey, reason: "Conflito entre iPhone e PC; nenhuma versão foi sobrescrita.")
+                    saveConflictStore.record(SaveConflictStore.ConflictRecord(
+                        gameKey: queueEntry.gameKey,
+                        gameId: resolvedID ?? gameID,
+                        title: rom.title,
+                        pcRevisionId: pcRev ?? "",
+                        mobileRevisionId: phoneRev ?? local.revisionId,
+                        savePath: local.file.path,
+                        message: "Conflito 409/divergência preservando as duas revisões."
+                    ))
                     lastSaveSyncSummary = "Conflito no Auto Save Sync: toque em Sincronizar Save com PC."
-                case .synced(let text), .upToDate(let text), .quarantined(let text):
+                case .quarantined(let text):
+                    try? nativeSaveQueue.enqueue(queueEntry)
+                    nativeSaveQueue.markConflict(gameKey: queueEntry.gameKey, reason: text)
+                    saveConflictStore.record(SaveConflictStore.ConflictRecord(
+                        gameKey: queueEntry.gameKey,
+                        gameId: gameID,
+                        title: rom.title,
+                        pcRevisionId: "",
+                        mobileRevisionId: local.revisionId,
+                        savePath: local.file.path,
+                        message: text
+                    ))
+                    lastSaveSyncSummary = text
+                case .synced(let text), .upToDate(let text):
+                    nativeSaveQueue.remove(gameKey: queueEntry.gameKey)
+                    saveConflictStore.remove(gameKey: queueEntry.gameKey)
                     lastSaveSyncSummary = text
                 }
             } catch {
-                lastSaveSyncSummary = "Save local mantido; sincronização pendente: \(error.localizedDescription)"
+                try? nativeSaveQueue.enqueue(queueEntry)
+                nativeSaveQueue.markFailed(gameKey: queueEntry.gameKey, reason: error.localizedDescription)
+                lastSaveSyncSummary = "Save local (.srm) na fila offline; nova tentativa ao reconectar: \(error.localizedDescription)"
             }
+        } catch {
+            lastSaveSyncSummary = "Save local mantido; sincronização pendente: \(error.localizedDescription)"
         }
-        await syncHours(launcher: launcher)
     }
     private func runBoundedPreLaunchSync(_ rom: ROMFolderGame, launcher: AppStore) async {
         await withTaskGroup(of: Void.self) { group in
@@ -742,6 +819,8 @@ enum DirectSaveSyncOutcome: Sendable {
                                                             profileID: catalog.activeProfileId,
                                                             launcherFingerprint: fingerprint)
             }
+            nativeSaveQueue.remove(gameKey: identity.canonicalGameID)
+            saveConflictStore.remove(gameKey: identity.canonicalGameID)
             let msg = "Save já sincronizado com o PC."
             lastSaveSyncSummary = msg
             return .upToDate(msg)
@@ -783,7 +862,9 @@ enum DirectSaveSyncOutcome: Sendable {
             try NativeSaveTransfer.recordSyncedRevision(candidate.revisionId, for: identity,
                                                         profileID: catalog.activeProfileId,
                                                         launcherFingerprint: fingerprint)
-            let msg = "Save do PC aplicado automaticamente no iPhone."
+            nativeSaveQueue.remove(gameKey: identity.canonicalGameID)
+            saveConflictStore.remove(gameKey: identity.canonicalGameID)
+            let msg = "Sincronização em rede local (LAN): save do PC aplicado automaticamente no iPhone."
             lastSaveSyncSummary = msg
             return .synced(msg)
 
@@ -814,6 +895,8 @@ enum DirectSaveSyncOutcome: Sendable {
                 try NativeSaveTransfer.recordSyncedRevision(syncedRev, for: identity,
                                                             profileID: catalog.activeProfileId,
                                                             launcherFingerprint: fingerprint)
+                nativeSaveQueue.remove(gameKey: identity.canonicalGameID)
+                saveConflictStore.remove(gameKey: identity.canonicalGameID)
                 let msg = "Save do iPhone aplicado diretamente no PC."
                 lastSaveSyncSummary = msg
                 return .synced(msg)
@@ -822,11 +905,21 @@ enum DirectSaveSyncOutcome: Sendable {
                 try NativeSaveTransfer.recordSyncedRevision(syncedRev, for: identity,
                                                             profileID: catalog.activeProfileId,
                                                             launcherFingerprint: fingerprint)
+                nativeSaveQueue.remove(gameKey: identity.canonicalGameID)
+                saveConflictStore.remove(gameKey: identity.canonicalGameID)
                 let msg = "Save já sincronizado com o PC."
                 lastSaveSyncSummary = msg
                 return .upToDate(msg)
             case "conflict":
                 let msg = "Conflito de save: tanto o iPhone quanto o PC têm progresso diferente."
+                saveConflictStore.record(SaveConflictStore.ConflictRecord(
+                    gameKey: identity.canonicalGameID,
+                    gameId: receipt.gameId ?? resolvedGameID ?? "",
+                    pcRevisionId: receipt.pcRevisionId ?? pcRevision ?? "",
+                    mobileRevisionId: receipt.mobileRevisionId ?? local.revisionId,
+                    savePath: local.file.path,
+                    message: msg
+                ))
                 lastSaveSyncSummary = msg
                 return .conflict(pcRevisionID: receipt.pcRevisionId ?? pcRevision,
                                  phoneRevisionID: receipt.mobileRevisionId ?? local.revisionId,
@@ -841,6 +934,14 @@ enum DirectSaveSyncOutcome: Sendable {
 
         case .conflict:
             let msg = "Conflito de save: tanto o iPhone quanto o PC têm progresso diferente."
+            saveConflictStore.record(SaveConflictStore.ConflictRecord(
+                gameKey: identity.canonicalGameID,
+                gameId: resolvedGameID ?? "",
+                pcRevisionId: pcRevision ?? "",
+                mobileRevisionId: local?.revisionId ?? "",
+                savePath: local?.file.path ?? "",
+                message: msg
+            ))
             lastSaveSyncSummary = msg
             return .conflict(pcRevisionID: pcRevision, phoneRevisionID: local?.revisionId, gameID: resolvedGameID)
         }
@@ -1113,12 +1214,133 @@ enum DirectSaveSyncOutcome: Sendable {
         }
     }
 
+    private static func parseCanonicalIdentity(_ canonicalGameID: String) -> CanonicalGameIdentity? {
+        let parts = canonicalGameID.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "classic", parts[2] == "sha256",
+              let system = EmulatedSystemID(rawValue: String(parts[1])),
+              String(parts[3]).range(of: #"^[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        return CanonicalGameIdentity(systemID: system, contentSHA256: String(parts[3]).lowercased(), detectionSource: .extensionFallback)
+    }
+
+    func flushNativeAutoSaveQueue(launcher: AppStore) async {
+        guard Self.autoSaveSyncEnabled, launcher.connection == .online,
+              !integratedSessionActive, !preparingIntegratedLaunch, !pspSaveTransferActive,
+              let pin = launcher.configuration?.fingerprint else { return }
+        for entry in nativeSaveQueue.dueEntries() {
+            guard launcher.configuration?.fingerprint == pin, launcher.connection == .online,
+                  !integratedSessionActive, !preparingIntegratedLaunch, !pspSaveTransferActive else { return }
+            guard let identity = Self.parseCanonicalIdentity(entry.gameKey) else {
+                nativeSaveQueue.remove(gameKey: entry.gameKey)
+                continue
+            }
+            pspSaveTransferActive = true
+            launcher.beginSaveSyncActivity()
+            do {
+                let outcome = try await syncBoundNativeSave(
+                    identity,
+                    launcher: launcher,
+                    preferredGameID: entry.linkedGameId.isEmpty ? nil : entry.linkedGameId
+                )
+                switch outcome {
+                case .synced(let text), .upToDate(let text):
+                    nativeSaveQueue.remove(gameKey: entry.gameKey)
+                    saveConflictStore.remove(gameKey: entry.gameKey)
+                    lastSaveSyncSummary = "Sincronização em rede local (LAN): \(text)"
+                case .conflict(let pcRev, let phoneRev, let resolvedID):
+                    nativeAwaitingUser.insert(entry.gameKey)
+                    nativeSaveQueue.markConflict(gameKey: entry.gameKey, reason: "Conflito entre iPhone e PC; revisões preservadas.")
+                    saveConflictStore.record(SaveConflictStore.ConflictRecord(
+                        gameKey: entry.gameKey,
+                        gameId: resolvedID ?? entry.linkedGameId,
+                        title: entry.title,
+                        pcRevisionId: pcRev ?? "",
+                        mobileRevisionId: phoneRev ?? "",
+                        savePath: entry.savePath,
+                        message: "Conflito detectado ao reconectar."
+                    ))
+                    lastSaveSyncSummary = "\(identity.systemID.rawValue.uppercased()): conflito preservado sem sobrescrever."
+                case .quarantined(let text):
+                    nativeAwaitingUser.insert(entry.gameKey)
+                    nativeSaveQueue.markConflict(gameKey: entry.gameKey, reason: text)
+                    lastSaveSyncSummary = "\(identity.systemID.rawValue.uppercased()): \(text)"
+                }
+            } catch {
+                nativeSaveQueue.markFailed(gameKey: entry.gameKey, reason: error.localizedDescription)
+                lastSaveSyncSummary = "\(identity.systemID.rawValue.uppercased()): save na fila offline; nova tentativa agendada."
+            }
+            pspSaveTransferActive = false
+            launcher.endSaveSyncActivity()
+        }
+    }
+
+    func handleLanSaveSyncedEvent(_ userInfo: [AnyHashable: Any]?, launcher: AppStore) async {
+        let canonicalID = (userInfo?["canonicalGameId"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let gameID = (userInfo?["gameId"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let systemID = (userInfo?["systemId"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        guard NativeAutoSaveQueue.shouldAutoPullOnLanEvent(
+            targetCanonicalGameID: canonicalID.isEmpty ? nil : canonicalID,
+            activeEmulatorGameID: activeIntegratedIdentity?.canonicalGameID,
+            isEmulatorRunning: integratedSessionActive || preparingIntegratedLaunch,
+            autoSaveSyncEnabled: Self.autoSaveSyncEnabled
+        ) else {
+            if integratedSessionActive || preparingIntegratedLaunch {
+                lastSaveSyncSummary = "Sincronização em rede local (LAN) adiada: feche o jogo ativo antes de aplicar o save."
+            }
+            return
+        }
+        guard launcher.connection == .online, !pspSaveTransferActive else { return }
+
+        if !canonicalID.isEmpty, let identity = Self.parseCanonicalIdentity(canonicalID) {
+            if identity.systemID == .playStationPortable || systemID == "psp" {
+                await syncPspSaveAutomatically(nil, identity: identity, launcher: launcher, displayTitle: "Sincronização em rede local (LAN) · PSP")
+                return
+            }
+            pspSaveTransferActive = true
+            launcher.beginSaveSyncActivity()
+            defer { pspSaveTransferActive = false; launcher.endSaveSyncActivity() }
+            do {
+                let outcome = try await syncBoundNativeSave(
+                    identity,
+                    launcher: launcher,
+                    preferredGameID: gameID.isEmpty ? nil : gameID,
+                    pullOnly: true
+                )
+                switch outcome {
+                case .synced(let text), .upToDate(let text):
+                    lastSaveSyncSummary = text.hasPrefix("Sincronização em rede local") ? text : "Sincronização em rede local (LAN): \(text)"
+                case .conflict(let pcRev, let phoneRev, let resolvedID):
+                    nativeAwaitingUser.insert(canonicalID)
+                    saveConflictStore.record(SaveConflictStore.ConflictRecord(
+                        gameKey: canonicalID,
+                        gameId: resolvedID ?? gameID,
+                        pcRevisionId: pcRev ?? "",
+                        mobileRevisionId: phoneRev ?? "",
+                        message: "Sincronização em rede local (LAN): conflito detectado."
+                    ))
+                    lastSaveSyncSummary = "Sincronização em rede local (LAN): conflito preservado."
+                case .quarantined(let text):
+                    lastSaveSyncSummary = "Sincronização em rede local (LAN): \(text)"
+                }
+            } catch {
+                lastSaveSyncSummary = "Sincronização em rede local (LAN): \(error.localizedDescription)"
+            }
+            return
+        }
+
+        await syncAllPendingSaves(launcher: launcher)
+    }
+
     func syncAllPendingSaves(launcher: AppStore) async {
         guard Self.autoSaveSyncEnabled, !allSaveQueuesRunning, !integratedSessionActive,
               !preparingIntegratedLaunch, !pspSaveTransferActive else { return }
         allSaveQueuesRunning = true
         defer { allSaveQueuesRunning = false }
         await syncPendingPspSaves(launcher: launcher)
+        await flushNativeAutoSaveQueue(launcher: launcher)
         guard await launcher.reconnectForSaveSyncIfNeeded(), !integratedSessionActive,
               !preparingIntegratedLaunch, !pspSaveTransferActive,
               let pin = launcher.configuration?.fingerprint else { return }
@@ -1661,7 +1883,9 @@ struct RetroArchGameTile: View {
                 }
             }.buttonStyle(.plain).accessibilityLabel("Jogar \(game.titleName)")
             HStack {
-                Text("JOGAR · \((game.system ?? game.coreName ?? "CLASSICS").uppercased())").font(.system(size: 10, weight: .bold)).foregroundStyle(BrumTheme.primary)
+                Text(GamingModePresentation.commonCardAvailabilityLabel(isAvailableOnPhone: true))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(BrumTheme.primary)
                 Spacer()
                 if let pocketID { NavigationLink { PocketGameView(id: pocketID) } label: { Image(systemName: "info.circle").foregroundStyle(BrumTheme.muted) }.accessibilityLabel("Detalhes de \(game.titleName)") }
             }

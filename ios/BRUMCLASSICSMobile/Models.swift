@@ -11,8 +11,28 @@ struct LibrarySnapshot: Codable, Equatable {
     var performance: PerformanceState?
     var notifications: MobileNotificationSnapshot?
     var experience: MobileExperience?
+    var launcher: LauncherCapabilities? = nil
+    var capabilities: SnapshotCapabilities? = nil
+    var libraryAuthoritativeEmpty: Bool? = nil
+    var hasMore: Bool? = nil
+    var nextCursor: String? = nil
 
     static let empty = LibrarySnapshot(protocolVersion: 10, revision: 0, generatedAt: "", games: [], collections: [], activity: [], companion: nil, performance: nil, notifications: nil, experience: nil)
+}
+
+struct LauncherCapabilities: Codable, Equatable {
+    let companionSwitchVersion: Int?
+}
+
+struct SnapshotCapabilities: Codable, Equatable {
+    let compactSnapshot: Bool?
+    let paginatedLibrary: Bool?
+    let companionSwitchVersion: Int?
+    let snapshotVersion: Int?
+    let onDemandGameAchievements: Bool?
+    let profileLockStatus: Bool?
+    let remoteTrackpad: Bool?
+    let remoteInputEnabled: Bool?
 }
 
 struct MobileExperience: Codable, Equatable {

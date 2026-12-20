@@ -39,6 +39,11 @@ public final class MobileSyncState {
         if (!paired) return new Summary(games > 0 ? "Dados salvos no aparelho" : "Computador não pareado",
             games > 0 ? games + " jogos disponíveis offline · última sincronização " + age : "Leia o QR Code do launcher para trazer sua biblioteca.",
             "Parear com o computador", games > 0);
+        if (SnapshotResilienceRules.PROFILE_LOCKED_STATUS.equalsIgnoreCase(state)) return new Summary(
+            "Perfil bloqueado no computador",
+            "Desbloqueie o perfil no Brum Classics Desktop para sincronizar. Seus " + games + " jogos offline permanecem preservados.",
+            "Desbloquear perfil no PC",
+            false);
         if ("connected".equals(state) || "caching".equals(state)) return new Summary(pending == 0 ? "Tudo sincronizado" : pending + " alteração(ões) aguardando o computador",
             games + " jogos salvos no aparelho · última sincronização " + age,
             pending == 0 ? "Nenhuma ação necessária" : "O envio será automático", pending == 0);

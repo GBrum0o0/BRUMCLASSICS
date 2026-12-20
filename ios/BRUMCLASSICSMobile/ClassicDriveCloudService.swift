@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -72,9 +73,11 @@ public struct ClassicDriveGameItem: Codable, Identifiable, Equatable, Sendable {
     public let relativePath: String
     public let folderID: String
     public let parentRelativePath: String
-    public let sizeBytes: Int64?
+    public var sizeBytes: Int64?
     public let systemHint: String
     public let downloadURL: String
+    public var md5Checksum: String?
+    public var sha256Checksum: String?
     public var downloadedLocalPath: String?
     public var downloadedBytes: Int64
     public var downloadStatus: String
@@ -90,6 +93,8 @@ public struct ClassicDriveGameItem: Codable, Identifiable, Equatable, Sendable {
         sizeBytes: Int64? = nil,
         systemHint: String = "",
         downloadURL: String,
+        md5Checksum: String? = nil,
+        sha256Checksum: String? = nil,
         downloadedLocalPath: String? = nil,
         downloadedBytes: Int64 = 0,
         downloadStatus: String = "cloud",
@@ -104,6 +109,8 @@ public struct ClassicDriveGameItem: Codable, Identifiable, Equatable, Sendable {
         self.sizeBytes = sizeBytes
         self.systemHint = systemHint
         self.downloadURL = downloadURL
+        self.md5Checksum = md5Checksum
+        self.sha256Checksum = sha256Checksum
         self.downloadedLocalPath = downloadedLocalPath
         self.downloadedBytes = downloadedBytes
         self.downloadStatus = downloadStatus
@@ -137,6 +144,9 @@ public enum ClassicDriveError: LocalizedError, Equatable {
     case responseTooLarge
     case insufficientSpace(required: Int64, available: Int64)
     case invalidDownloadPayload(String)
+    case checksumMismatch(expected: String, actual: String)
+    case unsafeLocalRemoval(String)
+    case downloadInProgress
     case missingStorageDirectory
 
     public var errorDescription: String? {
@@ -157,6 +167,12 @@ public enum ClassicDriveError: LocalizedError, Equatable {
             return "Espaço insuficiente no aparelho (\(availMB) MB livres, necessários cerca de \(reqMB) MB)."
         case .invalidDownloadPayload(let reason):
             return "O arquivo baixado não é uma ROM válida (\(reason))."
+        case .checksumMismatch:
+            return "A verificação de integridade (checksum) falhou. O arquivo corrompido foi descartado com segurança."
+        case .unsafeLocalRemoval(let reason):
+            return "Remoção local bloqueada por segurança: \(reason)"
+        case .downloadInProgress:
+            return "Cancele o download em andamento antes de remover a cópia local."
         case .missingStorageDirectory:
             return "Não foi possível preparar a pasta de armazenamento local para downloads."
         }
@@ -177,6 +193,15 @@ public enum ClassicDriveLinkParser {
             return false
         }
         return allowedExactHosts.contains(host) || host.hasSuffix(".googleusercontent.com")
+    }
+
+    public static func isAllowedDriveApiURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil, url.port == nil,
+              let host = url.host?.lowercased(), host == "www.googleapis.com" else {
+            return false
+        }
+        return url.path.hasPrefix("/drive/v3/")
     }
 
     public static func parseLink(from rawInput: String) -> (id: String, isFolder: Bool, resourceKey: String?)? {
@@ -502,6 +527,172 @@ public enum ClassicDriveHtmlParser {
     }
 }
 
+public enum ClassicDriveIntegrity {
+    public static func md5Hex(of fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = Insecure.MD5()
+        while true {
+            let chunk = try handle.read(upToCount: 1_048_576) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func sha256Hex(of fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 1_048_576) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func verifyChecksum(of fileURL: URL, expectedMD5: String?, expectedSHA256: String?) throws {
+        if let rawSha = expectedSHA256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawSha.isEmpty {
+            guard rawSha.count == 64, rawSha.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }) else {
+                throw ClassicDriveError.checksumMismatch(expected: rawSha, actual: "invalid-format")
+            }
+            let actualSha = try sha256Hex(of: fileURL)
+            guard actualSha == rawSha else {
+                throw ClassicDriveError.checksumMismatch(expected: rawSha, actual: actualSha)
+            }
+        }
+        if let rawMd5 = expectedMD5?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawMd5.isEmpty {
+            guard rawMd5.count == 32, rawMd5.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }) else {
+                throw ClassicDriveError.checksumMismatch(expected: rawMd5, actual: "invalid-format")
+            }
+            let actualMd5 = try md5Hex(of: fileURL)
+            guard actualMd5 == rawMd5 else {
+                throw ClassicDriveError.checksumMismatch(expected: rawMd5, actual: actualMd5)
+            }
+        }
+    }
+}
+
+public enum ClassicDriveApiV3Parser {
+    public struct DriveV3FileMetadata: Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let mimeType: String?
+        public var sizeBytes: Int64?
+        public let md5Checksum: String?
+        public let sha256Checksum: String?
+        public let resourceKey: String?
+    }
+
+    public static func parseFileMetadata(from data: Data) -> DriveV3FileMetadata? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return parseItem(obj)
+    }
+
+    public static func parseFolderList(from data: Data) -> (
+        subfolders: [(id: String, name: String, resourceKey: String?)],
+        files: [DriveV3FileMetadata]
+    )? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = obj["files"] as? [[String: Any]] else {
+            return nil
+        }
+        var subfolders: [(id: String, name: String, resourceKey: String?)] = []
+        var files: [DriveV3FileMetadata] = []
+        for raw in entries {
+            guard let item = parseItem(raw) else { continue }
+            if item.mimeType == "application/vnd.google-apps.folder" {
+                subfolders.append((id: item.id, name: item.name, resourceKey: item.resourceKey))
+            } else {
+                files.append(item)
+            }
+        }
+        return (subfolders: subfolders, files: files)
+    }
+
+    private static func parseItem(_ obj: [String: Any]) -> DriveV3FileMetadata? {
+        guard let id = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+              let name = (obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            return nil
+        }
+        let mimeType = (obj["mimeType"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sizeBytes: Int64?
+        if let str = obj["size"] as? String, let parsed = Int64(str) {
+            sizeBytes = parsed
+        } else if let num = obj["size"] as? NSNumber {
+            sizeBytes = num.int64Value
+        } else {
+            sizeBytes = nil
+        }
+        let md5 = (obj["md5Checksum"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let sha256 = (obj["sha256Checksum"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rk = (obj["resourceKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return DriveV3FileMetadata(
+            id: id,
+            name: name,
+            mimeType: mimeType,
+            sizeBytes: sizeBytes,
+            md5Checksum: md5?.isEmpty == false ? md5 : nil,
+            sha256Checksum: sha256?.isEmpty == false ? sha256 : nil,
+            resourceKey: rk?.isEmpty == false ? rk : nil
+        )
+    }
+}
+
+public enum ClassicDriveSupport {
+    private static let unsupportedConsoles: Set<String> = [
+        "wiiu", "wii", "ps2", "ps3", "ps4", "ps5", "xbox", "xbox360", "switch"
+    ]
+
+    public static func isSupportedOnDevice(
+        _ item: ClassicDriveGameItem,
+        frameworksDirectory: URL? = nil,
+        requireInstalledLibrary: Bool = true
+    ) -> Bool {
+        isSupportedOnDevice(
+            systemHint: item.systemHint,
+            filename: item.name,
+            frameworksDirectory: frameworksDirectory,
+            requireInstalledLibrary: requireInstalledLibrary
+        )
+    }
+
+    public static func isSupportedOnDevice(
+        systemHint: String,
+        filename: String,
+        frameworksDirectory: URL? = nil,
+        requireInstalledLibrary: Bool = true
+    ) -> Bool {
+        let hint = systemHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if unsupportedConsoles.contains(hint) {
+            return false
+        }
+        let probeROM = ROMFolderGame(relativePath: filename, filename: filename, title: filename, fileSize: 1)
+        let resolvedSystem = ROMFolderScanner.systemIDFromHint(hint) ?? IntegratedEmulatorSupport.system(for: probeROM)
+        if let system = resolvedSystem {
+            if system == .playStation2 {
+                return false
+            }
+            if requireInstalledLibrary {
+                if CoreRegistry.installedCore(for: system, frameworksDirectory: frameworksDirectory) != nil {
+                    return true
+                }
+            } else if CoreRegistry.core(for: system) != nil {
+                return true
+            }
+            if system != .nintendo3DS && system != .playStationPortable && system != .playStation2 {
+                return RetroArchAppStoreLaunchRules.supports(filename: filename)
+            }
+            return false
+        }
+        if hint.isEmpty {
+            return RetroArchAppStoreLaunchRules.supports(filename: filename)
+        }
+        return false
+    }
+}
+
 public protocol ClassicDriveHTTPTransport: Sendable {
     func fetchFolderPage(folderID: String, bearerToken: String?) async throws -> (statusCode: Int, body: Data)
     func downloadFile(url: URL, to destination: URL, bearerToken: String?, progress: @Sendable (Int64, Int64?) -> Void) async throws -> Int64
@@ -510,6 +701,10 @@ public protocol ClassicDriveHTTPTransport: Sendable {
 public extension ClassicDriveHTTPTransport {
     func fetchFolderPage(folderID: String, bearerToken: String?, resourceKey: String?) async throws -> (statusCode: Int, body: Data) {
         try await fetchFolderPage(folderID: folderID, bearerToken: bearerToken)
+    }
+
+    func fetchFileMetadata(fileID: String, bearerToken: String?) async -> ClassicDriveApiV3Parser.DriveV3FileMetadata? {
+        nil
     }
 }
 
@@ -547,6 +742,31 @@ public final class URLSessionDriveTransport: ClassicDriveHTTPTransport, @uncheck
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return (status, data)
+    }
+
+    public func fetchFileMetadata(fileID: String, bearerToken: String?) async -> ClassicDriveApiV3Parser.DriveV3FileMetadata? {
+        guard let token = bearerToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty,
+              let escapedID = fileID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            return nil
+        }
+        var components = URLComponents(string: "https://www.googleapis.com/drive/v3/files/\(escapedID)")!
+        components.queryItems = [
+            URLQueryItem(name: "fields", value: "id,name,size,md5Checksum,sha256Checksum"),
+            URLQueryItem(name: "supportsAllDrives", value: "true")
+        ]
+        guard let url = components.url, ClassicDriveLinkParser.isAllowedDriveApiURL(url) else {
+            return nil
+        }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("BRUMCLASSICS", forHTTPHeaderField: "User-Agent")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              data.count <= 512 * 1024 else {
+            return nil
+        }
+        return ClassicDriveApiV3Parser.parseFileMetadata(from: data)
     }
 
     public func downloadFile(
@@ -854,23 +1074,37 @@ public actor ClassicDriveCloudService {
                 throw err
             }
 
-            let parsed = ClassicDriveHtmlParser.parseFolderHTMLDetailed(html)
-            if ClassicDriveHtmlParser.isServiceLoginHTML(html) && parsed.subfolders.isEmpty && parsed.files.isEmpty {
-                checkpoint.pendingFolders.insert(folder, at: 0)
-                checkpoint.lastError = ClassicDriveError.unauthorized.localizedDescription
-                try? persist()
-                throw ClassicDriveError.unauthorized
+            let trimmedText = html.trimmingCharacters(in: .whitespacesAndNewlines)
+            var parsedSubfolders: [(id: String, name: String, resourceKey: String?)] = []
+            var parsedFiles: [(id: String, name: String, resourceKey: String?, sizeBytes: Int64?, md5Checksum: String?, sha256Checksum: String?)] = []
+            if trimmedText.hasPrefix("{"), let v3 = ClassicDriveApiV3Parser.parseFolderList(from: body) {
+                parsedSubfolders = v3.subfolders
+                parsedFiles = v3.files.map {
+                    (id: $0.id, name: $0.name, resourceKey: $0.resourceKey, sizeBytes: $0.sizeBytes, md5Checksum: $0.md5Checksum, sha256Checksum: $0.sha256Checksum)
+                }
+            } else {
+                let parsed = ClassicDriveHtmlParser.parseFolderHTMLDetailed(html)
+                if ClassicDriveHtmlParser.isServiceLoginHTML(html) && parsed.subfolders.isEmpty && parsed.files.isEmpty {
+                    checkpoint.pendingFolders.insert(folder, at: 0)
+                    checkpoint.lastError = ClassicDriveError.unauthorized.localizedDescription
+                    try? persist()
+                    throw ClassicDriveError.unauthorized
+                }
+                parsedSubfolders = parsed.subfolders
+                parsedFiles = parsed.files.map {
+                    (id: $0.id, name: $0.name, resourceKey: $0.resourceKey, sizeBytes: $0.sizeBytes, md5Checksum: nil, sha256Checksum: nil)
+                }
             }
 
             visited.insert(folder.id)
             foldersThisBatch += 1
             checkpoint.totalFoldersRead += 1
 
-            for sub in parsed.subfolders where !visited.contains(sub.id) {
+            for sub in parsedSubfolders where !visited.contains(sub.id) {
                 let rel = folder.relativePath.isEmpty ? sub.name : "\(folder.relativePath)/\(sub.name)"
                 checkpoint.pendingFolders.append(ClassicDriveFolderTask(id: sub.id, relativePath: rel, depth: folder.depth + 1, resourceKey: sub.resourceKey))
             }
-            for file in parsed.files where ClassicDriveLinkParser.isAcceptedClassicROM(file.name) {
+            for file in parsedFiles where ClassicDriveLinkParser.isAcceptedClassicROM(file.name) {
                 seenFiles.insert(file.id)
                 filesThisBatch += 1
                 let rel = folder.relativePath.isEmpty ? file.name : "\(folder.relativePath)/\(file.name)"
@@ -885,6 +1119,8 @@ public actor ClassicDriveCloudService {
                     sizeBytes: file.sizeBytes ?? prev?.sizeBytes,
                     systemHint: ClassicDriveLinkParser.detectSystemHint(relativePath: rel, filename: file.name),
                     downloadURL: ClassicDriveLinkParser.directDownloadURL(fileID: file.id, resourceKey: file.resourceKey).absoluteString,
+                    md5Checksum: file.md5Checksum ?? prev?.md5Checksum,
+                    sha256Checksum: file.sha256Checksum ?? prev?.sha256Checksum,
                     downloadedLocalPath: prev?.downloadedLocalPath,
                     downloadedBytes: prev?.downloadedBytes ?? 0,
                     downloadStatus: prev?.downloadedLocalPath != nil ? "available" : "cloud",
@@ -917,9 +1153,28 @@ public actor ClassicDriveCloudService {
         guard let index = checkpoint.items.firstIndex(where: { $0.id == fileID }) else {
             throw ClassicDriveError.invalidDownloadPayload("Jogo não encontrado no catálogo")
         }
-        let item = checkpoint.items[index]
+        var item = checkpoint.items[index]
         if let existingPath = item.downloadedLocalPath, FileManager.default.fileExists(atPath: existingPath) {
-            return URL(fileURLWithPath: existingPath)
+            let existingURL = URL(fileURLWithPath: existingPath)
+            if (try? ClassicDriveIntegrity.verifyChecksum(of: existingURL, expectedMD5: item.md5Checksum, expectedSHA256: item.sha256Checksum)) != nil {
+                return existingURL
+            }
+            try? FileManager.default.removeItem(at: existingURL)
+            checkpoint.items[index].downloadedLocalPath = nil
+            checkpoint.items[index].downloadedBytes = 0
+            checkpoint.items[index].downloadStatus = "cloud"
+            item = checkpoint.items[index]
+        }
+        let token = ClassicDriveKeychainStore.loadToken()
+        if (item.md5Checksum == nil && item.sha256Checksum == nil) || item.sizeBytes == nil {
+            if let meta = await transport.fetchFileMetadata(fileID: item.id, bearerToken: token) {
+                if let idx = checkpoint.items.firstIndex(where: { $0.id == fileID }) {
+                    if checkpoint.items[idx].md5Checksum == nil { checkpoint.items[idx].md5Checksum = meta.md5Checksum }
+                    if checkpoint.items[idx].sha256Checksum == nil { checkpoint.items[idx].sha256Checksum = meta.sha256Checksum }
+                    if checkpoint.items[idx].sizeBytes == nil { checkpoint.items[idx].sizeBytes = meta.sizeBytes }
+                    item = checkpoint.items[idx]
+                }
+            }
         }
         let free = availableFreeSpaceBytes()
         if let expected = item.sizeBytes, expected > 0, free > 0 && free < expected {
@@ -934,7 +1189,10 @@ public actor ClassicDriveCloudService {
         let itemDir = storageDir.appendingPathComponent(item.id, isDirectory: true)
         try FileManager.default.createDirectory(at: itemDir, withIntermediateDirectories: true)
         let dest = itemDir.appendingPathComponent(safeFile)
-        let token = ClassicDriveKeychainStore.loadToken()
+        let tempDest = itemDir.appendingPathComponent("\(safeFile).part")
+        try? FileManager.default.removeItem(at: tempDest)
+        let expectedMD5 = item.md5Checksum
+        let expectedSHA256 = item.sha256Checksum
 
         checkpoint.items[index].downloadStatus = "downloading"
         checkpoint.items[index].downloadError = nil
@@ -942,13 +1200,27 @@ public actor ClassicDriveCloudService {
         notifyCatalogChanged()
 
         let task = Task<URL, Error> {
-            let downloadedSize = try await self.transport.downloadFile(url: url, to: dest, bearerToken: token) { received, total in
-                onProgress?(received, total)
+            do {
+                let downloadedSize = try await self.transport.downloadFile(url: url, to: tempDest, bearerToken: token) { received, total in
+                    onProgress?(received, total)
+                }
+                guard downloadedSize > 0 else {
+                    throw ClassicDriveError.invalidDownloadPayload("Tamanho zero")
+                }
+                try ClassicDriveIntegrity.verifyChecksum(
+                    of: tempDest,
+                    expectedMD5: expectedMD5,
+                    expectedSHA256: expectedSHA256
+                )
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.moveItem(at: tempDest, to: dest)
+                return dest
+            } catch {
+                try? FileManager.default.removeItem(at: tempDest)
+                throw error
             }
-            guard downloadedSize > 0 else {
-                throw ClassicDriveError.invalidDownloadPayload("Tamanho zero")
-            }
-            return dest
         }
         activeDownloads[fileID] = task
         do {
@@ -968,7 +1240,10 @@ public actor ClassicDriveCloudService {
             return finalURL
         } catch {
             activeDownloads.removeValue(forKey: fileID)
+            try? FileManager.default.removeItem(at: tempDest)
             if let idx = checkpoint.items.firstIndex(where: { $0.id == fileID }) {
+                checkpoint.items[idx].downloadedLocalPath = nil
+                checkpoint.items[idx].downloadedBytes = 0
                 checkpoint.items[idx].downloadStatus = "cloud"
                 checkpoint.items[idx].downloadError = error.localizedDescription
                 try? persist()
@@ -976,6 +1251,79 @@ public actor ClassicDriveCloudService {
             notifyCatalogChanged()
             throw error
         }
+    }
+
+    public func verifyLocalCopyIntegrity(fileID: String) async throws -> URL {
+        guard let item = checkpoint.items.first(where: { $0.id == fileID }) else {
+            throw ClassicDriveError.invalidDownloadPayload("Jogo não encontrado no catálogo")
+        }
+        guard let path = item.downloadedLocalPath, !path.isEmpty, FileManager.default.fileExists(atPath: path) else {
+            throw ClassicDriveError.invalidDownloadPayload("Cópia local ausente")
+        }
+        let fileURL = URL(fileURLWithPath: path)
+        try ClassicDriveIntegrity.verifyChecksum(
+            of: fileURL,
+            expectedMD5: item.md5Checksum,
+            expectedSHA256: item.sha256Checksum
+        )
+        return fileURL
+    }
+
+    @discardableResult
+    public func removeLocalCopy(item: ClassicDriveGameItem) async throws -> ClassicDriveGameItem {
+        try await removeLocalCopy(fileID: item.id)
+    }
+
+    @discardableResult
+    public func removeLocalCopy(fileID: String) async throws -> ClassicDriveGameItem {
+        if activeDownloads[fileID] != nil {
+            throw ClassicDriveError.downloadInProgress
+        }
+        guard let idx = checkpoint.items.firstIndex(where: { $0.id == fileID }) else {
+            throw ClassicDriveError.invalidDownloadPayload("Jogo não encontrado no catálogo")
+        }
+        let item = checkpoint.items[idx]
+        if let rawPath = item.downloadedLocalPath, !rawPath.isEmpty {
+            let targetURL = URL(fileURLWithPath: rawPath)
+            let allowedRoots = [
+                resolvedStorageDirectory().resolvingSymlinksInPath().standardizedFileURL,
+                defaultDownloadRoot.resolvingSymlinksInPath().standardizedFileURL
+            ]
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                let attrs = try FileManager.default.attributesOfItem(atPath: targetURL.path)
+                if (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+                    throw ClassicDriveError.unsafeLocalRemoval("Links simbólicos não são removidos.")
+                }
+                let resolvedTarget = targetURL.resolvingSymlinksInPath().standardizedFileURL
+                let insideAllowedRoot = allowedRoots.contains { root in
+                    let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+                    return resolvedTarget.path.hasPrefix(prefix)
+                }
+                guard insideAllowedRoot else {
+                    throw ClassicDriveError.unsafeLocalRemoval("Arquivo fora da pasta de downloads gerenciada pelo Brum Cloud.")
+                }
+                let ext = resolvedTarget.pathExtension.lowercased()
+                let protectedSaveExts: Set<String> = ["srm", "sav", "rtc", "state", "onbrum"]
+                guard !protectedSaveExts.contains(ext) else {
+                    throw ClassicDriveError.unsafeLocalRemoval("Arquivos de save nunca podem ser removidos por esta ação.")
+                }
+                try FileManager.default.removeItem(at: resolvedTarget)
+                let parentDir = resolvedTarget.deletingLastPathComponent()
+                if parentDir.lastPathComponent == item.id,
+                   let contents = try? FileManager.default.contentsOfDirectory(atPath: parentDir.path),
+                   contents.isEmpty {
+                    try? FileManager.default.removeItem(at: parentDir)
+                }
+            }
+        }
+        checkpoint.items[idx].downloadedLocalPath = nil
+        checkpoint.items[idx].downloadedBytes = 0
+        checkpoint.items[idx].downloadStatus = "cloud"
+        checkpoint.items[idx].downloadError = nil
+        checkpoint.updatedAt = Date()
+        try persist()
+        notifyCatalogChanged()
+        return checkpoint.items[idx]
     }
 
     public func cancelDownload(fileID: String) {

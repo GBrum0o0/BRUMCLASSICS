@@ -512,6 +512,8 @@ jobs:
             android/app/src/main/java/com/brumclassics/mobile/emulation/CoreTiming.java \
             android/app/src/main/java/com/brumclassics/mobile/emulation/RetroAchievementsConsole.java \
             android/app/src/main/java/com/brumclassics/mobile/sync/MobileSyncState.java \
+            android/app/src/main/java/com/brumclassics/mobile/sync/SnapshotResilienceRules.java \
+            android/app/src/main/java/com/brumclassics/mobile/sync/CompanionSwitchProtocol.java \
             android/app/src/main/java/com/brumclassics/mobile/murb/MurbRemoteProtocol.java \
             android/app/src/main/java/com/brumclassics/mobile/murb/MurbTokenMigrationRules.java \
             android/app/src/main/java/com/brumclassics/mobile/extensions/BrumExtensionContract.java \
@@ -537,6 +539,8 @@ jobs:
             android/app/src/test/java/com/brumclassics/mobile/emulation/CoreTimingTest.java \
             android/app/src/test/java/com/brumclassics/mobile/emulation/RetroAchievementsConsoleTest.java \
             android/app/src/test/java/com/brumclassics/mobile/sync/MobileSyncStateTest.java \
+            android/app/src/test/java/com/brumclassics/mobile/sync/SnapshotResilienceRulesTest.java \
+            android/app/src/test/java/com/brumclassics/mobile/sync/CompanionSwitchProtocolTest.java \
             android/app/src/test/java/com/brumclassics/mobile/murb/MurbRemoteProtocolTest.java \
             android/app/src/test/java/com/brumclassics/mobile/murb/MurbTokenMigrationRulesTest.java \
             android/app/src/test/java/com/brumclassics/mobile/extensions/KantoPokedexPresenterTest.java \
@@ -561,6 +565,8 @@ jobs:
             com.brumclassics.mobile.emulation.CoreTimingTest \
             com.brumclassics.mobile.emulation.RetroAchievementsConsoleTest \
             com.brumclassics.mobile.sync.MobileSyncStateTest \
+            com.brumclassics.mobile.sync.SnapshotResilienceRulesTest \
+            com.brumclassics.mobile.sync.CompanionSwitchProtocolTest \
             com.brumclassics.mobile.murb.MurbRemoteProtocolTest \
             com.brumclassics.mobile.murb.MurbTokenMigrationRulesTest \
             com.brumclassics.mobile.extensions.KantoPokedexPresenterTest \
@@ -606,6 +612,14 @@ jobs:
           APK_OUT="BRUMCLASSICS-MOVEL-${VERSION}.apk"
           if [ ! -f "$APK_SRC" ]; then
             echo "APK não encontrado em $APK_SRC"
+            exit 1
+          fi
+          # A different certificate cannot update the existing installation.
+          EXPECTED_SIGNER="f2faa380efafaba8b58643b7db9974a03110ff36d87c1cdd9a05fdebe6ddf1a3"
+          SIGNER_REPORT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK_SRC")
+          mapfile -t SIGNERS < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p' <<< "$SIGNER_REPORT")
+          if [ "${#SIGNERS[@]}" -ne 1 ] || [ "${SIGNERS[0]}" != "$EXPECTED_SIGNER" ]; then
+            echo "::error title=Android signing::O certificado da APK não corresponde ao da versão oficial instalada. Release não publicada."
             exit 1
           fi
           cp "$APK_SRC" "$APK_OUT"

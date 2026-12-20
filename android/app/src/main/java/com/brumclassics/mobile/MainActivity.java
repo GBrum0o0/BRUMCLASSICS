@@ -97,9 +97,12 @@ import com.brumclassics.mobile.murb.MurbTokenStore;
 import com.brumclassics.mobile.emulation.IntegratedEmulatorLaunch;
 import com.brumclassics.mobile.sync.BridgeClient;
 import com.brumclassics.mobile.sync.PspSaveSyncClient;
+import com.brumclassics.mobile.sync.SnapshotResilienceRules;
 import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
 import com.brumclassics.mobile.emulation.PspAutoSaveSync;
 import com.brumclassics.mobile.sync.MobileSyncState;
+import com.brumclassics.mobile.ui.CompanionSwitchDialog;
+import com.brumclassics.mobile.ui.CompanionTrackpadDialog;
 import com.brumclassics.mobile.ui.QrScannerActivity;
 import com.brumclassics.mobile.update.MobileUpdateManager;
 
@@ -122,6 +125,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
@@ -129,6 +133,7 @@ public final class MainActivity extends Activity {
     private ConfigurationLayout configurationLayout;
     private volatile boolean pspSaveBusy;
     private volatile boolean integratedLaunchPending;
+    private volatile String activeIntegratedCanonicalId = "";
     private volatile boolean pspAutoForeground;
     private final java.util.concurrent.atomic.AtomicBoolean pspAutoRetryQueued = new java.util.concurrent.atomic.AtomicBoolean();
     private static final Object PSP_AUTO_QUEUE_LOCK = new Object();
@@ -235,6 +240,8 @@ public final class MainActivity extends Activity {
     private org.json.JSONObject lifeHub = new org.json.JSONObject();
     private org.json.JSONObject sessionStatus = new org.json.JSONObject();
     private org.json.JSONObject companion = new org.json.JSONObject();
+    private CompanionSwitchDialog companionSwitchDialog;
+    private CompanionTrackpadDialog companionTrackpadDialog;
     private org.json.JSONObject performance = new org.json.JSONObject();
     private org.json.JSONObject notificationSnapshot = new org.json.JSONObject();
     private final Map<String, TextView> performanceValues = new HashMap<>();
@@ -277,7 +284,8 @@ public final class MainActivity extends Activity {
             @Override public void onStatus(String state, String detail) {
                 syncState = state; syncDetail = detail;
                 updateConnectionDots();
-                if ("offline".equals(state) || "connecting".equals(state)) {
+                if ("offline".equals(state) || "connecting".equals(state)
+                        || SnapshotResilienceRules.PROFILE_LOCKED_STATUS.equals(state)) {
                     performanceLive.disconnect();
                     activeRemoteGamepadSession = null;
                     if ("gaming".equals(currentScreen)) showGamingMode();
@@ -376,9 +384,15 @@ public final class MainActivity extends Activity {
                     }
                 } else if ("pokedex_synced".equals(type)) {
                     syncPokedexWithLauncher(false);
+                } else if ("save_synced".equals(type)) {
+                    handleLanSaveSyncedEvent(payload);
                 } else if ("remote_gamepad_session".equals(type)) {
                     activeRemoteGamepadSession = (payload != null && payload.optBoolean("active", false)) ? payload : null;
                     if ("gaming".equals(currentScreen)) showGamingMode();
+                } else if ("remote_input_state".equals(type)) {
+                    boolean enabled = payload != null && payload.optBoolean("enabled", false);
+                    if (companionTrackpadDialog != null) companionTrackpadDialog.onRemoteInputStateChanged(enabled);
+                    if ("companion".equals(currentScreen)) showCompanion();
                 } else if ("install_changed".equals(type)) {
                     org.json.JSONObject update = payload.optJSONObject("update");
                     syncDetail = update == null ? "Download atualizado" : "Download · " + Math.round(update.optDouble("percent", 0)) + "% · " + update.optString("state", "em andamento");
@@ -478,6 +492,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_INTEGRATED_EMULATOR) {
             integratedLaunchPending = false;
+            activeIntegratedCanonicalId = "";
             if (resultCode == RESULT_OK && data != null) {
                 String gameId = data.getStringExtra(IntegratedEmulatorActivity.RESULT_GAME_ID);
                 long elapsed = data.getLongExtra(IntegratedEmulatorActivity.RESULT_ELAPSED_SECONDS, 0L);
@@ -613,6 +628,8 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(nativeAutoRetry);
         if (achievementOverlay != null) achievementOverlay.destroy();
         handler.removeCallbacks(performanceExpiry);
+        if (companionSwitchDialog != null) companionSwitchDialog.close();
+        if (companionTrackpadDialog != null) companionTrackpadDialog.close();
         bridgeClient.close();
         updateManager.close();
         retroAchievements.close();
@@ -635,6 +652,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (companionSwitchDialog != null) companionSwitchDialog.resume();
         pspAutoForeground = true;
         handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 1000);
         handler.removeCallbacks(nativeAutoRetry); handler.postDelayed(nativeAutoRetry, 1000);
@@ -668,6 +686,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (companionSwitchDialog != null) companionSwitchDialog.pause();
+        if (companionTrackpadDialog != null) companionTrackpadDialog.pause();
         pspAutoForeground = false;
         handler.removeCallbacks(pspAutoRetry);
         handler.removeCallbacks(nativeAutoRetry);
@@ -837,6 +857,16 @@ public final class MainActivity extends Activity {
         return object;
     }
 
+    private void openCompanionLibrary() {
+        if (companionSwitchDialog == null) companionSwitchDialog = new CompanionSwitchDialog(this, bridgeClient);
+        companionSwitchDialog.show(games, "connected".equals(syncState));
+    }
+
+    private void openCompanionTrackpad() {
+        if (companionTrackpadDialog == null) companionTrackpadDialog = new CompanionTrackpadDialog(this, bridgeClient);
+        companionTrackpadDialog.show();
+    }
+
     private void showCompanion() {
         performanceValues.clear();
         performancePanel = null;
@@ -851,6 +881,16 @@ public final class MainActivity extends Activity {
         }
         TextView liveStatus = text("●  " + syncDetail.toUpperCase(Locale.ROOT), 8, "connected".equals(syncState) ? ACCENT : MUTED, true);
         liveStatus.setLetterSpacing(.1f); page.addView(liveStatus, margins(-1, 22, -1, 16));
+        Button computerLibrary = button("BIBLIOTECA DO COMPUTADOR");
+        computerLibrary.setOnClickListener(v -> openCompanionLibrary());
+        page.addView(computerLibrary, margins(-1, 0, -1, 16, 48));
+        if (bridgeClient.isRemoteTrackpadSupported()) {
+            Button trackpadButton = button(bridgeClient.isRemoteInputEnabled()
+                    ? "TRACKPAD & TECLADO · ATIVO"
+                    : "TRACKPAD & TECLADO (OPT-IN)");
+            trackpadButton.setOnClickListener(v -> openCompanionTrackpad());
+            page.addView(trackpadButton, margins(-1, 0, -1, 16, 48));
+        }
 
         String activeGameId = companion.optString("gameId", "");
         Game activeGame = null;
@@ -913,6 +953,16 @@ public final class MainActivity extends Activity {
         EditText objectives = companionEditor("OBJETIVOS", notes.optString("objectives", ""), "Missões, itens e próximos passos...");
         EditText tips = companionEditor("DICAS", notes.optString("tips", ""), "Estratégias e lembretes pessoais...");
         EditText commands = companionEditor("COMANDOS", notes.optString("commands", ""), "Atalhos, combinações e controles...");
+        computerLibrary.setOnClickListener(v -> {
+            if (!whereStopped.getText().toString().equals(notes.optString("whereStopped", ""))
+                    || !objectives.getText().toString().equals(notes.optString("objectives", ""))
+                    || !tips.getText().toString().equals(notes.optString("tips", ""))
+                    || !commands.getText().toString().equals(notes.optString("commands", ""))) {
+                Toast.makeText(this, "Salve suas anotações antes de trocar de jogo.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            openCompanionLibrary();
+        });
         page.addView(companionField("ONDE PAREI", whereStopped), margins(-1, 8, -1, 0));
         page.addView(companionField("OBJETIVOS", objectives), margins(-1, 8, -1, 0));
         page.addView(companionField("DICAS", tips), margins(-1, 8, -1, 0));
@@ -1707,7 +1757,7 @@ public final class MainActivity extends Activity {
                 } else if (isLocal) {
                     row.addView(gamingAction("Jogar offline", true, v -> {
                         LocalClassic local = classicsRepository.find("drive:" + item.id);
-                        if (local == null) {
+                        if (local == null || !classicsRepository.isAccessible(local)) {
                             Toast.makeText(this, "Jogo disponível na biblioteca do Gaming Mode.", Toast.LENGTH_SHORT).show();
                             dialog.dismiss();
                             verifiedGamingClassics = null;
@@ -1716,6 +1766,12 @@ public final class MainActivity extends Activity {
                         }
                         dialog.dismiss();
                         launchLocalClassic(local);
+                    }), margins(-1, 0, -1, 4, 38));
+                    row.addView(gamingAction("Liberar espaço local", false, v -> {
+                        confirmRemoveDriveLocalCopy(item.id, item.title, () -> {
+                            statusText.setText("Cópia local de " + item.title + " removida (catálogo e saves preservados).");
+                            rebuildListHolder[0].run();
+                        });
                     }), margins(-1, 0, -1, 0, 38));
                 } else {
                     row.addView(gamingAction("Baixar para jogar offline", true, v -> {
@@ -2560,9 +2616,14 @@ public final class MainActivity extends Activity {
         } else if (verifiedGamingClassics == null) {
             verifiedGamingClassics = new ArrayList<>();
         }
-        List<LocalClassic> localGames = verifiedGamingClassics != null && !verifiedGamingClassics.isEmpty()
-                ? new ArrayList<>(verifiedGamingClassics)
-                : (includeFallbackLocal ? new ArrayList<>(classicsRepository.all()) : new ArrayList<>());
+        List<LocalClassic> localGames = new ArrayList<>();
+        if (verifiedGamingClassics != null && !verifiedGamingClassics.isEmpty()) {
+            localGames.addAll(verifiedGamingClassics);
+        } else if (includeFallbackLocal) {
+            for (LocalClassic item : classicsRepository.all()) {
+                if (item.uri != null && !item.uri.isEmpty()) localGames.add(item);
+            }
+        }
 
         List<Game> installedGames = new ArrayList<>();
         for (Game g : games) {
@@ -2573,7 +2634,8 @@ public final class MainActivity extends Activity {
         List<ClassicDriveCloudRules.CloudGameEntry> cloudOnlyGames = new ArrayList<>();
         for (ClassicDriveCloudRules.CloudGameEntry entry : driveCp.sortedItems()) {
             if (ClassicDriveCloudRules.isAvailabilityPlayableLocally(entry.downloadedLocalPath)) continue;
-            if (classicsRepository.find("drive:" + entry.id) != null) continue;
+            LocalClassic existingLocal = classicsRepository.find("drive:" + entry.id);
+            if (existingLocal != null && classicsRepository.isAccessible(existingLocal)) continue;
             cloudOnlyGames.add(entry);
         }
 
@@ -2722,7 +2784,10 @@ public final class MainActivity extends Activity {
         starLp.topMargin = dp(6);
         media.addView(starBtn, starLp);
 
-        if (!d.playableLocally && driveEntry != null) {
+        boolean hasDrive = driveEntry != null;
+        boolean driveSupportedOnMobile = localGame != null || !hasDrive
+                || ClassicDriveCloudRules.isSupportedOnMobile(driveEntry.systemHint, driveEntry.name);
+        if (!d.playableLocally && hasDrive && driveSupportedOnMobile) {
             FrameLayout.LayoutParams dlLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM | Gravity.END);
             dlLp.rightMargin = dp(6);
             dlLp.bottomMargin = dp(6);
@@ -2736,14 +2801,16 @@ public final class MainActivity extends Activity {
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         card.addView(titleView);
 
-        boolean hasDrive = driveEntry != null;
         boolean driveBusy = hasDrive && isDriveDownloading(driveEntry);
         GamingModeRules.AvailabilityState availability = GamingModeRules.resolveAvailability(
-                !d.local.isEmpty() || hasDrive, d.playableLocally, hasDrive, driveBusy, true);
+                !d.local.isEmpty() || hasDrive, d.playableLocally, hasDrive, driveBusy, driveSupportedOnMobile);
         String statusText;
         int statusColor;
-        if (availability == GamingModeRules.AvailabilityState.AVAILABLE) {
-            statusText = GamingModeRules.LABEL_AVAILABLE + (hasDrive && d.multiDisc ? " · Drive" : "");
+        if (availability == GamingModeRules.AvailabilityState.INCOMPATIBLE) {
+            statusText = pcGame != null ? GamingModeRules.LABEL_INCOMPATIBLE + " · PC" : GamingModeRules.LABEL_INCOMPATIBLE;
+            statusColor = Color.rgb(251, 146, 60);
+        } else if (availability == GamingModeRules.AvailabilityState.AVAILABLE) {
+            statusText = GamingModeRules.commonCardAvailabilityLabel(true) + (hasDrive && d.multiDisc ? " · Drive" : "");
             statusColor = ACCENT;
         } else if (availability == GamingModeRules.AvailabilityState.DOWNLOADING) {
             Integer pct = driveEntry != null ? driveDownloadPercentById.get(driveEntry.id) : null;
@@ -2753,7 +2820,7 @@ public final class MainActivity extends Activity {
             statusText = GamingModeRules.LABEL_IN_CLOUD;
             statusColor = Color.rgb(56, 189, 248);
         } else {
-            statusText = GamingModeRules.LABEL_ON_COMPUTER;
+            statusText = GamingModeRules.commonCardAvailabilityLabel(false);
             statusColor = MUTED;
         }
         card.addView(text(statusText, 9, statusColor, true), margins(-1, 3, -1, 0));
@@ -3827,7 +3894,8 @@ public final class MainActivity extends Activity {
         if (game == null || driveCloudService == null) return null;
         for (ClassicDriveCloudRules.CloudGameEntry entry : driveCloudService.getCheckpoint().sortedItems()) {
             if (ClassicDriveCloudRules.isAvailabilityPlayableLocally(entry.downloadedLocalPath)) continue;
-            if (classicsRepository.find("drive:" + entry.id) != null) continue;
+            LocalClassic existingLocal = classicsRepository.find("drive:" + entry.id);
+            if (existingLocal != null && classicsRepository.isAccessible(existingLocal)) continue;
             if (ClassicsRules.sameClassicGame(entry.title, entry.systemHint, game.title, game.platform)) {
                 return entry;
             }
@@ -4111,6 +4179,18 @@ public final class MainActivity extends Activity {
                     ? "Disponível neste celular.\nSave PSP manual: associe uma pasta antes de enviar ou receber do PC.\nArquivo: " + targetLocal.filename
                     : "Disponível neste celular.\nArquivo: " + targetLocal.filename;
             page.addView(noteCard("INFORMAÇÕES DO JOGO", infoText), margins(-1, 10, -1, 0));
+            if (targetLocal.id != null && targetLocal.id.startsWith("drive:")) {
+                final String driveId = targetLocal.id.substring("drive:".length());
+                Button freeSpaceBtn = gamingAction("Liberar espaço local", false, v ->
+                        confirmRemoveDriveLocalCopy(driveId, targetLocal.title, () -> {
+                            GamingCatalogData nextData = buildGamingCatalogData(true);
+                            GamingModeCatalog.Descriptor refreshedDesc = findDescriptorByKey(nextData, descriptor.key);
+                            if (refreshedDesc != null) showGamingUnifiedGame(refreshedDesc, nextData);
+                            else showGamingMode();
+                        }));
+                freeSpaceBtn.setTextColor(Color.rgb(251, 146, 60));
+                page.addView(freeSpaceBtn, margins(-1, 8, -1, 2, 42));
+            }
 
             boolean hasCreds = classicsRepository.hasRaRuntimeToken()
                     || (!classicsRepository.raUsername().isEmpty() && !classicsRepository.raKey().isEmpty());
@@ -4148,10 +4228,18 @@ public final class MainActivity extends Activity {
             page.addView(achievements, margins(-1, 16, -1, 16));
         } else if (activeDrive != null) {
             final ClassicDriveCloudRules.CloudGameEntry driveTarget = activeDrive;
-            TextView statusLabel = text(isDriveDownloading(driveTarget)
-                            ? "BAIXANDO DO GOOGLE DRIVE…"
-                            : "ESTE DISCO ESTÁ DISPONÍVEL NO GOOGLE DRIVE",
-                    10, isDriveDownloading(driveTarget) ? Color.rgb(251, 146, 60) : Color.rgb(56, 189, 248), true);
+            final boolean supportedOnMobile = ClassicDriveCloudRules.isSupportedOnMobile(driveTarget.systemHint, driveTarget.name);
+            TextView statusLabel = text(
+                    !supportedOnMobile
+                            ? GamingModeRules.LABEL_INCOMPATIBLE.toUpperCase(Locale.ROOT) + " COM EXECUÇÃO NATIVA NESTE CELULAR"
+                            : (isDriveDownloading(driveTarget)
+                                ? "BAIXANDO DO GOOGLE DRIVE…"
+                                : "ESTE DISCO ESTÁ DISPONÍVEL NO GOOGLE DRIVE"),
+                    10,
+                    !supportedOnMobile
+                            ? Color.rgb(251, 146, 60)
+                            : (isDriveDownloading(driveTarget) ? Color.rgb(251, 146, 60) : Color.rgb(56, 189, 248)),
+                    true);
             statusLabel.setGravity(Gravity.CENTER);
             page.addView(statusLabel, margins(-1, 12, -1, 8));
 
@@ -4160,11 +4248,32 @@ public final class MainActivity extends Activity {
             Runnable[] rebuildDriveBox = new Runnable[1];
             rebuildDriveBox[0] = () -> {
                 actionBox.removeAllViews();
+                if (!supportedOnMobile) {
+                    page.removeView(actionBox);
+                    actionBox.removeAllViews();
+                    actionBox.addView(noteCard(
+                            "COMPATIBILIDADE MÓVEL",
+                            "Este console (" + gamingConsoleLabel(descriptor.consoleKey) + ") não possui emulação nativa neste aparelho. Use o Companion para iniciar o jogo no computador."),
+                            margins(-1, 0, -1, 8));
+                    Button companionBtn = primaryButton("Jogar no computador (Companion)");
+                    companionBtn.setOnClickListener(v -> triggerDriveCompanionPlay(driveTarget, linkedFinal, statusLabel));
+                    actionBox.addView(companionBtn, new LinearLayout.LayoutParams(-1, dp(50)));
+                    return;
+                }
                 LocalClassic downloaded = classicsRepository.find("drive:" + driveTarget.id);
                 if (downloaded != null && classicsRepository.isAccessible(downloaded)) {
                     Button playBtn = primaryButton("▶ JOGAR AGORA");
                     playBtn.setOnClickListener(v -> launchLocalClassic(downloaded));
                     actionBox.addView(playBtn, new LinearLayout.LayoutParams(-1, dp(50)));
+                    Button freeBtn = gamingAction("Liberar espaço local", false, v ->
+                            confirmRemoveDriveLocalCopy(driveTarget.id, driveTarget.title, () -> {
+                                GamingCatalogData nextData = buildGamingCatalogData(true);
+                                GamingModeCatalog.Descriptor refreshedDesc = findDescriptorByKey(nextData, descriptor.key);
+                                if (refreshedDesc != null) showGamingUnifiedGame(refreshedDesc, nextData);
+                                else showGamingMode();
+                            }));
+                    freeBtn.setTextColor(Color.rgb(251, 146, 60));
+                    actionBox.addView(freeBtn, margins(-1, 8, -1, 0, 42));
                     return;
                 }
                 if (isDriveDownloading(driveTarget)) {
@@ -4190,7 +4299,17 @@ public final class MainActivity extends Activity {
                 });
                 actionBox.addView(dlBtn, new LinearLayout.LayoutParams(-1, dp(50)));
             };
-            rebuildDriveBox[0].run();
+            if (!supportedOnMobile) {
+                actionBox.addView(noteCard(
+                        "COMPATIBILIDADE MÓVEL",
+                        "Este console (" + gamingConsoleLabel(descriptor.consoleKey) + ") não possui emulação nativa neste aparelho. Use o Companion para iniciar o jogo no computador."),
+                        margins(-1, 0, -1, 8));
+                Button companionBtn = primaryButton("Jogar no computador (Companion)");
+                companionBtn.setOnClickListener(v -> triggerDriveCompanionPlay(driveTarget, linkedFinal, statusLabel));
+                actionBox.addView(companionBtn, new LinearLayout.LayoutParams(-1, dp(50)));
+            } else {
+                rebuildDriveBox[0].run();
+            }
             String info = "Arquivo: " + driveTarget.name
                     + (driveTarget.parentRelativePath.isEmpty() ? "" : "\nPasta no Drive: " + driveTarget.parentRelativePath)
                     + (driveTarget.sizeBytes > 0 ? "\nTamanho: " + Formatter.formatFileSize(this, driveTarget.sizeBytes) : "");
@@ -4498,10 +4617,18 @@ public final class MainActivity extends Activity {
             rebuildDriveBox[0] = () -> {
                 driveBox.removeAllViews();
                 LocalClassic downloaded = classicsRepository.find("drive:" + matchedDrive.id);
-                if (downloaded != null) {
+                if (downloaded != null && classicsRepository.isAccessible(downloaded)) {
                     Button playOffline = primaryButton("▶ JOGAR NO CELULAR (OFFLINE)");
                     playOffline.setOnClickListener(v -> launchLocalClassic(downloaded));
                     driveBox.addView(playOffline, new LinearLayout.LayoutParams(-1, dp(48)));
+                    Button freeBtn = gamingAction("Liberar espaço local", false, v ->
+                            confirmRemoveDriveLocalCopy(matchedDrive.id, matchedDrive.title, () -> {
+                                launchState.setText("Cópia local removida. O catálogo e saves foram preservados.");
+                                launchState.setTextColor(MUTED);
+                                rebuildDriveBox[0].run();
+                            }));
+                    freeBtn.setTextColor(Color.rgb(251, 146, 60));
+                    driveBox.addView(freeBtn, margins(-1, 8, -1, 0, 42));
                     return;
                 }
                 if (isDriveDownloading(matchedDrive)) {
@@ -5179,6 +5306,7 @@ public final class MainActivity extends Activity {
     }
 
     private String connectionDotDescription() {
+        if (SnapshotResilienceRules.PROFILE_LOCKED_STATUS.equals(syncState)) return "Perfil bloqueado no PC";
         MobileSyncState.ConnectionDotState dotState = MobileSyncState.resolveConnectionDot(
                 syncState, bridgeClient != null && bridgeClient.isConfigured());
         if (dotState == MobileSyncState.ConnectionDotState.GREEN) return "PC conectado";
@@ -5665,6 +5793,9 @@ public final class MainActivity extends Activity {
         Toast.makeText(this, "Iniciando jogo…", Toast.LENGTH_SHORT).show();
         modelExecutor.execute(() -> {
             try {
+                if (game.id != null && game.id.startsWith("drive:") && driveCloudService != null) {
+                    driveCloudService.verifyLocalCopyIntegrity(game.id.substring("drive:".length()));
+                }
                 IntegratedEmulatorLaunch launch = classicsRepository.prepareIntegratedLaunch(game);
                 android.content.SharedPreferences prefs = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE);
                 if ("psp".equalsIgnoreCase(launch.systemId) && prefs.getBoolean("auto_save_sync", true)) {
@@ -5683,17 +5814,132 @@ public final class MainActivity extends Activity {
                     } catch (Exception ignored) {}
                 }
                 handler.post(() -> {
-                    if (isFinishing() || isDestroyed()) { integratedLaunchPending = false; return; }
-                    try { startActivityForResult(IntegratedEmulatorActivity.intent(this, launch, virtualPadPort), REQUEST_INTEGRATED_EMULATOR); }
+                    if (isFinishing() || isDestroyed()) { integratedLaunchPending = false; activeIntegratedCanonicalId = ""; return; }
+                    try {
+                        activeIntegratedCanonicalId = launch.canonicalGameId == null ? "" : launch.canonicalGameId;
+                        startActivityForResult(IntegratedEmulatorActivity.intent(this, launch, virtualPadPort), REQUEST_INTEGRATED_EMULATOR);
+                    }
                     catch (Exception error) {
                         integratedLaunchPending = false;
+                        activeIntegratedCanonicalId = "";
                         Toast.makeText(this, "Não foi possível abrir o jogo: " + error.getMessage(), Toast.LENGTH_LONG).show();
                     }
                 });
             } catch (Exception error) {
                 integratedLaunchPending = false;
+                activeIntegratedCanonicalId = "";
                 handler.post(() -> Toast.makeText(this, "Não foi possível iniciar: " + error.getMessage(), Toast.LENGTH_LONG).show());
             }
+        });
+    }
+
+    private void confirmRemoveDriveLocalCopy(String driveFileId, String title, Runnable onRemovedUi) {
+        if (driveFileId == null || driveFileId.trim().isEmpty() || driveCloudService == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Liberar espaço local?")
+                .setMessage("Remove apenas a ROM baixada de " + title + " deste aparelho. O catálogo, metadados, saves e o arquivo no Google Drive continuam preservados.")
+                .setPositiveButton("Liberar espaço", (d, w) -> modelExecutor.execute(() -> {
+                    try {
+                        driveCloudService.removeLocalCopy(driveFileId);
+                        List<LocalClassic> nextVerified = classicsRepository.accessibleForGaming();
+                        handler.post(() -> {
+                            verifiedGamingClassics = nextVerified;
+                            Toast.makeText(this, "Cópia local removida. Catálogo e saves preservados.", Toast.LENGTH_SHORT).show();
+                            if (onRemovedUi != null) onRemovedUi.run();
+                        });
+                    } catch (Exception err) {
+                        handler.post(() -> Toast.makeText(this, err.getMessage() == null ? "Não foi possível remover a cópia local." : err.getMessage(), Toast.LENGTH_LONG).show());
+                    }
+                }))
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void triggerDriveCompanionPlay(ClassicDriveCloudRules.CloudGameEntry driveTarget,
+                                           Game linkedPc,
+                                           TextView statusLabel) {
+        if (driveTarget == null) return;
+        if (bridgeClient == null || !bridgeClient.isConfigured()) {
+            String msg = "Computador não pareado. Conecte este celular em Perfil para jogar via Companion.";
+            if (statusLabel != null) { statusLabel.setText(msg); statusLabel.setTextColor(Color.rgb(251, 146, 60)); }
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!"connected".equals(syncState)) {
+            String msg = "Computador offline na rede local. Abra o Brum Classics Desktop para jogar via Companion.";
+            if (statusLabel != null) { statusLabel.setText(msg); statusLabel.setTextColor(Color.rgb(251, 146, 60)); }
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            return;
+        }
+        Game targetPc = linkedPc != null && linkedPc.installed
+                ? linkedPc
+                : GamingModeRules.launcherGameFor(driveTarget.title, driveTarget.systemHint, "", games);
+        if (targetPc == null || !targetPc.installed) {
+            String msg = "Este jogo não foi encontrado instalado na biblioteca do computador pareado.";
+            if (statusLabel != null) { statusLabel.setText(msg); statusLabel.setTextColor(Color.rgb(251, 146, 60)); }
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (companionSwitchDialog == null) {
+            companionSwitchDialog = new CompanionSwitchDialog(this, bridgeClient);
+        }
+        companionSwitchDialog.showForGame(targetPc, games, "connected".equals(syncState));
+    }
+
+    private void handleLanSaveSyncedEvent(org.json.JSONObject payload) {
+        if (bridgeClient == null || !bridgeClient.isConfigured() || !"connected".equals(syncState)) return;
+        boolean autoSaveEnabled = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE).getBoolean("auto_save_sync", true);
+        String targetCanonical = payload == null ? "" : payload.optString("canonicalGameId", "").trim();
+        String targetSystem = payload == null ? "" : payload.optString("systemId", "").trim().toLowerCase(Locale.ROOT);
+        String targetGameId = payload == null ? "" : payload.optString("gameId", "").trim();
+        boolean emulatorActive = integratedLaunchPending || launchingClassic || pspSaveBusy;
+        if (!NativeSaveSync.shouldAutoPullOnLanEvent(targetCanonical, activeIntegratedCanonicalId, emulatorActive, autoSaveEnabled)) {
+            if (emulatorActive) {
+                syncDetail = "Sincronização em rede local (LAN) adiada: jogo ativo no aparelho.";
+            }
+            return;
+        }
+        modelExecutor.execute(() -> {
+            try {
+                if ("psp".equals(targetSystem) || targetCanonical.startsWith("classic:psp:")) {
+                    for (LocalClassic item : classicsRepository.all()) {
+                        if ("psp".equalsIgnoreCase(item.systemId) && classicsRepository.isAccessible(item)) {
+                            if (targetCanonical.isEmpty() || targetCanonical.equalsIgnoreCase(item.canonicalGameId)
+                                    || (!targetGameId.isEmpty() && targetGameId.equals(item.launcherGameId))) {
+                                syncAutomaticPspSave(item, false);
+                            }
+                        }
+                    }
+                    return;
+                }
+                for (LocalClassic item : classicsRepository.all()) {
+                    if ("psp".equalsIgnoreCase(item.systemId) || !classicsRepository.isAccessible(item)) continue;
+                    boolean match = !targetCanonical.isEmpty()
+                            ? targetCanonical.equalsIgnoreCase(item.canonicalGameId)
+                            : (!targetGameId.isEmpty() && targetGameId.equals(item.launcherGameId));
+                    if (!targetCanonical.isEmpty() && item.canonicalGameId.isEmpty() && !targetGameId.isEmpty()) {
+                        match = targetGameId.equals(item.launcherGameId);
+                    }
+                    if (!match && (!targetCanonical.isEmpty() || !targetGameId.isEmpty())) continue;
+                    if (NativeSaveSync.shouldAutoPullOnLanEvent(item.canonicalGameId, activeIntegratedCanonicalId,
+                            integratedLaunchPending || launchingClassic || pspSaveBusy, autoSaveEnabled)) {
+                        try {
+                            IntegratedEmulatorLaunch target = classicsRepository.prepareSaveSyncTarget(item);
+                            if (target.canonicalGameId == null || target.canonicalGameId.isEmpty()) continue;
+                            if (!targetCanonical.isEmpty() && !targetCanonical.equalsIgnoreCase(target.canonicalGameId)) continue;
+                            Game linked = launcherGameFor(item);
+                            String linkedId = linked != null ? linked.id : item.launcherGameId;
+                            BridgeClient.NativeSaveSyncResult res = bridgeClient.syncNativeSaveBlocking(target, linkedId, true, null, 8000);
+                            if (res != null && "synced".equals(res.status)) {
+                                handler.post(() -> {
+                                    syncDetail = "Sincronização em rede local (LAN): save atualizado (" + item.title + ").";
+                                    Toast.makeText(this, syncDetail, Toast.LENGTH_SHORT).show();
+                                });
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+            } catch (Exception ignored) {}
         });
     }
 
@@ -6708,8 +6954,7 @@ public final class MainActivity extends Activity {
 
         List<Game> noteConflictGames = new ArrayList<>();
         for (Game g : games) {
-            String summary = bridgeClient.companionConflictSummary(g.id);
-            if (summary != null && !summary.isEmpty()) noteConflictGames.add(g);
+            if (bridgeClient.companionNotes(g).optBoolean("conflict", false)) noteConflictGames.add(g);
         }
         int saveConflicts = nativeAutoSaveQueue == null ? 0 : nativeAutoSaveQueue.conflictCount();
         int totalConflicts = saveConflicts + noteConflictGames.size();
@@ -6849,7 +7094,9 @@ public final class MainActivity extends Activity {
 
         page.addView(noteCard("PRIVACIDADE E SEGURANÇA",
                 "Tokens do launcher, RetroAchievements e controles MURB ficam cifrados no Android Keystore. Nenhuma telemetria ou senha bruta é armazenada."),
-                margins(-1, 18, -1, 0));
+                margins(-1, 18, -1, 10));
+        page.addView(gamingAction("Licenças de terceiros", false, v -> showThirdPartyLicensesDialog()),
+                margins(-1, 0, -1, 6, 44));
         page.addView(text("BRUMCLASSICS+ · " + MobileUpdateManager.DISPLAY_VERSION, 7, Color.rgb(66, 71, 80), true), margins(-1, 24, -1, 28));
         setScreen("profile", scroll);
     }
@@ -7081,8 +7328,90 @@ public final class MainActivity extends Activity {
             if (i < bcardModes.length - 1) lp.rightMargin = dp(6);
             bcardRow.addView(modeBtn, lp);
         }
-        page.addView(bcardRow, margins(-1, 0, -1, 28));
+        page.addView(bcardRow, margins(-1, 0, -1, 22));
+
+        // 6. Sobre e Licenças
+        page.addView(sectionHeading("6 · SOBRE E LICENÇAS", "", null), margins(-1, 10, -1, 10));
+        page.addView(text("Componentes de código aberto, núcleos integrados e avisos legais incluídos neste aplicativo.", 10, MUTED, false), margins(-1, 0, -1, 10));
+        page.addView(gamingAction("Licenças de terceiros", false, v -> showThirdPartyLicensesDialog()),
+                margins(-1, 0, -1, 28, 44));
         setScreen("settings", scroll);
+    }
+
+    private void showThirdPartyLicensesDialog() {
+        LinearLayout panel = gamingDialogPanel();
+        panel.addView(text(
+                "BRUMCLASSICS+ utiliza componentes de código aberto e APIs/catálogos de terceiros sob suas respectivas licenças:\n\n"
+                        + "• Aplicativo móvel e BRUM Core: GNU GPL-3.0-or-later\n"
+                        + "• Libretro API: MIT\n"
+                        + "• rcheevos (RetroAchievements runtime): MIT\n"
+                        + "• PPSSPP: GNU GPL-2.0-or-later (inclui fontes e avisos em PPSSPP-THIRD-PARTY.txt)\n"
+                        + "• mGBA: Mozilla Public License 2.0 (MPL-2.0)\n"
+                        + "• ZXing Core 3.5.3: Apache License 2.0\n"
+                        + "• PokéAPI / Pokédex Universal: BSD-3-Clause; Pokémon e marcas pertencem à Nintendo / The Pokémon Company\n"
+                        + "• Demais núcleos integrados: SkyEmu (MIT), Geolith (BSD-3-Clause), Play! (BSD-2-Clause), Gearsystem / BlastEm (GPL-3.0-or-later), bsnes-mercury (GPL-3.0), Nestopia / Beetle PCE Fast / Beetle WonderSwan / Mupen64Plus-Next / Beetle PSX / Beetle Saturn / Stella 2014 / Flycast / MAME 2016 / Dolphin (GPL-2.0-or-later).",
+                11, TEXT, false), margins(-1, 0, -1, 14));
+
+        String[][] bundledDocs = {
+                {"Avisos completos de terceiros", "THIRD-PARTY-NOTICES.txt"},
+                {"Licença GPL-3.0 (BRUM Core / App)", "GPL-3.0.txt"},
+                {"rcheevos (MIT)", "rcheevos-LICENSE.txt"},
+                {"PPSSPP · Terceiros e Fontes (GPLv2+)", "core-licenses/PPSSPP-THIRD-PARTY.txt"},
+                {"PPSSPP · Licença principal", "core-licenses/PPSSPP-LICENSE.txt"},
+                {"mGBA (MPL-2.0)", "core-licenses/mGBA-LICENSE.txt"},
+                {"PokéAPI (BSD-3-Clause)", "PokeAPI-LICENSE.txt"},
+                {"Pokédex · Avisos e Sprites", "POKEDEX-NOTICES.txt"}
+        };
+
+        for (String[] doc : bundledDocs) {
+            final String title = doc[0];
+            final String assetPath = doc[1];
+            Button btn = gamingAction(title, false, v -> showBundledLicenseText(title, assetPath));
+            btn.setTextSize(11);
+            panel.addView(btn, margins(-1, 0, -1, 8, 42));
+        }
+
+        ScrollView scroll = scroll();
+        scroll.addView(panel);
+        new AlertDialog.Builder(this)
+                .setTitle("Licenças de terceiros")
+                .setView(scroll)
+                .setPositiveButton("Fechar", null)
+                .show();
+    }
+
+    private void showBundledLicenseText(String title, String assetPath) {
+        String content = readAssetTextSafe(assetPath);
+        if (content.isEmpty()) {
+            content = "Documento " + assetPath + " não empacotado nesta compilação local.\n\nConsulte THIRD-PARTY-NOTICES.md e LICENSES/ no repositório oficial.";
+        }
+        ScrollView scroll = scroll();
+        TextView body = text(content, 11, TEXT, false);
+        body.setTextIsSelectable(true);
+        body.setPadding(dp(16), dp(12), dp(16), dp(12));
+        scroll.addView(body);
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(scroll)
+                .setPositiveButton("Voltar", null)
+                .show();
+    }
+
+    private String readAssetTextSafe(String assetPath) {
+        try (InputStream in = getAssets().open(assetPath)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) >= 0) {
+                total += n;
+                if (total > 512 * 1024) break;
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private void handleBackNavigation() {

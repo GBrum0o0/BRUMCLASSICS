@@ -49,3 +49,17 @@ struct PrimaryButtonStyle: ButtonStyle {
         configuration.label.font(.system(size: 13, weight: .black)).tracking(1).foregroundStyle(Color.black).frame(maxWidth: .infinity).padding(.vertical, 14).background(BrumTheme.primary.opacity(configuration.isPressed ? 0.72 : 1)).clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
+
+struct SecondaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .bold))
+            .tracking(0.8)
+            .foregroundStyle(BrumTheme.text)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(configuration.isPressed ? BrumTheme.elevated : BrumTheme.surface)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(BrumTheme.line))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}

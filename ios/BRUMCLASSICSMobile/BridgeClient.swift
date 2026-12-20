@@ -11,6 +11,7 @@ enum BridgeError: LocalizedError, Equatable {
     case unauthorized
     case invalidCertificate
     case conflict
+    case profileLocked(String)
     case server(String)
     case invalidResponse(String)
 
@@ -23,6 +24,7 @@ enum BridgeError: LocalizedError, Equatable {
         case .unauthorized: return "A autorização deste iPhone foi revogada. Faça um novo pareamento."
         case .invalidCertificate: return "A identidade segura do launcher não corresponde ao QR Code."
         case .conflict: return "As anotações mudaram no launcher. Escolha qual versão manter."
+        case .profileLocked(let message): return message
         case .server(let message), .invalidResponse(let message): return message
         }
     }
@@ -59,6 +61,21 @@ private final class PinnedSessionDelegate: NSObject, URLSessionDelegate, URLSess
 }
 
 actor BridgeClient {
+    nonisolated static let snapshotTimeoutSeconds: TimeInterval = 20
+    nonisolated static let defaultProfileLockedMessage =
+        "O perfil ativo está bloqueado no computador. Desbloqueie o perfil no Brum Classics Desktop e tente novamente."
+
+    nonisolated static func parseHTTP423Error(data: Data, path: String) -> BridgeError {
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let errorCode = ((object?["error"] as? String) ?? (object?["code"] as? String) ?? "").uppercased()
+        let rawMessage = (object?["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if errorCode == "PROFILE_LOCKED" || !path.hasPrefix("/v1/classics/saves/") {
+            let clean = (rawMessage?.isEmpty == false) ? rawMessage! : defaultProfileLockedMessage
+            return .profileLocked(clean)
+        }
+        return .server((rawMessage?.isEmpty == false) ? rawMessage! : "O jogo está em execução no PC. Feche-o no computador antes de sincronizar.")
+    }
+
     nonisolated static func cancellationError(taskCancelled: Bool) -> Error {
         if taskCancelled { return CancellationError() }
         return BridgeError.invalidCertificate
@@ -103,6 +120,43 @@ actor BridgeClient {
     struct StreamingLaunchResult: Decodable { let ok: Bool; let session: StreamingSession }
     struct NotificationReadResponse: Decodable { let ok: Bool; let unread: Int }
     struct MomentResponse: Decodable { let id: String; let gameId: String; let gameTitle: String; let capturedAt: String; let imagePath: String }
+    struct RemoteInputResult: Decodable, Equatable { let ok: Bool; let code: String? }
+
+    func sendRemoteInput(_ payload: [String: Any], preferWebSocket: Bool = false) async throws -> RemoteInputResult {
+        if preferWebSocket, let socket, socket.state == .running {
+            let envelope: [String: Any] = [
+                "type": "remote_input",
+                "requestId": UUID().uuidString,
+                "payload": payload
+            ]
+            let data = try JSONSerialization.data(withJSONObject: envelope)
+            if let text = String(data: data, encoding: .utf8) {
+                try await socket.send(.string(text))
+                return RemoteInputResult(ok: true, code: nil)
+            }
+        }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let host = try await resolveReachableHost(force: false)
+        guard var request = try makeRequest(path: "/v1/remote-input", authenticated: true, overrideHost: host, timeout: 4) else {
+            throw BridgeError.notPaired
+        }
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw BridgeError.invalidResponse("Resposta de rede inválida.")
+        }
+        if http.statusCode == 401 { throw BridgeError.unauthorized }
+        if http.statusCode == 423 { return RemoteInputResult(ok: false, code: "PROFILE_LOCKED") }
+        if let decoded = try? JSONDecoder().decode(RemoteInputResult.self, from: data) {
+            return decoded
+        }
+        if (200...299).contains(http.statusCode) {
+            return RemoteInputResult(ok: true, code: nil)
+        }
+        return RemoteInputResult(ok: false, code: "REMOTE_INPUT_FAILED")
+    }
 
     private let delegate = PinnedSessionDelegate()
     private lazy var session: URLSession = {
@@ -172,17 +226,45 @@ actor BridgeClient {
         return (config, response.token)
     }
 
-    func snapshot() async throws -> LibrarySnapshot { try await request(path: "/v1/snapshot", timeout: 8) }
+    func snapshot() async throws -> LibrarySnapshot { try await request(path: "/v1/snapshot", timeout: Self.snapshotTimeoutSeconds) }
 
     func fetchSnapshot(ifNoneMatch: String? = nil) async throws -> SnapshotFetchResult {
-        let headers = ifNoneMatch.flatMap { $0.isEmpty ? nil : ["If-None-Match": $0] } ?? [:]
-        let (data, http) = try await dataRequestWithResponse(path: "/v1/snapshot", additionalHeaders: headers, acceptNotModified: true, timeout: 8)
-        let responseETag = http.value(forHTTPHeaderField: "ETag")
-        if http.statusCode == 304 {
-            return .notModified(etag: responseETag ?? ifNoneMatch)
+        try await fetchSnapshotInternal(ifNoneMatch: ifNoneMatch, forceCompact: false)
+    }
+
+    private func fetchSnapshotInternal(ifNoneMatch: String?, forceCompact: Bool) async throws -> SnapshotFetchResult {
+        let headers = (!forceCompact ? ifNoneMatch.flatMap { $0.isEmpty ? nil : ["If-None-Match": $0] } : nil) ?? [:]
+        let path = forceCompact ? "/v1/snapshot?compact=1" : "/v1/snapshot"
+        do {
+            let (data, http) = try await dataRequestWithResponse(path: path, additionalHeaders: headers, acceptNotModified: !forceCompact, timeout: Self.snapshotTimeoutSeconds)
+            _ = http.value(forHTTPHeaderField: "X-Brum-Snapshot-Version")
+            let responseETag = http.value(forHTTPHeaderField: "ETag")
+            if !forceCompact && http.statusCode == 304 {
+                return .notModified(etag: responseETag ?? ifNoneMatch)
+            }
+            var decoded = try decodeJSON(LibrarySnapshot.self, from: data)
+            var pages = 1
+            while decoded.hasMore == true,
+                  let cursor = decoded.nextCursor?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !cursor.isEmpty,
+                  pages < 50 {
+                pages += 1
+                let escaped = cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cursor
+                let (pageData, _) = try await dataRequestWithResponse(
+                    path: "/v1/snapshot?compact=1&cursor=\(escaped)",
+                    timeout: Self.snapshotTimeoutSeconds
+                )
+                let page = try decodeJSON(LibrarySnapshot.self, from: pageData)
+                decoded.games.append(contentsOf: page.games)
+                decoded.hasMore = page.hasMore
+                decoded.nextCursor = page.nextCursor
+            }
+            decoded.hasMore = nil
+            decoded.nextCursor = nil
+            return .updated(decoded, etag: responseETag)
+        } catch BridgeError.server(let msg) where !forceCompact && msg.contains("(413)") {
+            return try await fetchSnapshotInternal(ifNoneMatch: nil, forceCompact: true)
         }
-        let decoded = try decodeJSON(LibrarySnapshot.self, from: data)
-        return .updated(decoded, etag: responseETag)
     }
 
     private func pspSaveQuery(_ canonicalGameID: String, gameID: String) -> String {
@@ -362,8 +444,7 @@ actor BridgeClient {
                     throw BridgeError.conflict
                 }
                 if http.statusCode == 423 {
-                    let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                    throw BridgeError.server((object?["message"] as? String) ?? "O jogo está em execução no PC. Feche-o no computador antes de sincronizar.")
+                    throw Self.parseHTTP423Error(data: data, path: path)
                 }
                 guard (200...299).contains(http.statusCode),
                       let receipt = try? JSONDecoder().decode(DirectSaveSyncResponse.self, from: data),
@@ -492,6 +573,11 @@ actor BridgeClient {
         if let requestID { body["requestId"] = requestID; body["issuedAt"] = Int(Date().timeIntervalSince1970 * 1000) }
         let data = try JSONSerialization.data(withJSONObject: body)
         let _: ServerEnvelope<EmptyResult> = try await request(path: "/v1/remote", method: "POST", body: data)
+    }
+
+    func companionSwitch(_ command: CompanionSwitchCommand) async throws -> CompanionSwitchResult {
+        let body = try JSONEncoder().encode(command)
+        return try await request(path: "/v1/companion/switch-game", method: "POST", body: body)
     }
 
     func launchStream(gameID: String, mode: String) async throws -> StreamingSession {
@@ -683,6 +769,7 @@ actor BridgeClient {
         guard data.count <= maximumBytes else { throw BridgeError.invalidResponse("A resposta excede o limite de segurança.") }
         guard let http = response as? HTTPURLResponse else { throw BridgeError.invalidResponse("Resposta de rede inválida.") }
         if http.statusCode == 401 { throw BridgeError.unauthorized }
+        if http.statusCode == 423 { throw Self.parseHTTP423Error(data: data, path: path) }
         if acceptNotModified && http.statusCode == 304 { return (data, http) }
         if http.statusCode == 404 && path.hasPrefix("/v1/classics/saves/psp?") {
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -706,6 +793,7 @@ actor BridgeClient {
 
     private func dataRequestWithResponse(path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true, overrideHost: String? = nil, overridePort: Int? = nil, maximumBytes: Int = 24 * 1024 * 1024, additionalHeaders: [String: String] = [:], acceptNotModified: Bool = false, timeout: TimeInterval = 8, profileID: String? = nil) async throws -> (Data, HTTPURLResponse) {
         let isRemoteLaunchPost = (method == "POST" && path == "/v1/remote")
+        let isCompanionSwitchPost = (method == "POST" && path == "/v1/companion/switch-game")
         let networkFailureCodes: Set<URLError.Code> = [.cannotConnectToHost, .timedOut, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed, .cannotFindHost]
 
         if let overrideHost {
@@ -732,7 +820,9 @@ actor BridgeClient {
         } catch let error as BridgeError { throw error }
         catch let error as URLError where networkFailureCodes.contains(error.code) {
             lastHostVerifiedUptime = 0
-            if error.code == .timedOut && isRemoteLaunchPost { throw BridgeError.unreachable }
+            if isCompanionSwitchPost || (error.code == .timedOut && isRemoteLaunchPost) {
+                throw BridgeError.unreachable
+            }
             if candidates.count > 1 {
                 let fallback = try await resolveReachableHost(force: true)
                 if fallback != firstHost {

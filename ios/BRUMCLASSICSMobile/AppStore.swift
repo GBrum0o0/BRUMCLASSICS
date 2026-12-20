@@ -3,6 +3,10 @@ import Network
 import SwiftUI
 import UIKit
 
+extension Notification.Name {
+    static let brumLanSaveSynced = Notification.Name("BrumLanSaveSynced")
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     enum ConnectionState: Equatable { case offline, connecting, online, error(String) }
@@ -23,11 +27,14 @@ final class AppStore: ObservableObject {
     @Published private(set) var lastSuccessfulSyncAt: Date?
     @Published private(set) var isSyncing = false
     @Published private(set) var lastSyncFailed = false
+    @Published private(set) var isProfileLocked = false
     @Published private(set) var pokedexSyncFailed = false
     @Published private(set) var activePokedexSyncCount = 0
     @Published private(set) var activeSaveSyncCount = 0
     @Published private(set) var pendingPspSaveSyncCount = 0
     @Published private(set) var activeRemoteGamepadSession: MurbRemoteLaunchTarget?
+    @Published private(set) var remoteInputEnabled = false
+    @Published private(set) var remoteInputStatusMessage: String?
     @Published var selectedGame: Game?
     @Published var message: String?
 
@@ -53,6 +60,7 @@ final class AppStore: ObservableObject {
     private static let tokenAccount = "launcher-token"
     private static let localLaunchesKey = "brum_local_game_launches_v1"
     private static let lastSyncKey = "brum_last_successful_sync_v1"
+    private static let lastSnapshotETagKey = "brum_last_snapshot_etag_v1"
 
     init() {
         OfflineContentPreferences.registerDefaults()
@@ -74,8 +82,10 @@ final class AppStore: ObservableObject {
     var isPaired: Bool { configuration != nil && SecureStore.read(Self.tokenAccount) != nil }
     var activeGame: Game? { guard snapshot.companion?.active == true else { return nil }; return snapshot.games.first { $0.id == snapshot.companion?.gameId } }
     var companionGame: Game? { guard let game = activeGame, game.notes.hasContent else { return nil }; return game }
+    var canSwitchCompanionGame: Bool { connection == .online && snapshot.launcher?.companionSwitchVersion == 1 }
+    var canUseRemoteTrackpad: Bool { isPaired && snapshot.capabilities?.remoteTrackpad == true }
     var canCaptureMoment: Bool { connection == .online && activeGame != nil && !capturingMoment }
-    var syncSummary: MobileSyncSummary { .make(connection: connection, paired: isPaired, cachedGames: snapshot.games.count, pending: pendingCount, lastSuccess: lastSuccessfulSyncAt) }
+    var syncSummary: MobileSyncSummary { .make(connection: connection, paired: isPaired, cachedGames: snapshot.games.count, pending: pendingCount, lastSuccess: lastSuccessfulSyncAt, profileLocked: isProfileLocked) }
     var syncIndicatorState: SyncIndicatorState {
         Self.resolveSyncIndicatorState(
             isPaired: isPaired,
@@ -113,6 +123,48 @@ final class AppStore: ObservableObject {
     ) -> Bool {
         guard connection == .online, !snapshotGamesEmpty, let remoteRevision else { return false }
         return remoteRevision == currentRevision
+    }
+
+    nonisolated static func shouldPreserveCachedLibrary(
+        freshGamesEmpty: Bool,
+        hadCachedGames: Bool,
+        authoritativeEmpty: Bool?
+    ) -> Bool {
+        freshGamesEmpty && hadCachedGames && (authoritativeEmpty != true)
+    }
+
+    nonisolated static func shouldClearPairing(for error: Error) -> Bool {
+        if let bridgeError = error as? BridgeError, case .unauthorized = bridgeError {
+            return true
+        }
+        return false
+    }
+
+    nonisolated static func restoredSnapshotETag(
+        from defaults: UserDefaults = .standard,
+        key: String = lastSnapshotETagKey,
+        hasCachedGames: Bool,
+        isPaired: Bool
+    ) -> String? {
+        guard hasCachedGames, isPaired,
+              let saved = defaults.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !saved.isEmpty else {
+            return nil
+        }
+        return saved
+    }
+
+    nonisolated static func persistSnapshotETag(
+        _ etag: String?,
+        to defaults: UserDefaults = .standard,
+        key: String = lastSnapshotETagKey
+    ) {
+        let clean = etag?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let clean, !clean.isEmpty {
+            defaults.set(clean, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     func nativeSaveCatalog(for identity: CanonicalGameIdentity) async throws -> NativeSaveCandidatesResponse {
@@ -246,6 +298,7 @@ final class AppStore: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: Self.configurationKey), let decoded = try? JSONDecoder().decode(PairingConfiguration.self, from: data) { configuration = decoded }
         await overlayPending()
         await bridge.configure(configuration, token: SecureStore.read(Self.tokenAccount))
+        lastSnapshotETag = Self.restoredSnapshotETag(hasCachedGames: !snapshot.games.isEmpty, isPaired: isPaired)
         if isPaired {
             startPathMonitor()
             startRealtime()
@@ -291,6 +344,7 @@ final class AppStore: ObservableObject {
             eventTask?.cancel(); eventTask = nil
             postSyncTask?.cancel(); postSyncTask = nil
             lastSnapshotETag = nil
+            Self.persistSnapshotETag(nil)
             await bridge.closeEvents()
             let (configuration, token) = try await bridge.pair(payload)
             try SecureStore.write(token, account: Self.tokenAccount)
@@ -314,10 +368,13 @@ final class AppStore: ObservableObject {
         stopPathMonitor()
         eventTask?.cancel(); eventTask = nil; artworkTask?.cancel(); artworkTask = nil; postSyncTask?.cancel(); postSyncTask = nil; artworkSignature = ""
         lastSnapshotETag = nil
+        Self.persistSnapshotETag(nil)
         await bridge.closeEvents()
         SecureStore.remove(Self.tokenAccount)
         UserDefaults.standard.removeObject(forKey: Self.configurationKey)
         configuration = nil; connection = .offline
+        remoteInputEnabled = false
+        remoteInputStatusMessage = nil
         isSyncing = false
         lastSyncFailed = false
         pokedexSyncFailed = false
@@ -352,30 +409,49 @@ final class AppStore: ObservableObject {
                 guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
                 switch fetchResult {
                 case .notModified(let etag):
-                    if let etag { self.lastSnapshotETag = etag }
+                    if let etag {
+                        self.lastSnapshotETag = etag
+                        Self.persistSnapshotETag(etag)
+                    }
+                    self.isProfileLocked = false
                     self.connection = .online
                     self.lastSyncFailed = false
                     self.lastSuccessfulSyncAt = Date()
                     UserDefaults.standard.set(self.lastSuccessfulSyncAt?.timeIntervalSince1970, forKey: Self.lastSyncKey)
                     self.schedulePostSyncWork(saveOffline: false, expectedFingerprint: fingerprint)
                 case .updated(let fresh, let etag):
-                    if let etag { self.lastSnapshotETag = etag }
-                    let keepCachedLibrary = fresh.games.isEmpty && !self.snapshot.games.isEmpty
+                    let keepCachedLibrary = Self.shouldPreserveCachedLibrary(
+                        freshGamesEmpty: fresh.games.isEmpty,
+                        hadCachedGames: !self.snapshot.games.isEmpty,
+                        authoritativeEmpty: fresh.libraryAuthoritativeEmpty
+                    )
+                    if !keepCachedLibrary {
+                        self.lastSnapshotETag = etag
+                        Self.persistSnapshotETag(etag)
+                    }
                     let previousPerformance = self.snapshot.performance
                     if !keepCachedLibrary { self.snapshot = fresh }
+                    self.remoteInputEnabled = fresh.capabilities?.remoteInputEnabled ?? false
                     self.applyLocalLaunches()
                     if previousPerformance?.sampledAt != fresh.performance?.sampledAt { self.performanceReceivedUptime = fresh.performance?.active == true ? ProcessInfo.processInfo.systemUptime : nil }
                     await self.overlayPending(expectedFingerprint: fingerprint)
                     guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
+                    self.isProfileLocked = false
                     self.connection = .online
                     self.lastSyncFailed = keepCachedLibrary
                     if keepCachedLibrary { self.realtimeWarning = "Conectado ao PC. Uma biblioteca vazia foi ignorada para preservar a cópia offline." }
                     self.lastSuccessfulSyncAt = Date()
                     UserDefaults.standard.set(self.lastSuccessfulSyncAt?.timeIntervalSince1970, forKey: Self.lastSyncKey)
-                    self.schedulePostSyncWork(saveOffline: true, expectedFingerprint: fingerprint)
+                    self.schedulePostSyncWork(saveOffline: !keepCachedLibrary, expectedFingerprint: fingerprint)
                 }
             } catch {
                 guard self.appActive, self.isPaired, self.configuration?.fingerprint == fingerprint else { return }
+                if case BridgeError.profileLocked(let detail) = error {
+                    self.isProfileLocked = true
+                    self.realtimeWarning = detail
+                } else {
+                    self.isProfileLocked = false
+                }
                 self.lastSyncFailed = true
                 self.connection = .error(error.localizedDescription)
                 self.activeRemoteGamepadSession = nil
@@ -505,6 +581,11 @@ final class AppStore: ObservableObject {
         } catch { return error.localizedDescription }
     }
 
+    func companionSwitch(_ command: CompanionSwitchCommand) async throws -> CompanionSwitchResult {
+        guard canSwitchCompanionGame else { throw BridgeError.unreachable }
+        return try await bridge.companionSwitch(command)
+    }
+
     func launchStream(_ game: Game, mode: String = "new") async -> Result<StreamingSession, Error> {
         guard connection == .online else { return .failure(BridgeError.unreachable) }
         guard game.installed else { return .failure(BridgeError.server("Este jogo não está confirmado como instalado.")) }
@@ -519,6 +600,49 @@ final class AppStore: ObservableObject {
             return .success(result)
         } catch {
             return .failure(error)
+        }
+    }
+
+    func sendRemoteInput(_ payload: [String: Any], preferWebSocket: Bool = false) async {
+        guard isPaired, canUseRemoteTrackpad else {
+            remoteInputStatusMessage = "Trackpad remoto indisponível para este pareamento."
+            return
+        }
+        do {
+            let res = try await bridge.sendRemoteInput(payload, preferWebSocket: preferWebSocket)
+            if res.ok {
+                remoteInputStatusMessage = nil
+            } else {
+                if res.code == "REMOTE_INPUT_DISABLED" {
+                    remoteInputEnabled = false
+                }
+                remoteInputStatusMessage = Self.remoteInputErrorMessage(for: res.code)
+            }
+        } catch {
+            remoteInputStatusMessage = error.localizedDescription
+        }
+    }
+
+    nonisolated static func remoteInputErrorMessage(for code: String?) -> String {
+        switch code {
+        case "REMOTE_INPUT_DISABLED":
+            return "Controle remoto desativado no computador. Ative em Configurações → MÓVEL."
+        case "INPUT_BLOCKED_ELEVATED_WINDOW":
+            return "Janela elevada ativa no PC — entrada bloqueada pelo Windows (UIPI)."
+        case "SECURE_DESKTOP_ACTIVE":
+            return "Tela protegida ou bloqueio do Windows ativo — entrada bloqueada."
+        case "PROFILE_LOCKED":
+            return "Desbloqueie o perfil ativo no computador para continuar."
+        case "LAN_ORIGIN_REQUIRED":
+            return "Disponível apenas na mesma rede local (LAN)."
+        case "SECURE_TRANSPORT_REQUIRED":
+            return "Conexão TLS obrigatória para controle remoto."
+        case "RATE_LIMITED":
+            return "Muitos comandos em sequência; aguarde um instante."
+        case "INVALID_OP":
+            return "Comando não permitido pelo controle remoto."
+        default:
+            return "Não foi possível enviar o comando ao computador."
         }
     }
 
@@ -773,6 +897,15 @@ final class AppStore: ObservableObject {
             _ = await syncPokedexWithLauncher(profileID: "primary")
             return
         }
+        if event["type"] as? String == "save_synced" {
+            var info: [String: Any] = [:]
+            if let cid = event["canonicalGameId"] as? String { info["canonicalGameId"] = cid }
+            if let gid = event["gameId"] as? String { info["gameId"] = gid }
+            if let sys = event["systemId"] as? String { info["systemId"] = sys }
+            if let rev = event["revisionId"] as? String { info["revisionId"] = rev }
+            NotificationCenter.default.post(name: .brumLanSaveSynced, object: nil, userInfo: info)
+            return
+        }
         if event["type"] as? String == "remote_gamepad_session" {
             if (event["active"] as? Bool) == true,
                let payload = event["remoteGamepad"],
@@ -789,6 +922,24 @@ final class AppStore: ObservableObject {
                 )
             } else {
                 activeRemoteGamepadSession = nil
+            }
+            return
+        }
+        if event["type"] as? String == "remote_input_state" {
+            remoteInputEnabled = (event["enabled"] as? Bool) ?? false
+            if !remoteInputEnabled {
+                remoteInputStatusMessage = "Desativado no computador. Ative em Configurações → MÓVEL."
+            } else {
+                remoteInputStatusMessage = nil
+            }
+            return
+        }
+        if event["type"] as? String == "remote_input_result" {
+            let ok = (event["ok"] as? Bool) ?? false
+            if ok {
+                remoteInputStatusMessage = nil
+            } else {
+                remoteInputStatusMessage = Self.remoteInputErrorMessage(for: event["code"] as? String)
             }
             return
         }

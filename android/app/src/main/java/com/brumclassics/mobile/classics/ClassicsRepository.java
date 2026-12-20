@@ -625,6 +625,14 @@ public final class ClassicsRepository {
         return existing;
     }
 
+    public synchronized void clearDownloadedClassicLocation(String driveFileId) throws Exception {
+        if (driveFileId == null || driveFileId.trim().isEmpty()) return;
+        LocalClassic existing = find("drive:" + driveFileId.trim());
+        if (existing == null) return;
+        existing.uri = "";
+        save();
+    }
+
     private File localFileFromUri(String uriString) {
         if (uriString == null || uriString.isEmpty()) return null;
         if (uriString.startsWith("file://")) {

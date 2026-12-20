@@ -1,7 +1,13 @@
 package com.brumclassics.mobile.classics;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 public final class ClassicDriveCloudServiceTest {
@@ -158,6 +164,118 @@ public final class ClassicDriveCloudServiceTest {
         if (!"fileId_GameGba_001".equals(resumable.itemsById.get("fileId_GameGba_001").id)) {
             throw new AssertionError("ID Drive perdido");
         }
-        System.out.println("ClassicDriveCloudServiceTest: OK (27 plataformas, precedência subpasta mais próxima, rejeição EXE/BIOS/HTML, lotes resumíveis)");
+
+        // D3: MD5/SHA-256 verification rejects corrupted download, removeLocalCopy preserves saves/catalog,
+        // and unsupported consoles map to INCOMPATIBLE for PC Companion fallback.
+        File tempRoot = Files.createTempDirectory("brum-drive-d3-android-").toFile();
+        try {
+            File driveCache = new File(tempRoot, "drive-roms");
+            File savesDir = new File(tempRoot, "saves/gba");
+            if (!driveCache.mkdirs() || !savesDir.mkdirs()) {
+                throw new AssertionError("Falha ao criar diretórios de teste");
+            }
+            File romFile = new File(driveCache, "fileId_GameGba_001_Pokemon Emerald (U).gba");
+            byte[] romBytes = "EMERALD_ROM_BYTES".getBytes(StandardCharsets.UTF_8);
+            try (FileOutputStream fos = new FileOutputStream(romFile)) {
+                fos.write(romBytes);
+            }
+            File saveFile = new File(savesDir, "emerald.srm");
+            try (FileOutputStream fos = new FileOutputStream(saveFile)) {
+                fos.write("GBA_SRAM_DATA".getBytes(StandardCharsets.UTF_8));
+            }
+
+            String validMd5 = md5Hex(romBytes);
+            ClassicDriveCloudRules.verifyChecksum(romFile, validMd5, "");
+
+            boolean checksumRejected = false;
+            try {
+                String badMd5 = String.join("", Collections.nCopies(32, "0"));
+                ClassicDriveCloudRules.verifyChecksum(romFile, badMd5, "");
+            } catch (IllegalStateException expected) {
+                checksumRejected = true;
+            }
+            if (!checksumRejected) {
+                throw new AssertionError("Checksum MD5 divergente deveria falhar");
+            }
+
+            ClassicDriveCloudRules.CloudGameEntry localEntry = new ClassicDriveCloudRules.CloudGameEntry(
+                "fileId_GameGba_001",
+                "Pokemon Emerald (U).gba",
+                "Pokemon Emerald",
+                "GBA/Pokemon Emerald (U).gba",
+                "folder1",
+                "GBA",
+                romBytes.length,
+                "gba",
+                "https://drive.usercontent.google.com/download?id=fileId_GameGba_001&export=download&confirm=t"
+            );
+            localEntry.md5Checksum = validMd5;
+            localEntry.downloadedLocalPath = romFile.getAbsolutePath();
+            localEntry.downloadedBytes = romBytes.length;
+            localEntry.downloadStatus = "available";
+
+            ClassicDriveCloudRules.removeLocalCopyFromEntry(localEntry, driveCache);
+            if (romFile.exists()) {
+                throw new AssertionError("removeLocalCopyFromEntry deveria remover apenas a ROM em cache");
+            }
+            if (!saveFile.isFile()) {
+                throw new AssertionError("removeLocalCopyFromEntry nunca pode remover saves .srm");
+            }
+            if (!"cloud".equals(localEntry.downloadStatus) || !localEntry.downloadedLocalPath.isEmpty()) {
+                throw new AssertionError("Status deve voltar para cloud após remover cópia local");
+            }
+            if (!validMd5.equals(localEntry.md5Checksum) || !"Pokemon Emerald".equals(localEntry.title)) {
+                throw new AssertionError("Metadados do catálogo devem permanecer íntegros");
+            }
+
+            // Safety guard: never allow removing a save file even if someone placed a path to .srm
+            ClassicDriveCloudRules.CloudGameEntry forgedSaveTarget = new ClassicDriveCloudRules.CloudGameEntry(
+                "forged_1", "emerald.srm", "Fake", "emerald.srm", "f", "", 10L, "gba",
+                "https://drive.usercontent.google.com/download?id=forged_1&export=download&confirm=t"
+            );
+            forgedSaveTarget.downloadedLocalPath = saveFile.getAbsolutePath();
+            boolean blockedSaveRemoval = false;
+            try {
+                ClassicDriveCloudRules.removeLocalCopyFromEntry(forgedSaveTarget, driveCache, tempRoot);
+            } catch (SecurityException expected) {
+                blockedSaveRemoval = true;
+            }
+            if (!blockedSaveRemoval || !saveFile.isFile()) {
+                throw new AssertionError("Remoção de save .srm deveria ser bloqueada por segurança");
+            }
+
+            // Unsupported console detection -> Companion PC fallback
+            if (ClassicDriveCloudRules.isSupportedOnMobile("wiiu", "MarioKart8.wud")) {
+                throw new AssertionError("Wii U não é nativo no mobile");
+            }
+            if (ClassicDriveCloudRules.isSupportedOnMobile("wii", "Galaxy.iso")) {
+                throw new AssertionError("Wii não é nativo no mobile");
+            }
+            if (ClassicDriveCloudRules.isSupportedOnMobile("ps3", "DemonSouls.iso")) {
+                throw new AssertionError("PS3 não é nativo no mobile");
+            }
+            if (!ClassicDriveCloudRules.isSupportedOnMobile("gba", "Pokemon Emerald.gba")) {
+                throw new AssertionError("GBA deve ser suportado no mobile");
+            }
+        } finally {
+            deleteDir(tempRoot);
+        }
+
+        System.out.println("ClassicDriveCloudServiceTest: OK (27 plataformas, precedência subpasta mais próxima, rejeição EXE/BIOS/HTML, lotes resumíveis, D3 removeLocalCopy/MD5/Companion)");
+    }
+
+    private static String md5Hex(byte[] data) throws Exception {
+        byte[] digest = MessageDigest.getInstance("MD5").digest(data);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+        return sb.toString();
+    }
+
+    private static void deleteDir(File f) {
+        if (f == null || !f.exists()) return;
+        File[] children = f.listFiles();
+        if (children != null) for (File c : children) deleteDir(c);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
     }
 }

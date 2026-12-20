@@ -23,6 +23,23 @@ public final class NativeSaveSync {
     private NativeSaveSync() {}
 
     /**
+     * Guard for LAN `save_synced` auto-pull: never triggers while auto-save is off or
+     * while the corresponding game is currently active in the emulator.
+     */
+    public static boolean shouldAutoPullOnLanEvent(
+            String targetCanonicalGameId,
+            String activeEmulatorCanonicalId,
+            boolean emulatorActive,
+            boolean autoSaveSyncEnabled) {
+        if (!autoSaveSyncEnabled) return false;
+        if (!emulatorActive) return true;
+        String target = targetCanonicalGameId == null ? "" : targetCanonicalGameId.trim();
+        String active = activeEmulatorCanonicalId == null ? "" : activeEmulatorCanonicalId.trim();
+        if (target.isEmpty() || active.isEmpty()) return false;
+        return !target.equalsIgnoreCase(active);
+    }
+
+    /**
      * Bounded exponential retry delay for failed automatic native save uploads:
      * 30s -> 60s -> 120s -> 300s (capped).
      */

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+  <title>Brum Classics — Launcher Desktop, CLASSICS e BRUMCLASSICS+</title>
+  <meta name="description" content="Site oficial do Brum Classics: launcher minimalista para Windows x64, biblioteca unificada, CLASSICS / M.U.R.B e integração com BRUMCOMPANION e BRUMCLASSICS+.">
+  <link rel="icon" type="image/png" href="assets/icon-256.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/brand-mark.svg" alt="Logotipo Brum Classics" width="24" height="24">
+        <span>BRUMCLASSICS</span>
+      </a>
+      <nav class="nav" aria-label="Navegação principal">
+        <a href="index.html" aria-current="page">Início</a>
+        <a href="#download">Download</a>
+        <a href="#recursos">Recursos</a>
+        <a href="#movel">BRUMCLASSICS+</a>
+        <a href="privacidade.html">Privacidade</a>
+        <a href="licencas.html">Licenças</a>
+        <a href="https://github.com/GBrum0o0/BRUMCLASSICS/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="section hero" id="download">
+      <div>
+        <p class="kicker">Windows x64 · CLASSICS / M.U.R.B · BRUMCLASSICS+</p>
+        <h1>Brum Classics</h1>
+        <p class="lead">
+          Launcher desktop minimalista para organizar e abrir jogos modernos e clássicos no Windows. Reúne biblioteca unificada de lojas oficiais, modo CLASSICS / M.U.R.B para suas ROMs próprias e pareamento local com BRUMCOMPANION e BRUMCLASSICS+.
+        </p>
+
+        <div class="cta-row">
+          <a id="cta-installer" class="btn btn-primary" href="https://github.com/GBrum0o0/BRUMCLASSICS/releases/latest" target="_blank" rel="noopener noreferrer">
+            Brum Classics Installer (Windows x64, leve)
+          </a>
+          <a id="cta-portable" class="btn" href="https://github.com/GBrum0o0/BRUMCLASSICS/releases/latest" target="_blank" rel="noopener noreferrer">
+            Versão Portátil Oficial (BRUMCLASSICS-OFICIAL.exe)
+          </a>
+        </div>
+        <p id="installer-meta" class="muted">
+          Distribuição oficial verificada exclusivamente via GitHub Releases.
+        </p>
+        <p class="muted">
+          <a id="cta-releases" href="https://github.com/GBrum0o0/BRUMCLASSICS/releases" target="_blank" rel="noopener noreferrer">
+            Ver todas as releases oficiais no GitHub
+          </a>
+        </p>
+      </div>
+
+      <aside class="card status-panel" aria-label="Estado da distribuição oficial">
+        <div class="status-head">
+          <h2>Distribuição oficial</h2>
+          <span id="status-badge" class="badge" data-state="fallback">Verificando release</span>
+        </div>
+        <dl class="meta-grid">
+          <div class="meta-item">
+            <dt>Versão oficial</dt>
+            <dd id="release-version">Verificando…</dd>
+          </div>
+          <div class="meta-item">
+            <dt>Canal</dt>
+            <dd id="release-channel">Estável / Oficial</dd>
+          </div>
+          <div class="meta-item">
+            <dt>Tamanho real</dt>
+            <dd id="release-size">Consultando…</dd>
+          </div>
+          <div class="meta-item">
+            <dt>Requisitos reais</dt>
+            <dd>Windows 10 ou 11 64-bit (x64) · GPU compatível com Direct3D 11 / OpenGL</dd>
+          </div>
+          <div class="meta-item meta-full">
+            <dt>Checksum SHA-256 (BRUMCLASSICS-OFICIAL.exe)</dt>
+            <dd id="release-sha256" class="mono">Consultando checksum oficial…</dd>
+          </div>
+        </dl>
+        <p id="status-note" class="muted" aria-live="polite">
+          Consultando brumclassics-releases-manifest.json e fallback público em api.github.com (somente releases estáveis, sem draft ou prerelease).
+        </p>
+      </aside>
+    </section>
+
+    <section class="section" aria-labelledby="install-steps-title">
+      <p class="kicker">Instalação limpa</p>
+      <h2 id="install-steps-title">Instalação em 3 passos</h2>
+      <ol class="steps">
+        <li class="card">
+          <span class="step-num">1</span>
+          <h3>Baixe o canal oficial</h3>
+          <p>Escolha o Brum Classics Installer (Windows x64, leve) ou o executável portátil oficial <code>BRUMCLASSICS-OFICIAL.exe</code> direto do GitHub Releases.</p>
+        </li>
+        <li class="card">
+          <span class="step-num">2</span>
+          <h3>Confira a integridade</h3>
+          <p>Verifique o tamanho e o hash <code>SHA-256</code> informados no painel acima ou no arquivo <code>SHA256SUMS.txt</code> da release antes de executar.</p>
+        </li>
+        <li class="card">
+          <span class="step-num">3</span>
+          <h3>Conecte sua biblioteca</h3>
+          <p>Inicie no Windows 10 ou 11 (x64), conecte suas lojas autorizadas ou sua pasta <code>RETROGAMES</code> e, se desejar, pareie o <code>BRUMCLASSICS+</code> via QR Code.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="section" id="recursos" aria-labelledby="recursos-title">
+      <p class="kicker">Recursos principais</p>
+      <h2 id="recursos-title">Desktop, CLASSICS / M.U.R.B e segunda tela</h2>
+      <div class="grid-3">
+        <article class="card">
+          <h3>Biblioteca unificada e lojas</h3>
+          <p>Detecção local por manifestos oficiais, coleções, fila Quero jogar, Living Room Mode 3D e histórico de sessões sem simular compras ou licenças.</p>
+        </article>
+        <article class="card">
+          <h3>CLASSICS e M.U.R.B</h3>
+          <p>Organize suas próprias ROMs na pasta <code>RETROGAMES</code> com identificação por hash, RetroArch preparado, RetroAchievements e desenvolvimento modular da M.U.R.B Engine.</p>
+        </article>
+        <article class="card">
+          <h3>Brum Companion e BRUMCLASSICS+</h3>
+          <p>Acompanhe anotações, progresso, conquistas e métricas reais de sessão em segunda tela, além de pareamento seguro por QR Code com impressão TLS.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="galeria-title">
+      <p class="kicker">Capturas reais do produto</p>
+      <h2 id="galeria-title">Interfaces reais do ecossistema</h2>
+      <div class="grid-2">
+        <figure class="shot">
+          <div class="shot-media">
+            <img src="assets/launcher-library.png" alt="Biblioteca principal do Brum Classics Desktop mostrando filtros e jogos">
+          </div>
+          <figcaption class="shot-body">
+            <h3>Brum Classics Desktop — Biblioteca</h3>
+            <p>Visualização minimalista com filtros de lojas, coleções e acesso rápido ao último jogo.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="shot-media">
+            <img src="assets/launcher-living-room.png" alt="Living Room Mode do Brum Classics exibindo mídia 3D e controles para TV" loading="lazy">
+          </div>
+          <figcaption class="shot-body">
+            <h3>Living Room Mode</h3>
+            <p>Navegação por controle para TV com caixas e mídias físicas em 3D.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="shot-media mobile">
+            <img src="assets/mobile-home.png" alt="Tela inicial do aplicativo móvel BRUMCLASSICS+" loading="lazy">
+          </div>
+          <figcaption class="shot-body">
+            <h3>BRUMCLASSICS+ (Móvel)</h3>
+            <p>Biblioteca offline, B-CARD e acesso aos clássicos no celular.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="shot-media mobile">
+            <img src="assets/mobile-companion.png" alt="Tela do BRUMCOMPANION exibindo anotações de segunda tela" loading="lazy">
+          </div>
+          <figcaption class="shot-body">
+            <h3>BRUMCOMPANION</h3>
+            <p>Segunda tela com anotações sincronizadas do jogo ativo no computador.</p>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="movel" aria-labelledby="movel-title">
+      <p class="kicker">Experiência complementar</p>
+      <h2 id="movel-title">BRUMCLASSICS+ para Android e iOS</h2>
+      <div class="card">
+        <p>
+          O <strong>BRUMCLASSICS+</strong> conecta seu celular ao launcher do PC na rede local ou via endereço autenticado, mantendo biblioteca, anotações, conquistas e sessões de emulação compatíveis disponíveis no aparelho.
+        </p>
+        <p>
+          Os pacotes móveis oficiais (APK Android e IPA iOS com fonte SideStore verificada) são distribuídos exclusivamente pelos canais oficiais de release do projeto no GitHub. Não há publicação nem links para App Store ou Google Play Store neste momento.
+        </p>
+        <p id="mobile-release-status" class="muted">
+          Acompanhe as tags móveis oficiais em <a href="https://github.com/GBrum0o0/BRUMCLASSICS/releases" target="_blank" rel="noopener noreferrer">github.com/GBrum0o0/BRUMCLASSICS/releases</a>.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div>
+        <strong>BRUMCLASSICS</strong>
+        <p class="muted">Site oficial estático · sem cookies, analytics ou rastreadores.</p>
+      </div>
+      <div class="footer-links">
+        <a href="privacidade.html">Privacidade</a>
+        <a href="licencas.html">Licenças</a>
+        <a href="https://github.com/GBrum0o0/BRUMCLASSICS/blob/main/README.md" target="_blank" rel="noopener noreferrer">Documentação (README.md)</a>
+        <a href="https://github.com/GBrum0o0/BRUMCLASSICS/blob/main/docs/WEBSITE-DISTRIBUTION-CONTRACT.md" target="_blank" rel="noopener noreferrer">Contrato de Distribuição</a>
+        <a href="https://github.com/GBrum0o0/BRUMCLASSICS/issues" target="_blank" rel="noopener noreferrer">Suporte e Issues</a>
+        <a href="https://github.com/GBrum0o0/BRUMCLASSICS" target="_blank" rel="noopener noreferrer">GitHub Oficial</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,8 +1,11 @@
 package com.brumclassics.mobile.classics;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -30,6 +33,12 @@ public final class ClassicDriveCloudRules {
     private static final Set<String> BLOCKED_PC_EXTENSIONS = new HashSet<>(Arrays.asList(
         "exe", "msi", "bat", "cmd", "ps1", "vbs", "wsf", "lnk", "reg",
         "dmg", "pkg", "app", "deb", "rpm", "appimage", "sh", "dll", "so"
+    ));
+    private static final Set<String> UNSUPPORTED_MOBILE_CONSOLES = new HashSet<>(Arrays.asList(
+        "wii", "wiiu", "ps3", "ps4", "ps5", "xbox", "xbox360", "switch", "ngp"
+    ));
+    private static final Set<String> PROTECTED_SAVE_EXTENSIONS = new HashSet<>(Arrays.asList(
+        "srm", "sav", "rtc", "state", "onbrum"
     ));
     private static final Pattern RAW_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{10,128}$");
     private static final Pattern RESOURCE_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,200}$");
@@ -98,6 +107,8 @@ public final class ClassicDriveCloudRules {
         public final long sizeBytes;
         public final String systemHint;
         public final String downloadUrl;
+        public String md5Checksum = "";
+        public String sha256Checksum = "";
         public String downloadedLocalPath = "";
         public long downloadedBytes = 0L;
         public String downloadStatus = "cloud";
@@ -153,6 +164,21 @@ public final class ClassicDriveCloudRules {
             if (host == null || host.isEmpty()) return false;
             String lower = host.toLowerCase(Locale.ROOT);
             return ALLOWED_HOSTS.contains(lower) || lower.endsWith(".googleusercontent.com");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isAllowedDriveApiUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        try {
+            URI uri = URI.create(rawUrl.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+            if (uri.getRawUserInfo() != null || uri.getPort() != -1) return false;
+            String host = uri.getHost();
+            String path = uri.getPath();
+            return host != null && "www.googleapis.com".equalsIgnoreCase(host)
+                && path != null && path.startsWith("/drive/v3/");
         } catch (Exception ignored) {
             return false;
         }
@@ -428,6 +454,107 @@ public final class ClassicDriveCloudRules {
         return f.isFile() && f.length() > 0;
     }
 
+    public static boolean isSupportedOnMobile(String systemHint, String filename) {
+        String hint = systemHint == null ? "" : systemHint.trim().toLowerCase(Locale.ROOT);
+        if (UNSUPPORTED_MOBILE_CONSOLES.contains(hint)) {
+            return false;
+        }
+        if (CoreRegistry.integratedCore(hint, filename) != null) {
+            return true;
+        }
+        return CoreRegistry.retroArchCore(hint, filename) != null;
+    }
+
+    public static String digestHex(File file, String algorithm) throws Exception {
+        if (file == null || !file.isFile() || file.length() <= 0) {
+            throw new IllegalArgumentException("Arquivo inválido para verificação de integridade.");
+        }
+        MessageDigest digest = MessageDigest.getInstance(algorithm);
+        try (FileInputStream input = new FileInputStream(file)) {
+            byte[] buf = new byte[64 * 1024];
+            int read;
+            while ((read = input.read(buf)) >= 0) {
+                if (read > 0) digest.update(buf, 0, read);
+            }
+        }
+        byte[] bytes = digest.digest();
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+        }
+        return sb.toString();
+    }
+
+    public static void verifyChecksum(File file, String expectedMd5, String expectedSha256) throws Exception {
+        String sha = expectedSha256 == null ? "" : expectedSha256.trim().toLowerCase(Locale.ROOT);
+        if (!sha.isEmpty()) {
+            if (!sha.matches("[0-9a-f]{64}")) {
+                throw new IllegalStateException("Checksum SHA-256 esperado inválido.");
+            }
+            String actualSha = digestHex(file, "SHA-256");
+            if (!sha.equals(actualSha)) {
+                throw new IllegalStateException("Verificação de integridade SHA-256 falhou; arquivo corrompido descartado.");
+            }
+        }
+        String md5 = expectedMd5 == null ? "" : expectedMd5.trim().toLowerCase(Locale.ROOT);
+        if (!md5.isEmpty()) {
+            if (!md5.matches("[0-9a-f]{32}")) {
+                throw new IllegalStateException("Checksum MD5 esperado inválido.");
+            }
+            String actualMd5 = digestHex(file, "MD5");
+            if (!md5.equals(actualMd5)) {
+                throw new IllegalStateException("Verificação de integridade MD5 falhou; arquivo corrompido descartado.");
+            }
+        }
+    }
+
+    public static boolean isSafeRemovableDriveCacheFile(File targetFile, File... allowedRoots) {
+        if (targetFile == null || allowedRoots == null || allowedRoots.length == 0) return false;
+        try {
+            if (Files.isSymbolicLink(targetFile.toPath())) return false;
+            String canonicalTarget = targetFile.getCanonicalPath();
+            boolean insideAllowed = false;
+            for (File root : allowedRoots) {
+                if (root == null) continue;
+                String canonicalRoot = root.getCanonicalPath();
+                String prefix = canonicalRoot.endsWith(File.separator) ? canonicalRoot : canonicalRoot + File.separator;
+                if (canonicalTarget.startsWith(prefix)) {
+                    insideAllowed = true;
+                    break;
+                }
+            }
+            if (!insideAllowed) return false;
+            String nameLower = targetFile.getName().toLowerCase(Locale.ROOT);
+            if (nameLower.endsWith(".save.json")) return false;
+            String ext = ClassicsRules.extension(nameLower);
+            if (PROTECTED_SAVE_EXTENSIONS.contains(ext)) return false;
+            String normalizedPath = canonicalTarget.replace('\\', '/').toLowerCase(Locale.ROOT);
+            return !normalizedPath.contains("/saves/") && !normalizedPath.contains("/savedata/");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static boolean removeLocalCopyFromEntry(CloudGameEntry entry, File... allowedRoots) {
+        if (entry == null) return false;
+        if (entry.downloadedLocalPath != null && !entry.downloadedLocalPath.trim().isEmpty()) {
+            File target = new File(entry.downloadedLocalPath);
+            if (target.exists()) {
+                if (!isSafeRemovableDriveCacheFile(target, allowedRoots)) {
+                    throw new SecurityException("Remoção bloqueada: arquivo fora da pasta de cache de ROMs do Drive.");
+                }
+                if (!target.delete()) {
+                    throw new IllegalStateException("Não foi possível remover a cópia local da ROM.");
+                }
+            }
+        }
+        entry.downloadedLocalPath = "";
+        entry.downloadedBytes = 0L;
+        entry.downloadStatus = "cloud";
+        entry.downloadError = "";
+        return true;
+    }
+
     public static ScanCheckpoint runScanBatch(ScanCheckpoint checkpoint, HttpFetcher fetcher, String bearerToken,
                                               boolean refresh, String folderUrlInput) throws Exception {
         ScanCheckpoint state = checkpoint == null ? new ScanCheckpoint() : checkpoint;
@@ -535,10 +662,14 @@ public final class ClassicDriveCloudRules {
                 state.seenFileIds.add(entry.id);
                 filesThisBatch++;
                 CloudGameEntry prev = state.itemsById.get(entry.id);
-                if (prev != null && isAvailabilityPlayableLocally(prev.downloadedLocalPath)) {
-                    entry.downloadedLocalPath = prev.downloadedLocalPath;
-                    entry.downloadedBytes = prev.downloadedBytes;
-                    entry.downloadStatus = "available";
+                if (prev != null) {
+                    if (entry.md5Checksum.isEmpty() && !prev.md5Checksum.isEmpty()) entry.md5Checksum = prev.md5Checksum;
+                    if (entry.sha256Checksum.isEmpty() && !prev.sha256Checksum.isEmpty()) entry.sha256Checksum = prev.sha256Checksum;
+                    if (isAvailabilityPlayableLocally(prev.downloadedLocalPath)) {
+                        entry.downloadedLocalPath = prev.downloadedLocalPath;
+                        entry.downloadedBytes = prev.downloadedBytes;
+                        entry.downloadStatus = "available";
+                    }
                 }
                 state.itemsById.put(entry.id, entry);
             }

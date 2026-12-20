@@ -86,6 +86,24 @@ public final class BridgeClient {
         void onResult(String state, String message);
     }
 
+    public interface CompanionSwitchCallback {
+        void onResult(CompanionSwitchReply reply);
+        void onError(String message);
+    }
+
+    public static final class CompanionSwitchReply {
+        public final CompanionSwitchProtocol.State state;
+        public final String operationId, gameId, message, sourceTitle;
+
+        private CompanionSwitchReply(JSONObject value) {
+            operationId = value.optString("operationId", "");
+            state = CompanionSwitchProtocol.parse(value.optString("state", ""), operationId);
+            gameId = value.optString("gameId", "");
+            message = value.optString("message", "");
+            sourceTitle = value.optString("sourceGameTitle", "");
+        }
+    }
+
     public interface MomentCallback {
         void onCaptured(byte[] png, JSONObject metadata);
         void onError(String safeMessage);
@@ -482,6 +500,10 @@ public final class BridgeClient {
                 throw new IllegalStateException(upJson.optString("message", "Conflito ou estado incompatível no PC."));
             }
             if (upCode == 423) {
+                String errCode = upJson.optString("error", upJson.optString("code", ""));
+                if (SnapshotResilienceRules.PROFILE_LOCKED_CODE.equalsIgnoreCase(errCode)) {
+                    throw new ProfileLockedException(SnapshotResilienceRules.profileLockedMessage(upJson.optString("message", "")));
+                }
                 throw new IllegalStateException(upJson.optString("message", "O jogo está aberto no computador."));
             }
             if (upCode < 200 || upCode >= 300) {
@@ -786,6 +808,10 @@ public final class BridgeClient {
         });
     }
 
+    public interface RemoteInputCallback {
+        void onResult(boolean ok, String code);
+    }
+
     public void sendRemote(String command, JSONObject payload, PairCallback callback) {
         if (!isConfigured()) { callback.onError("Conecte este celular ao launcher primeiro."); return; }
         executor.execute(() -> {
@@ -813,6 +839,8 @@ public final class BridgeClient {
 
     private static final String USER_AGENT = "BRUMCLASSICS-MOVEL/" + BuildConfig.VERSION_NAME + " Android";
     private static final String PREF_ACTIVE_HOST = "active_host";
+    private static final String PREF_LAST_SNAPSHOT_ETAG = "last_snapshot_etag";
+    private static final String PREF_LAST_SNAPSHOT_VERSION = "last_snapshot_version";
     private static final long HOST_VERIFIED_TTL_MS = 8_000L;
     private static final long HOST_PROBE_STAGGER_MS = 60L;
     private static final int HOST_PROBE_TIMEOUT_MS = 2_500;
@@ -821,7 +849,73 @@ public final class BridgeClient {
 
     private final Context context;
     private final SharedPreferences preferences;
+    public void sendRemoteInput(JSONObject payload, RemoteInputCallback callback) {
+        if (!isConfigured()) {
+            if (callback != null) post(() -> callback.onResult(false, "NOT_PAIRED"));
+            return;
+        }
+        final String serialized = payload == null ? "{}" : payload.toString();
+        remoteInputExecutor.execute(() -> {
+            HttpURLConnection connection = null;
+            byte[] bytes = serialized.getBytes(StandardCharsets.UTF_8);
+            try {
+                String host = resolveReachableHost(false);
+                int port = preferences.getInt("port", 46991);
+                connection = open("https://" + host + ":" + port + "/v1/remote-input", "POST", true, 3000);
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(bytes.length);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(bytes);
+                }
+                int code = connection.getResponseCode();
+                if (code == 401) {
+                    clearPairing();
+                    if (callback != null) post(() -> callback.onResult(false, "DEVICE_REVOKED"));
+                    return;
+                }
+                String responseText = readAnyResponse(connection, 16 * 1024);
+                JSONObject parsed = responseText.isEmpty() ? new JSONObject() : new JSONObject(responseText);
+                boolean ok = parsed.optBoolean("ok", code >= 200 && code < 300);
+                String errCode = parsed.optString("code", ok ? "" : "REMOTE_INPUT_FAILED");
+                if ("REMOTE_INPUT_DISABLED".equals(errCode)) {
+                    remoteInputEnabled = false;
+                }
+                if (callback != null) post(() -> callback.onResult(ok, errCode));
+            } catch (Exception error) {
+                if (callback != null) post(() -> callback.onResult(false, "UNREACHABLE"));
+            } finally {
+                java.util.Arrays.fill(bytes, (byte) 0);
+                if (connection != null) {
+                    try { connection.disconnect(); } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
+    private static String readAnyResponse(HttpURLConnection connection, int maxBytes) throws Exception {
+        InputStream stream = connection.getResponseCode() >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        if (stream == null) return "";
+        try (InputStream in = stream) {
+            byte[] buf = new byte[1024];
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            int read;
+            int total = 0;
+            while ((read = in.read(buf)) != -1) {
+                total += read;
+                if (total > maxBytes) break;
+                out.write(buf, 0, read);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
     private final ExecutorService executor = Executors.newFixedThreadPool(5);
+    private final ExecutorService remoteInputExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "BRUM-remote-input");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final ExecutorService companionExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService probeExecutor = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "BRUM-bridge-probe");
@@ -849,6 +943,11 @@ public final class BridgeClient {
     private volatile String activeHost = null;
     private volatile long lastHostVerifiedElapsedMs = 0L;
     private volatile String lastSnapshotEtag = null;
+    private final Object companionPairingLock = new Object();
+    private final AtomicInteger companionPairingGeneration = new AtomicInteger();
+    private volatile int companionSwitchCapabilityGeneration = -1;
+    private volatile int remoteTrackpadCapabilityGeneration = -1;
+    private volatile boolean remoteInputEnabled = false;
     private final Object networkCallbackLock = new Object();
     private ConnectivityManager.NetworkCallback networkCallback = null;
     private boolean initialNetworkSeen = false;
@@ -879,6 +978,10 @@ public final class BridgeClient {
         if (!savedActive.isEmpty() && initialCandidates.contains(savedActive)) {
             this.activeHost = savedActive;
         }
+        boolean hasInitialSnapshot = snapshotFile.isFile() && snapshotFile.length() > 0L;
+        this.lastSnapshotEtag = SnapshotResilienceRules.restoredSnapshotEtag(
+                preferences.getString(PREF_LAST_SNAPSHOT_ETAG, null),
+                hasInitialSnapshot);
         executor.execute(() -> migrateLegacyArtworkCache(new File(context.getCacheDir(), "launcher-artwork")));
     }
 
@@ -886,6 +989,123 @@ public final class BridgeClient {
         return !preferences.getString("host", "").isEmpty()
             && !preferences.getString("token", "").isEmpty()
             && !preferences.getString("tls_pin", "").isEmpty();
+    }
+
+    public boolean isRemoteTrackpadSupported() {
+        synchronized (companionPairingLock) {
+            return isConfigured() && remoteTrackpadCapabilityGeneration == companionPairingGeneration.get();
+        }
+    }
+
+    public boolean isRemoteInputEnabled() {
+        return isConfigured() && remoteInputEnabled;
+    }
+
+    public CompanionSwitchSession companionSwitchSession() {
+        synchronized (companionPairingLock) {
+            int generation = companionPairingGeneration.get();
+            if (!isConfigured() || companionSwitchCapabilityGeneration != generation) return null;
+            return new CompanionSwitchSession(generation, preferences.getString("tls_pin", ""),
+                preferences.getString("token", ""), preferences.getInt("port", 46991));
+        }
+    }
+
+    public final class CompanionSwitchSession {
+        private final int generation, port;
+        private final String pin, token;
+
+        private CompanionSwitchSession(int generation, String pin, String token, int port) {
+            this.generation = generation;
+            this.pin = pin;
+            this.token = token;
+            this.port = port;
+        }
+
+        public void prepare(String gameId, CompanionSwitchCallback callback) {
+            send("prepare", gameId, "", false, callback);
+        }
+
+        public void start(String operationId, boolean confirmed, CompanionSwitchCallback callback) {
+            send("start", "", operationId, confirmed, callback);
+        }
+
+        public void status(String operationId, CompanionSwitchCallback callback) {
+            send("status", "", operationId, false, callback);
+        }
+
+        public void cancel(String operationId, CompanionSwitchCallback callback) {
+            send("cancel", "", operationId, false, callback);
+        }
+
+        private void verifyPairing() {
+            if (generation != companionPairingGeneration.get()) {
+                throw new IllegalStateException("O pareamento mudou. Abra a biblioteca do novo computador.");
+            }
+        }
+
+        private void send(String action, String gameId, String operationId, boolean confirmed,
+                CompanionSwitchCallback callback) {
+            executor.execute(() -> {
+                try {
+                    boolean preparing = "prepare".equals(action);
+                    if (preparing ? gameId.isEmpty() || gameId.length() > 180 : !CompanionSwitchProtocol.validOperationId(operationId)) {
+                        throw new IllegalArgumentException("Solicitação de troca inválida.");
+                    }
+                    verifyPairing();
+                    String host = resolveReachableHost(false);
+                    verifyPairing();
+                    JSONObject request = new JSONObject().put("action", action);
+                    if (preparing) request.put("gameId", gameId);
+                    else request.put("operationId", operationId);
+                    if ("start".equals(action)) request.put("confirmed", confirmed);
+                    // Pin and bearer are captured together for the selected paired computer.
+                    // A failed mutation is never resent to an alternate address by the transport.
+                    HttpURLConnection conn = PinnedTls.open(
+                        "https://" + host + ":" + port + CompanionSwitchProtocol.ENDPOINT, pin);
+                    CompanionSwitchReply reply;
+                    try {
+                        configure(conn, "POST", false);
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setRequestProperty("Authorization", "Bearer " + token);
+                        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                        conn.setDoOutput(true);
+                        byte[] bytes = request.toString().getBytes(StandardCharsets.UTF_8);
+                        conn.setFixedLengthStreamingMode(bytes.length);
+                        verifyPairing();
+                        try (OutputStream output = conn.getOutputStream()) { output.write(bytes); }
+                        int status = conn.getResponseCode();
+                        if (status == 404) throw new IllegalStateException("Atualize o Brum Classics no computador para trocar de jogo.");
+                        if (status == 401 || status == 403) throw new IllegalStateException("A troca exige pareamento seguro com o computador.");
+                        if (status == 423) {
+                            String errBody = readResponse(conn, 32 * 1024);
+                            JSONObject errJson = errBody.isEmpty() ? new JSONObject() : new JSONObject(errBody);
+                            throw new ProfileLockedException(SnapshotResilienceRules.profileLockedMessage(errJson.optString("message", "")));
+                        }
+                        if (status != 200) throw new IllegalStateException("O computador não confirmou a operação.");
+                        reply = new CompanionSwitchReply(new JSONObject(readResponse(conn, 8 * 1024)));
+                        if (preparing && !reply.operationId.isEmpty() && !gameId.equals(reply.gameId)) {
+                            throw new IllegalStateException("O computador respondeu para outro jogo.");
+                        }
+                        if (!preparing && reply.state != CompanionSwitchProtocol.State.UNKNOWN_OPERATION
+                                && !CompanionSwitchProtocol.matchesOperation(operationId, reply.operationId)) {
+                            throw new IllegalStateException("O computador respondeu a outra operação.");
+                        }
+                        verifyPairing();
+                    } finally {
+                        conn.disconnect();
+                    }
+                    post(() -> {
+                        if (generation == companionPairingGeneration.get()) {
+                            callback.onResult(reply);
+                        } else {
+                            callback.onError("O pareamento mudou durante a troca.");
+                        }
+                    });
+                } catch (Exception error) {
+                    post(() -> callback.onError(safeMessage(error)));
+                }
+            });
+        }
     }
 
     public PspSaveSyncClient pspSaves() throws java.io.IOException { return new PspSaveSyncClient(context, preferences, baseUrl()); }
@@ -1100,15 +1320,21 @@ public final class BridgeClient {
                         if (!normalized.equals(host) && !safeAlternates.contains(normalized)) safeAlternates.add(normalized);
                     }
                     stopRealtime();
-                    lastSnapshotEtag = null;
-                    preferences.edit()
-                            .putString("host", host)
-                            .putString("alternate_hosts", android.text.TextUtils.join(",", safeAlternates))
-                            .putString(PREF_ACTIVE_HOST, host)
-                            .putInt("port", port)
-                            .putString("token", token)
-                            .putString("tls_pin", pin)
-                            .apply();
+                    persistSnapshotEtag(null);
+                    synchronized (companionPairingLock) {
+                        companionPairingGeneration.incrementAndGet();
+                        companionSwitchCapabilityGeneration = -1;
+                        remoteTrackpadCapabilityGeneration = -1;
+                        remoteInputEnabled = false;
+                        preferences.edit()
+                                .putString("host", host)
+                                .putString("alternate_hosts", android.text.TextUtils.join(",", safeAlternates))
+                                .putString(PREF_ACTIVE_HOST, host)
+                                .putInt("port", port)
+                                .putString("token", token)
+                                .putString("tls_pin", pin)
+                                .apply();
+                    }
                     activeHost = host;
                     lastHostVerifiedElapsedMs = SystemClock.elapsedRealtime();
                     post(callback::onSuccess);
@@ -1132,43 +1358,57 @@ public final class BridgeClient {
         executor.execute(() -> {
             try {
                 postStatus("syncing", "Sincronizando biblioteca...");
+                final int pairingGeneration = companionPairingGeneration.get();
                 final boolean hasCachedSnapshot = snapshotFile.isFile() && snapshotFile.length() > 0L;
+                final boolean cachedHadGames = hasCachedGames(hasCachedSnapshot);
                 final String requestEtag = hasCachedSnapshot ? lastSnapshotEtag : null;
-                String raw = callEndpointWithFallback("/v1/snapshot", "GET", true, 12000, true, (connection, host) -> {
-                    if (requestEtag != null && !requestEtag.isEmpty()) {
-                        connection.setRequestProperty("If-None-Match", requestEtag);
-                    }
-                    int code = connection.getResponseCode();
-                    if (code == 401) {
-                        clearPairing();
-                        throw new IllegalStateException("A autorização foi revogada no launcher.");
-                    }
-                    if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                        String responseEtag = connection.getHeaderField("ETag");
-                        if (responseEtag != null && !responseEtag.trim().isEmpty()) {
-                            lastSnapshotEtag = responseEtag.trim();
-                        }
-                        return null;
-                    }
-                    if (code != 200) {
-                        throw new IllegalStateException("O launcher respondeu com erro " + code + ".");
-                    }
-                    String body = readResponse(connection, 24 * 1024 * 1024);
-                    new JSONObject(body).getJSONArray("games");
-                    String responseEtag = connection.getHeaderField("ETag");
-                    lastSnapshotEtag = (responseEtag != null && !responseEtag.trim().isEmpty())
-                            ? responseEtag.trim()
-                            : null;
-                    return body;
-                });
+                final SnapshotFetchPayload fetched = fetchSnapshotPayload(requestEtag, false);
+                if (pairingGeneration != companionPairingGeneration.get()) return;
+                String raw = fetched.rawJson;
                 if (raw != null) {
+                    JSONObject root = new JSONObject(raw);
+                    JSONArray freshGames = root.optJSONArray("games");
+                    if (freshGames == null) {
+                        throw new IllegalStateException("A resposta do launcher não contém uma biblioteca válida.");
+                    }
+                    boolean authoritativeEmpty = root.optBoolean("libraryAuthoritativeEmpty", false);
+                    JSONObject launcher = root.optJSONObject("launcher");
+                    companionSwitchCapabilityGeneration = launcher != null
+                        && launcher.optInt("companionSwitchVersion", 0) == CompanionSwitchProtocol.VERSION
+                        ? pairingGeneration : -1;
+                    JSONObject capabilities = root.optJSONObject("capabilities");
+                    remoteTrackpadCapabilityGeneration = capabilities != null
+                        && capabilities.optBoolean("remoteTrackpad", false)
+                        ? pairingGeneration : -1;
+                    remoteInputEnabled = capabilities != null && capabilities.optBoolean("remoteInputEnabled", false);
+                    if (SnapshotResilienceRules.shouldPreserveCachedLibrary(
+                            freshGames.length(), cachedHadGames, authoritativeEmpty)) {
+                        postError(SnapshotResilienceRules.EMPTY_SNAPSHOT_NOTICE);
+                        postStatus("connected", endpointLabel());
+                        flushCompanionNotes();
+                        flushLibraryState();
+                        return;
+                    }
                     writeSnapshotAtomically(raw);
-                    post(() -> { if (listener != null) listener.onSnapshot(raw); });
+                    persistSnapshotEtag(fetched.etag);
+                    if (fetched.snapshotVersion != null && !fetched.snapshotVersion.isEmpty()) {
+                        preferences.edit().putString(PREF_LAST_SNAPSHOT_VERSION, fetched.snapshotVersion).apply();
+                    }
+                    post(() -> {
+                        if (pairingGeneration == companionPairingGeneration.get() && listener != null) {
+                            listener.onSnapshot(raw);
+                        }
+                    });
+                } else if (fetched.etag != null) {
+                    persistSnapshotEtag(fetched.etag);
                 }
                 preferences.edit().putLong("last_successful_sync", System.currentTimeMillis()).apply();
                 postStatus("connected", endpointLabel());
                 flushCompanionNotes();
                 flushLibraryState();
+            } catch (ProfileLockedException locked) {
+                postError(locked.getMessage());
+                postStatus(SnapshotResilienceRules.PROFILE_LOCKED_STATUS, SnapshotResilienceRules.PROFILE_LOCKED_STATUS_DETAIL);
             } catch (Exception error) {
                 postError(safeMessage(error));
                 postStatus("offline", "Cache local disponível");
@@ -1177,6 +1417,164 @@ public final class BridgeClient {
                 if (snapshotFetchPending.getAndSet(false) && isConfigured()) fetchSnapshot();
             }
         });
+    }
+
+    private static final class SnapshotFetchPayload {
+        final String rawJson;
+        final String etag;
+        final String snapshotVersion;
+
+        SnapshotFetchPayload(String rawJson, String etag, String snapshotVersion) {
+            this.rawJson = rawJson;
+            this.etag = etag;
+            this.snapshotVersion = snapshotVersion;
+        }
+    }
+
+    private static final class ProfileLockedException extends IllegalStateException {
+        ProfileLockedException(String message) { super(message); }
+    }
+
+    private static final class RetryCompactSnapshotException extends IllegalStateException {
+        RetryCompactSnapshotException() { super("Compact snapshot required"); }
+    }
+
+    private SnapshotFetchPayload fetchSnapshotPayload(String requestEtag, boolean forceCompact) throws Exception {
+        final String path = SnapshotResilienceRules.snapshotPagePath(null, forceCompact);
+        final String[] etagHolder = new String[1];
+        final String[] versionHolder = new String[1];
+        String raw;
+        try {
+            raw = callEndpointWithFallback(path, "GET", true, SnapshotResilienceRules.SNAPSHOT_READ_TIMEOUT_MS, true, (connection, host) -> {
+                if (!forceCompact && requestEtag != null && !requestEtag.isEmpty()) {
+                    connection.setRequestProperty("If-None-Match", requestEtag);
+                }
+                int code = connection.getResponseCode();
+                versionHolder[0] = SnapshotResilienceRules.parseSnapshotVersion(
+                        connection.getHeaderField("X-Brum-Snapshot-Version"));
+                if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                    String responseEtag = SnapshotResilienceRules.normalizeEtag(connection.getHeaderField("ETag"));
+                    etagHolder[0] = responseEtag != null ? responseEtag : SnapshotResilienceRules.normalizeEtag(requestEtag);
+                    return null;
+                }
+                if (code < 200 || code >= 300) {
+                    String errRaw = readResponse(connection, 64 * 1024);
+                    JSONObject errJson = new JSONObject();
+                    try { if (!errRaw.isEmpty()) errJson = new JSONObject(errRaw); } catch (Exception ignored) {}
+                    String errCode = errJson.optString("error", errJson.optString("code", ""));
+                    String errMsg = errJson.optString("message", "");
+                    SnapshotResilienceRules.HttpErrorDecision decision =
+                            SnapshotResilienceRules.interpretSnapshotHttpError(code, errCode, errMsg);
+                    if (decision.clearPairing) {
+                        clearPairing();
+                        throw new IllegalStateException(decision.message);
+                    }
+                    if (decision.profileLocked) {
+                        throw new ProfileLockedException(decision.message);
+                    }
+                    if (decision.retryCompact && !forceCompact) {
+                        throw new RetryCompactSnapshotException();
+                    }
+                    throw new IllegalStateException(decision.message);
+                }
+                String body = readResponse(connection, 24 * 1024 * 1024);
+                new JSONObject(body).getJSONArray("games");
+                etagHolder[0] = SnapshotResilienceRules.normalizeEtag(connection.getHeaderField("ETag"));
+                return body;
+            });
+        } catch (RetryCompactSnapshotException retry) {
+            return fetchSnapshotPayload(null, true);
+        }
+
+        if (raw == null) {
+            return new SnapshotFetchPayload(null, etagHolder[0], versionHolder[0]);
+        }
+
+        JSONObject root = new JSONObject(raw);
+        if (hasNextSnapshotPage(root)) {
+            JSONArray mergedGames = new JSONArray();
+            JSONArray firstPageGames = root.optJSONArray("games");
+            if (firstPageGames != null) {
+                for (int i = 0; i < firstPageGames.length(); i++) {
+                    mergedGames.put(firstPageGames.get(i));
+                }
+            }
+            String cursor = extractNextCursor(root);
+            int pages = 1;
+            while (cursor != null && !cursor.isEmpty() && pages < SnapshotResilienceRules.MAX_SNAPSHOT_PAGES) {
+                pages++;
+                final String pagePath = SnapshotResilienceRules.snapshotPagePath(cursor, true);
+                String pageRaw = callEndpointWithFallback(pagePath, "GET", true, SnapshotResilienceRules.SNAPSHOT_READ_TIMEOUT_MS, true, (connection, host) -> {
+                    int code = connection.getResponseCode();
+                    if (code == 401) {
+                        clearPairing();
+                        throw new IllegalStateException("A autorização foi revogada no launcher.");
+                    }
+                    if (code == 423) {
+                        String errRaw = readResponse(connection, 64 * 1024);
+                        JSONObject errJson = errRaw.isEmpty() ? new JSONObject() : new JSONObject(errRaw);
+                        throw new ProfileLockedException(SnapshotResilienceRules.profileLockedMessage(errJson.optString("message", "")));
+                    }
+                    if (code != 200) {
+                        throw new IllegalStateException("O launcher respondeu com erro " + code + ".");
+                    }
+                    return readResponse(connection, 24 * 1024 * 1024);
+                });
+                JSONObject pageObj = new JSONObject(pageRaw);
+                JSONArray pageGames = pageObj.optJSONArray("games");
+                if (pageGames != null) {
+                    for (int i = 0; i < pageGames.length(); i++) {
+                        mergedGames.put(pageGames.get(i));
+                    }
+                }
+                cursor = hasNextSnapshotPage(pageObj) ? extractNextCursor(pageObj) : null;
+            }
+            root.put("games", mergedGames);
+            root.remove("hasMore");
+            root.remove("nextCursor");
+            raw = root.toString();
+        }
+
+        return new SnapshotFetchPayload(raw, etagHolder[0], versionHolder[0]);
+    }
+
+    private static boolean hasNextSnapshotPage(JSONObject root) {
+        if (root == null) return false;
+        if (root.optBoolean("hasMore", false)) return true;
+        JSONObject pagination = root.optJSONObject("pagination");
+        return pagination != null && pagination.optBoolean("hasMore", false);
+    }
+
+    private static String extractNextCursor(JSONObject root) {
+        if (root == null) return null;
+        String direct = root.optString("nextCursor", "").trim();
+        if (!direct.isEmpty()) return direct;
+        JSONObject pagination = root.optJSONObject("pagination");
+        if (pagination == null) return null;
+        String nested = pagination.optString("nextCursor", "").trim();
+        return nested.isEmpty() ? null : nested;
+    }
+
+    private boolean hasCachedGames(boolean hasCachedSnapshot) {
+        if (!hasCachedSnapshot) return false;
+        try {
+            String existing = cachedSnapshot();
+            if (existing.isEmpty()) return false;
+            JSONArray cachedGames = new JSONObject(existing).optJSONArray("games");
+            return cachedGames != null && cachedGames.length() > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void persistSnapshotEtag(String etag) {
+        String clean = SnapshotResilienceRules.normalizeEtag(etag);
+        lastSnapshotEtag = clean;
+        if (clean == null) {
+            preferences.edit().remove(PREF_LAST_SNAPSHOT_ETAG).apply();
+        } else {
+            preferences.edit().putString(PREF_LAST_SNAPSHOT_ETAG, clean).apply();
+        }
     }
 
     public void markNotificationRead(String id, boolean all, NotificationCallback callback) {
@@ -1259,6 +1657,7 @@ public final class BridgeClient {
             if (connection.getResponseCode() == 200 && response.optBoolean("ok", false)) return new CompanionResult("saved", "Preferências sincronizadas com o launcher.", null);
             if (connection.getResponseCode() == 409) return new CompanionResult("conflict", response.optString("message", "As preferências mudaram nos dois dispositivos."), response.optJSONObject("latest"));
             if (connection.getResponseCode() == 401) { clearPairing(); throw new IllegalStateException("A autorização foi revogada no launcher."); }
+            if (connection.getResponseCode() == 423) throw new ProfileLockedException(SnapshotResilienceRules.profileLockedMessage(response.optString("message", "")));
             throw new IllegalStateException(response.optString("message", "O launcher recusou a alteração."));
         } finally {
             connection.disconnect();
@@ -1278,6 +1677,7 @@ public final class BridgeClient {
             if (connection.getResponseCode() == 200 && response.optBoolean("ok", false)) return new CompanionResult("saved", "Anotações sincronizadas com o launcher.", null);
             if (connection.getResponseCode() == 409) return new CompanionResult("conflict", response.optString("message", "As anotações foram alteradas nos dois dispositivos."), response.optJSONObject("latest"));
             if (connection.getResponseCode() == 401) { clearPairing(); throw new IllegalStateException("A autorização foi revogada no launcher."); }
+            if (connection.getResponseCode() == 423) throw new ProfileLockedException(SnapshotResilienceRules.profileLockedMessage(response.optString("message", "")));
             throw new IllegalStateException(response.optString("message", "O launcher recusou as anotações."));
         } finally {
             connection.disconnect();
@@ -1377,6 +1777,12 @@ public final class BridgeClient {
                             clearPairing();
                             break;
                         }
+                        if (code == 423) {
+                            String errBody = readResponse(conn, 32 * 1024);
+                            JSONObject errJson = new JSONObject();
+                            try { if (!errBody.isEmpty()) errJson = new JSONObject(errBody); } catch (Exception ignored) {}
+                            throw new ProfileLockedException(SnapshotResilienceRules.profileLockedMessage(errJson.optString("message", "")));
+                        }
                         if (code != 200) throw new IllegalStateException("Canal em tempo real indisponível.");
                         rememberActiveHost(host);
                         realtimeRetryMs.set(REALTIME_MIN_RETRY_MS);
@@ -1393,6 +1799,10 @@ public final class BridgeClient {
                                     eventType = "message"; data = "";
                                 }
                             }
+                        }
+                    } catch (ProfileLockedException locked) {
+                        if (realtimeActive.get() && realtimeGeneration.get() == generation) {
+                            postStatus(SnapshotResilienceRules.PROFILE_LOCKED_STATUS, SnapshotResilienceRules.PROFILE_LOCKED_STATUS_DETAIL);
                         }
                     } catch (Exception error) {
                         lastHostVerifiedElapsedMs = 0L;
@@ -1602,6 +2012,9 @@ public final class BridgeClient {
             realtimeRetryMs.set(REALTIME_MIN_RETRY_MS);
             JSONObject payload = new JSONObject(raw);
             String type = payload.optString("type", eventType);
+            if ("remote_input_state".equals(type)) {
+                remoteInputEnabled = payload.optBoolean("enabled", false);
+            }
             post(() -> { if (listener != null) listener.onEvent(type, payload); });
             boolean libraryEvent = "library_changed".equals(type) || "achievement_unlocked".equals(type)
                 || "collections_changed".equals(type) || "session_completed".equals(type) || "activity_changed".equals(type)
@@ -1751,12 +2164,19 @@ public final class BridgeClient {
         activeHost = null;
         lastHostVerifiedElapsedMs = 0L;
         lastSnapshotEtag = null;
-        preferences.edit().clear().apply();
+        synchronized (companionPairingLock) {
+            companionPairingGeneration.incrementAndGet();
+            companionSwitchCapabilityGeneration = -1;
+            remoteTrackpadCapabilityGeneration = -1;
+            remoteInputEnabled = false;
+            preferences.edit().clear().apply();
+        }
     }
 
     public void close() {
         stopRealtime();
         executor.shutdownNow();
+        remoteInputExecutor.shutdownNow();
         companionExecutor.shutdownNow();
         probeExecutor.shutdownNow();
     }

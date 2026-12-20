@@ -192,4 +192,67 @@ final class SnapshotTests: XCTestCase {
         XCTAssertThrowsError(try SaveMigrationBackupService.restoreBackup(from: exported.folder, into: support))
         XCTAssertEqual(try Data(contentsOf: saveURL), originalSave)
     }
+
+    func testSnapshotTimeoutIsTwentySeconds() {
+        XCTAssertEqual(BridgeClient.snapshotTimeoutSeconds, 20)
+    }
+
+    func testLibraryAuthoritativeEmptyControlsCachePreservation() throws {
+        let nonAuthoritativeJSON = #"{"protocolVersion":10,"revision":11,"generatedAt":"2026-12-20T12:00:00Z","games":[],"collections":[],"activity":[]}"#
+        let nonAuthoritative = try JSONDecoder().decode(LibrarySnapshot.self, from: Data(nonAuthoritativeJSON.utf8))
+        XCTAssertNil(nonAuthoritative.libraryAuthoritativeEmpty)
+        XCTAssertTrue(AppStore.shouldPreserveCachedLibrary(
+            freshGamesEmpty: nonAuthoritative.games.isEmpty,
+            hadCachedGames: true,
+            authoritativeEmpty: nonAuthoritative.libraryAuthoritativeEmpty
+        ))
+
+        let falseFlagJSON = #"{"protocolVersion":10,"revision":11,"generatedAt":"2026-12-20T12:00:00Z","games":[],"collections":[],"activity":[],"libraryAuthoritativeEmpty":false}"#
+        let falseFlag = try JSONDecoder().decode(LibrarySnapshot.self, from: Data(falseFlagJSON.utf8))
+        XCTAssertEqual(falseFlag.libraryAuthoritativeEmpty, false)
+        XCTAssertTrue(AppStore.shouldPreserveCachedLibrary(
+            freshGamesEmpty: falseFlag.games.isEmpty,
+            hadCachedGames: true,
+            authoritativeEmpty: falseFlag.libraryAuthoritativeEmpty
+        ))
+
+        let authoritativeEmptyJSON = #"{"protocolVersion":10,"revision":12,"generatedAt":"2026-12-20T12:00:00Z","games":[],"collections":[],"activity":[],"libraryAuthoritativeEmpty":true}"#
+        let authoritative = try JSONDecoder().decode(LibrarySnapshot.self, from: Data(authoritativeEmptyJSON.utf8))
+        XCTAssertEqual(authoritative.libraryAuthoritativeEmpty, true)
+        XCTAssertFalse(AppStore.shouldPreserveCachedLibrary(
+            freshGamesEmpty: authoritative.games.isEmpty,
+            hadCachedGames: true,
+            authoritativeEmpty: authoritative.libraryAuthoritativeEmpty
+        ))
+    }
+
+    func testHTTP423ProfileLockedDoesNotClearPairingAndPreservesMessage() {
+        let body = Data(#"{"error":"PROFILE_LOCKED","message":"Desbloqueie seu perfil no PC para continuar."}"#.utf8)
+        let error = BridgeClient.parseHTTP423Error(data: body, path: "/v1/snapshot")
+        XCTAssertEqual(error, .profileLocked("Desbloqueie seu perfil no PC para continuar."))
+        XCTAssertFalse(AppStore.shouldClearPairing(for: error))
+        XCTAssertTrue(AppStore.shouldClearPairing(for: BridgeError.unauthorized))
+
+        let fallbackError = BridgeClient.parseHTTP423Error(data: Data(), path: "/v1/snapshot")
+        XCTAssertEqual(fallbackError, .profileLocked(BridgeClient.defaultProfileLockedMessage))
+        XCTAssertFalse(AppStore.shouldClearPairing(for: fallbackError))
+    }
+
+    func testPersistedSnapshotETagAcrossRestarts() throws {
+        let suiteName = "brum.tests.etag.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let key = "brum_last_snapshot_etag_test"
+        AppStore.persistSnapshotETag("  W/\"snap-42\"  ", to: defaults, key: key)
+        XCTAssertEqual(
+            AppStore.restoredSnapshotETag(from: defaults, key: key, hasCachedGames: true, isPaired: true),
+            "W/\"snap-42\""
+        )
+        XCTAssertNil(AppStore.restoredSnapshotETag(from: defaults, key: key, hasCachedGames: false, isPaired: true))
+        XCTAssertNil(AppStore.restoredSnapshotETag(from: defaults, key: key, hasCachedGames: true, isPaired: false))
+
+        AppStore.persistSnapshotETag(nil, to: defaults, key: key)
+        XCTAssertNil(AppStore.restoredSnapshotETag(from: defaults, key: key, hasCachedGames: true, isPaired: true))
+    }
 }
