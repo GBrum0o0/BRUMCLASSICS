@@ -1438,6 +1438,10 @@ private struct GamingROMDetailView: View {
         let list = unifiedSources?.localROMs ?? []
         return list.isEmpty ? [rom] : list
     }
+    private var missingDriveItems: [ClassicDriveGameItem] {
+        let localNames = Set(availableLocalDiscs.map { $0.filename.lowercased() })
+        return (unifiedSources?.driveItems ?? []).filter { !localNames.contains($0.name.lowercased()) }
+    }
     private var matchedDriveItemForActiveROM: ClassicDriveGameItem? {
         guard activeROM.relativePath.hasPrefix(ROMFolderScanner.drivePrefix) else { return nil }
         return (unifiedSources?.driveItems ?? []).first {
