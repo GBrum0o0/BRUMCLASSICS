@@ -73,7 +73,7 @@ public struct ClassicDriveGameItem: Codable, Identifiable, Equatable, Sendable {
     public let relativePath: String
     public let folderID: String
     public let parentRelativePath: String
-    public let sizeBytes: Int64?
+    public var sizeBytes: Int64?
     public let systemHint: String
     public let downloadURL: String
     public var md5Checksum: String?
@@ -579,7 +579,7 @@ public enum ClassicDriveApiV3Parser {
         public let id: String
         public let name: String
         public let mimeType: String?
-        public let sizeBytes: Int64?
+        public var sizeBytes: Int64?
         public let md5Checksum: String?
         public let sha256Checksum: String?
         public let resourceKey: String?
