@@ -1661,7 +1661,9 @@ struct RetroArchGameTile: View {
                 }
             }.buttonStyle(.plain).accessibilityLabel("Jogar \(game.titleName)")
             HStack {
-                Text("JOGAR · \((game.system ?? game.coreName ?? "CLASSICS").uppercased())").font(.system(size: 10, weight: .bold)).foregroundStyle(BrumTheme.primary)
+                Text(GamingModePresentation.commonCardAvailabilityLabel(isAvailableOnPhone: true))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(BrumTheme.primary)
                 Spacer()
                 if let pocketID { NavigationLink { PocketGameView(id: pocketID) } label: { Image(systemName: "info.circle").foregroundStyle(BrumTheme.muted) }.accessibilityLabel("Detalhes de \(game.titleName)") }
             }

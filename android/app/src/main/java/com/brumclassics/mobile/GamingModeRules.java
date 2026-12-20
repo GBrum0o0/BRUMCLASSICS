@@ -12,6 +12,36 @@ final class GamingModeRules {
     static final String LABEL_DOWNLOADING = "Baixando";
     static final String LABEL_INCOMPATIBLE = "Incompatível";
 
+    private static final String[] FORBIDDEN_CARD_CORE_NAMES = {
+        "mGBA", "PPSSPP", "SkyEmu", "Azahar", "MelonDS", "Brum Core", "RetroArch"
+    };
+
+    static boolean containsForbiddenCoreName(String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        for (String name : FORBIDDEN_CARD_CORE_NAMES) {
+            if (lower.contains(name.toLowerCase(java.util.Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
+    static String commonCardAvailabilityLabel(boolean availableOnPhone) {
+        return availabilityLabel(availableOnPhone);
+    }
+
+    static String sanitizeCommonCardLabel(String rawLabel, boolean availableOnPhone) {
+        if (rawLabel == null || rawLabel.trim().isEmpty() || containsForbiddenCoreName(rawLabel)) {
+            return availabilityLabel(availableOnPhone);
+        }
+        String trimmed = rawLabel.trim();
+        if (LABEL_AVAILABLE.equals(trimmed) || LABEL_ON_COMPUTER.equals(trimmed)
+                || LABEL_IN_CLOUD.equals(trimmed) || LABEL_DOWNLOADING.equals(trimmed)
+                || LABEL_INCOMPATIBLE.equals(trimmed)) {
+            return trimmed;
+        }
+        return availabilityLabel(availableOnPhone);
+    }
+
     public enum AvailabilityState {
         AVAILABLE(LABEL_AVAILABLE, "green"),
         ON_COMPUTER(LABEL_ON_COMPUTER, "gray"),

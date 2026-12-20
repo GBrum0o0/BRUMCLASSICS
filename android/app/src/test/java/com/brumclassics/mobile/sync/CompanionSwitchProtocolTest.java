@@ -1,5 +1,10 @@
 package com.brumclassics.mobile.sync;
 
+import com.brumclassics.mobile.model.Game;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
 public final class CompanionSwitchProtocolTest {
     public static void main(String[] args) {
         String uuid = "94489c92-5741-48c4-83b8-ca0b85e726bb";
@@ -27,6 +32,21 @@ public final class CompanionSwitchProtocolTest {
         check(CompanionSwitchProtocol.matchesOperation(uuid, uuid), "Resposta não reconhecida");
         check(CompanionSwitchProtocol.requiresExplicitConfirmation(CompanionSwitchProtocol.State.CONFIRMATION_REQUIRED), "Troca de jogo ativo exige confirmação");
         check(!CompanionSwitchProtocol.requiresExplicitConfirmation(CompanionSwitchProtocol.State.READY), "Sem jogo ativo basta a ação Jogar");
+
+        // Companion installed filter parity (iOS CompanionSwitch.swift:41-42)
+        Game uninstalledPc = new Game("steam:1", "Half-Life 2", "", "PC", "FPS", Game.Status.BACKLOG, 0, 0, false, 0, 0,
+                "", false, Collections.emptyList(), true, true);
+        Game installedPc = new Game("steam:2", "Portal 2", "", "PC", "Puzzle", Game.Status.PLAYING, 50, 120, true, 0, 0,
+                "", true, Collections.emptyList(), true, true);
+        Game installedClassic = new Game("classic:1", "Chrono Trigger", "", "SNES", "RPG", Game.Status.PLAYING, 20, 60, true, 0, 0,
+                "", true, Collections.emptyList(), true, true);
+        List<Game> filtered = CompanionSwitchProtocol.filterSelectableGames(
+                Arrays.asList(uninstalledPc, installedPc, null, installedClassic));
+        check(filtered.size() == 2, "Only installed Companion games are selectable");
+        check("Chrono Trigger".equals(filtered.get(0).title), "Selectable games sorted case-insensitively");
+        check("Portal 2".equals(filtered.get(1).title), "Second selectable game preserved");
+        check(CompanionSwitchProtocol.filterSelectableGames(null).isEmpty(), "Null list handled safely");
+
         System.out.println("CompanionSwitchProtocolTest: OK");
     }
 

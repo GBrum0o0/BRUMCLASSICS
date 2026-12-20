@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 
 import com.brumclassics.mobile.model.Game;
+import com.brumclassics.mobile.sync.SnapshotResilienceRules;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -43,8 +44,9 @@ public final class GameRepository {
         JSONObject root = new JSONObject(rawJson);
         JSONArray input = root.optJSONArray("games");
         if (input == null) throw new IllegalArgumentException("A resposta do launcher não contém uma biblioteca válida.");
-        if (input.length() == 0 && synchronizedLibrary && !games.isEmpty()) {
-            throw new IllegalArgumentException("A resposta vazia foi ignorada para preservar a biblioteca offline.");
+        boolean authoritativeEmpty = root.optBoolean("libraryAuthoritativeEmpty", false);
+        if (SnapshotResilienceRules.shouldPreserveCachedLibrary(input.length(), synchronizedLibrary && !games.isEmpty(), authoritativeEmpty)) {
+            throw new IllegalArgumentException(SnapshotResilienceRules.EMPTY_SNAPSHOT_PRESERVED_MESSAGE);
         }
         List<Game> synchronizedGames = new ArrayList<>();
         for (int index = 0; index < input.length(); index++) {

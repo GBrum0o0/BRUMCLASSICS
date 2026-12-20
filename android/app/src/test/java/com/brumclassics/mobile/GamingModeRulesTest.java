@@ -92,6 +92,29 @@ public final class GamingModeRulesTest {
         if (GamingModeRules.resolveAvailability(true, false, true, false, false) != GamingModeRules.AvailabilityState.INCOMPATIBLE)
             throw new AssertionError("Unsupported system must resolve to INCOMPATIBLE");
 
-        System.out.println("GamingModeRulesTest: OK (Classics-only cache, stale links, platform matching, search, filters & cloud availability)");
+        // Common card label hygiene: never emit core/backend names
+        List<String> forbiddenCores = Arrays.asList(
+                "mGBA", "PPSSPP", "SkyEmu", "Azahar", "MelonDS", "Brum Core", "RetroArch"
+        );
+        for (String coreName : forbiddenCores) {
+            if (!GamingModeRules.containsForbiddenCoreName(coreName)) {
+                throw new AssertionError("Forbidden core name not detected: " + coreName);
+            }
+            String sanitizedLocal = GamingModeRules.sanitizeCommonCardLabel("JOGAR · " + coreName, true);
+            String sanitizedPc = GamingModeRules.sanitizeCommonCardLabel(coreName, false);
+            if (!GamingModeRules.LABEL_AVAILABLE.equals(sanitizedLocal) || GamingModeRules.containsForbiddenCoreName(sanitizedLocal)) {
+                throw new AssertionError("Sanitized local card label leaked core name: " + sanitizedLocal);
+            }
+            if (!GamingModeRules.LABEL_ON_COMPUTER.equals(sanitizedPc) || GamingModeRules.containsForbiddenCoreName(sanitizedPc)) {
+                throw new AssertionError("Sanitized PC card label leaked core name: " + sanitizedPc);
+            }
+        }
+        String localLabel = GamingModeRules.commonCardAvailabilityLabel(true);
+        String pcLabel = GamingModeRules.commonCardAvailabilityLabel(false);
+        if (!"Disponível".equals(localLabel) || !"No computador".equals(pcLabel)) {
+            throw new AssertionError("Common card availability labels must be Disponível / No computador");
+        }
+
+        System.out.println("GamingModeRulesTest: OK (Classics-only cache, stale links, platform matching, search, filters, cloud availability & card hygiene)");
     }
 }

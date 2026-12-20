@@ -609,6 +609,28 @@ enum GamingModePresentation {
     static let cloudAvailabilityLabel = "Na nuvem"
     static let downloadingAvailabilityLabel = "Baixando…"
     static let unavailableOnPhoneLabel = "Indisponível neste aparelho"
+
+    static let forbiddenCoreNames: [String] = [
+        "mGBA", "PPSSPP", "SkyEmu", "Azahar", "MelonDS", "Brum Core", "RetroArch"
+    ]
+
+    static func containsForbiddenCoreName(_ value: String) -> Bool {
+        let lower = value.lowercased()
+        return forbiddenCoreNames.contains { lower.contains($0.lowercased()) }
+    }
+
+    static func commonCardAvailabilityLabel(isAvailableOnPhone: Bool) -> String {
+        isAvailableOnPhone ? localAvailabilityLabel : computerAvailabilityLabel
+    }
+
+    static func commonRetroArchTileLabel(system: String?, isAvailableOnPhone: Bool = true) -> String {
+        let availability = commonCardAvailabilityLabel(isAvailableOnPhone: isAvailableOnPhone)
+        let cleanSystem = system?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if cleanSystem.isEmpty || containsForbiddenCoreName(cleanSystem) {
+            return availability
+        }
+        return "\(cleanSystem.uppercased()) · \(availability)"
+    }
 }
 
 enum GamingModeCatalog {

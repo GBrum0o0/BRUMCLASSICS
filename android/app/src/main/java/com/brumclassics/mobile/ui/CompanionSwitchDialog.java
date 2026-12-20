@@ -50,6 +50,10 @@ public final class CompanionSwitchDialog {
     }
 
     public void show(List<Game> games) {
+        show(games, true);
+    }
+
+    public void show(List<Game> games, boolean pcOnline) {
         if (closed || dialog != null) return;
         if (requesting && selected != null) {
             showProgress("Aguardando resposta do computador…");
@@ -61,16 +65,26 @@ public final class CompanionSwitchDialog {
             return;
         }
 
+        if (!bridge.isConfigured() || !pcOnline) {
+            showMessage(bridge.isConfigured()
+                    ? "Computador desconectado. Conecte este celular ao Brum Classics na mesma rede local para iniciar ou trocar jogos."
+                    : "Conecte este celular ao computador em Perfil antes de iniciar jogos pelo Companion.");
+            if (bridge.isConfigured()) bridge.fetchSnapshot();
+            return;
+        }
+
         BridgeClient.CompanionSwitchSession pairedSession = bridge.companionSwitchSession();
         if (pairedSession == null) {
             showMessage("Sincronize a biblioteca do computador. Se a troca continuar indisponível, atualize o Brum Classics no PC.");
             bridge.fetchSnapshot();
             return;
         }
-        ArrayList<Game> choices = new ArrayList<>(games);
-        choices.sort(Comparator.comparing(game -> game.title, String.CASE_INSENSITIVE_ORDER));
+        List<Game> choices = CompanionSwitchProtocol.filterSelectableGames(games);
         if (choices.isEmpty()) {
-            showMessage("Nenhum jogo recebido do computador. Sincronize a biblioteca e tente novamente.");
+            boolean hasAnyGames = games != null && !games.isEmpty();
+            showMessage(hasAnyGames
+                    ? "Nenhum jogo instalado no computador para iniciar pelo Companion. Instale um jogo no PC e sincronize a biblioteca."
+                    : "Nenhum jogo instalado recebido do computador. Sincronize a biblioteca e tente novamente.");
             bridge.fetchSnapshot();
             return;
         }

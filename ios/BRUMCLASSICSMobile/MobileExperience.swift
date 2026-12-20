@@ -26,7 +26,7 @@ struct MobileSyncSummary {
     let action: String
     let isHealthy: Bool
 
-    static func make(connection: AppStore.ConnectionState, paired: Bool, cachedGames: Int, pending: Int, lastSuccess: Date?) -> Self {
+    static func make(connection: AppStore.ConnectionState, paired: Bool, cachedGames: Int, pending: Int, lastSuccess: Date?, profileLocked: Bool = false) -> Self {
         let age = lastSuccess.map(relativeTime) ?? "ainda não concluída"
         if !paired {
             return .init(title: cachedGames > 0 ? "Dados salvos no aparelho" : "Computador não pareado",
@@ -43,6 +43,9 @@ struct MobileSyncSummary {
         case .offline:
             return .init(title: "Dados salvos no aparelho", detail: "\(pending) alteraç\(pending == 1 ? "ão pendente" : "ões pendentes") · última sincronização \(age)", action: "Reconexão automática ativa", isHealthy: cachedGames > 0)
         case .error(let reason):
+            if profileLocked {
+                return .init(title: "Perfil bloqueado no computador", detail: "Sua biblioteca offline foi preservada. \(reason)", action: "Desbloqueie o perfil no computador", isHealthy: false)
+            }
             return .init(title: "O computador não respondeu", detail: "Sua biblioteca offline foi preservada. \(reason)", action: "Abra Diagnóstico para corrigir", isHealthy: false)
         }
     }

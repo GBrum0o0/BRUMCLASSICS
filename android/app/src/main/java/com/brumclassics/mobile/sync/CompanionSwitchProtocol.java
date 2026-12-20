@@ -1,11 +1,32 @@
 package com.brumclassics.mobile.sync;
 
+import com.brumclassics.mobile.model.Game;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
 public final class CompanionSwitchProtocol {
     public static final int VERSION = 1;
     public static final String ENDPOINT = "/v1/companion/switch-game";
+
+    /**
+     * Filters Companion PC switch candidates to installed games, matching iOS CompanionGamePicker.
+     */
+    public static List<Game> filterSelectableGames(List<Game> games) {
+        ArrayList<Game> selectable = new ArrayList<>();
+        if (games != null) {
+            for (Game game : games) {
+                if (game != null && game.installed) {
+                    selectable.add(game);
+                }
+            }
+        }
+        selectable.sort(Comparator.comparing(game -> game.title == null ? "" : game.title, String.CASE_INSENSITIVE_ORDER));
+        return selectable;
+    }
 
     private static final Pattern OPERATION_ID =
         Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");

@@ -374,4 +374,52 @@ final class MobileExperienceTests: XCTestCase {
         XCTAssertFalse(AppStore.shouldSkipReadyRefresh(connection: .connecting, snapshotGamesEmpty: false, currentRevision: 7, remoteRevision: 7))
         XCTAssertFalse(AppStore.shouldSkipReadyRefresh(connection: .online, snapshotGamesEmpty: false, currentRevision: 7, remoteRevision: nil))
     }
+
+    func testNotificationCenterRemainsHidden() {
+        XCTAssertFalse(BrumMobileFeatureFlags.showNotificationCenter)
+    }
+
+    func testProfileLockedSyncSummaryPreservesCachedGamesCount() {
+        let summary = MobileSyncSummary.make(
+            connection: .error("Desbloqueie o perfil no PC."),
+            paired: true,
+            cachedGames: 27,
+            pending: 0,
+            lastSuccess: Date(),
+            profileLocked: true
+        )
+        XCTAssertEqual(summary.title, "Perfil bloqueado no computador")
+        XCTAssertFalse(summary.isHealthy)
+        XCTAssertTrue(summary.detail.contains("biblioteca offline foi preservada"))
+    }
+
+    func testGamingModeCommonCardLabelsNeverEmitCoreNames() {
+        let forbidden = ["mGBA", "PPSSPP", "SkyEmu", "Azahar", "MelonDS", "Brum Core", "RetroArch"]
+        let localLabel = GamingModePresentation.commonCardAvailabilityLabel(isAvailableOnPhone: true)
+        let pcLabel = GamingModePresentation.commonCardAvailabilityLabel(isAvailableOnPhone: false)
+        XCTAssertEqual(localLabel, "Disponível")
+        XCTAssertEqual(pcLabel, "No computador")
+
+        for core in forbidden {
+            XCTAssertTrue(GamingModePresentation.containsForbiddenCoreName(core))
+            let sanitized = GamingModePresentation.commonRetroArchTileLabel(system: core, isAvailableOnPhone: true)
+            XCTAssertEqual(sanitized, "Disponível")
+            for name in forbidden {
+                XCTAssertFalse(sanitized.localizedCaseInsensitiveContains(name))
+            }
+        }
+    }
+
+    func testGamingModeExcludesPcStorefrontGames() throws {
+        let pcJSON = """
+        [
+          {"id":"steam:10","title":"Half-Life 2","description":"","category":"modern","platform":"Steam","store":"steam","genre":"","collectionId":"","sizeBytes":0,"playtimeMinutes":0,"playtimeAvailable":true,"achievementsCollected":null,"achievementsTotal":null,"achievementsAvailable":false,"achievements":[],"storyCompleted":false,"favorite":false,"wantToPlay":false,"libraryStateRevision":0,"notes":{"whereStopped":"","objectives":"","tips":"","commands":"","revision":0,"updatedAt":""},"installed":true,"integrityStatus":"verified","lastPlayedAt":"","artworkPath":""},
+          {"id":"pc:11","title":"Mislabeled PC","description":"","category":"classic","platform":"PC","store":"epic","genre":"","collectionId":"","sizeBytes":0,"playtimeMinutes":0,"playtimeAvailable":true,"achievementsCollected":null,"achievementsTotal":null,"achievementsAvailable":false,"achievements":[],"storyCompleted":false,"favorite":false,"wantToPlay":false,"libraryStateRevision":0,"notes":{"whereStopped":"","objectives":"","tips":"","commands":"","revision":0,"updatedAt":""},"installed":true,"integrityStatus":"verified","lastPlayedAt":"","artworkPath":""},
+          {"id":"classic:12","title":"Super Metroid","description":"","category":"classic","platform":"Super Nintendo","store":"local","genre":"","collectionId":"","sizeBytes":0,"playtimeMinutes":0,"playtimeAvailable":true,"achievementsCollected":null,"achievementsTotal":null,"achievementsAvailable":false,"achievements":[],"storyCompleted":false,"favorite":false,"wantToPlay":false,"libraryStateRevision":0,"notes":{"whereStopped":"","objectives":"","tips":"","commands":"","revision":0,"updatedAt":""},"installed":true,"integrityStatus":"verified","lastPlayedAt":"","artworkPath":""}
+        ]
+        """.data(using: .utf8)!
+        let games = try JSONDecoder().decode([Game].self, from: pcJSON)
+        let eligible = games.filter { GamingModeCatalog.isEligibleComputerClassic($0) }
+        XCTAssertEqual(eligible.map(\.id), ["classic:12"])
+    }
 }

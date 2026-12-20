@@ -97,6 +97,7 @@ import com.brumclassics.mobile.murb.MurbTokenStore;
 import com.brumclassics.mobile.emulation.IntegratedEmulatorLaunch;
 import com.brumclassics.mobile.sync.BridgeClient;
 import com.brumclassics.mobile.sync.PspSaveSyncClient;
+import com.brumclassics.mobile.sync.SnapshotResilienceRules;
 import com.brumclassics.mobile.emulation.NativePspSaveTransfer;
 import com.brumclassics.mobile.emulation.PspAutoSaveSync;
 import com.brumclassics.mobile.sync.MobileSyncState;
@@ -123,6 +124,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
@@ -279,7 +281,8 @@ public final class MainActivity extends Activity {
             @Override public void onStatus(String state, String detail) {
                 syncState = state; syncDetail = detail;
                 updateConnectionDots();
-                if ("offline".equals(state) || "connecting".equals(state)) {
+                if ("offline".equals(state) || "connecting".equals(state)
+                        || SnapshotResilienceRules.PROFILE_LOCKED_STATUS.equals(state)) {
                     performanceLive.disconnect();
                     activeRemoteGamepadSession = null;
                     if ("gaming".equals(currentScreen)) showGamingMode();
@@ -844,7 +847,7 @@ public final class MainActivity extends Activity {
 
     private void openCompanionLibrary() {
         if (companionSwitchDialog == null) companionSwitchDialog = new CompanionSwitchDialog(this, bridgeClient);
-        companionSwitchDialog.show(games);
+        companionSwitchDialog.show(games, "connected".equals(syncState));
     }
 
     private void showCompanion() {
@@ -2766,7 +2769,7 @@ public final class MainActivity extends Activity {
         String statusText;
         int statusColor;
         if (availability == GamingModeRules.AvailabilityState.AVAILABLE) {
-            statusText = GamingModeRules.LABEL_AVAILABLE + (hasDrive && d.multiDisc ? " · Drive" : "");
+            statusText = GamingModeRules.commonCardAvailabilityLabel(true) + (hasDrive && d.multiDisc ? " · Drive" : "");
             statusColor = ACCENT;
         } else if (availability == GamingModeRules.AvailabilityState.DOWNLOADING) {
             Integer pct = driveEntry != null ? driveDownloadPercentById.get(driveEntry.id) : null;
@@ -2776,7 +2779,7 @@ public final class MainActivity extends Activity {
             statusText = GamingModeRules.LABEL_IN_CLOUD;
             statusColor = Color.rgb(56, 189, 248);
         } else {
-            statusText = GamingModeRules.LABEL_ON_COMPUTER;
+            statusText = GamingModeRules.commonCardAvailabilityLabel(false);
             statusColor = MUTED;
         }
         card.addView(text(statusText, 9, statusColor, true), margins(-1, 3, -1, 0));
@@ -5202,6 +5205,7 @@ public final class MainActivity extends Activity {
     }
 
     private String connectionDotDescription() {
+        if (SnapshotResilienceRules.PROFILE_LOCKED_STATUS.equals(syncState)) return "Perfil bloqueado no PC";
         MobileSyncState.ConnectionDotState dotState = MobileSyncState.resolveConnectionDot(
                 syncState, bridgeClient != null && bridgeClient.isConfigured());
         if (dotState == MobileSyncState.ConnectionDotState.GREEN) return "PC conectado";
@@ -6871,7 +6875,9 @@ public final class MainActivity extends Activity {
 
         page.addView(noteCard("PRIVACIDADE E SEGURANÇA",
                 "Tokens do launcher, RetroAchievements e controles MURB ficam cifrados no Android Keystore. Nenhuma telemetria ou senha bruta é armazenada."),
-                margins(-1, 18, -1, 0));
+                margins(-1, 18, -1, 10));
+        page.addView(gamingAction("Licenças de terceiros", false, v -> showThirdPartyLicensesDialog()),
+                margins(-1, 0, -1, 6, 44));
         page.addView(text("BRUMCLASSICS+ · " + MobileUpdateManager.DISPLAY_VERSION, 7, Color.rgb(66, 71, 80), true), margins(-1, 24, -1, 28));
         setScreen("profile", scroll);
     }
@@ -7103,8 +7109,90 @@ public final class MainActivity extends Activity {
             if (i < bcardModes.length - 1) lp.rightMargin = dp(6);
             bcardRow.addView(modeBtn, lp);
         }
-        page.addView(bcardRow, margins(-1, 0, -1, 28));
+        page.addView(bcardRow, margins(-1, 0, -1, 22));
+
+        // 6. Sobre e Licenças
+        page.addView(sectionHeading("6 · SOBRE E LICENÇAS", "", null), margins(-1, 10, -1, 10));
+        page.addView(text("Componentes de código aberto, núcleos integrados e avisos legais incluídos neste aplicativo.", 10, MUTED, false), margins(-1, 0, -1, 10));
+        page.addView(gamingAction("Licenças de terceiros", false, v -> showThirdPartyLicensesDialog()),
+                margins(-1, 0, -1, 28, 44));
         setScreen("settings", scroll);
+    }
+
+    private void showThirdPartyLicensesDialog() {
+        LinearLayout panel = gamingDialogPanel();
+        panel.addView(text(
+                "BRUMCLASSICS+ utiliza componentes de código aberto e APIs/catálogos de terceiros sob suas respectivas licenças:\n\n"
+                        + "• Aplicativo móvel e BRUM Core: GNU GPL-3.0-or-later\n"
+                        + "• Libretro API: MIT\n"
+                        + "• rcheevos (RetroAchievements runtime): MIT\n"
+                        + "• PPSSPP: GNU GPL-2.0-or-later (inclui fontes e avisos em PPSSPP-THIRD-PARTY.txt)\n"
+                        + "• mGBA: Mozilla Public License 2.0 (MPL-2.0)\n"
+                        + "• ZXing Core 3.5.3: Apache License 2.0\n"
+                        + "• PokéAPI / Pokédex Universal: BSD-3-Clause; Pokémon e marcas pertencem à Nintendo / The Pokémon Company\n"
+                        + "• Demais núcleos integrados: SkyEmu (MIT), Geolith (BSD-3-Clause), Play! (BSD-2-Clause), Gearsystem / BlastEm (GPL-3.0-or-later), bsnes-mercury (GPL-3.0), Nestopia / Beetle PCE Fast / Beetle WonderSwan / Mupen64Plus-Next / Beetle PSX / Beetle Saturn / Stella 2014 / Flycast / MAME 2016 / Dolphin (GPL-2.0-or-later).",
+                11, TEXT, false), margins(-1, 0, -1, 14));
+
+        String[][] bundledDocs = {
+                {"Avisos completos de terceiros", "THIRD-PARTY-NOTICES.txt"},
+                {"Licença GPL-3.0 (BRUM Core / App)", "GPL-3.0.txt"},
+                {"rcheevos (MIT)", "rcheevos-LICENSE.txt"},
+                {"PPSSPP · Terceiros e Fontes (GPLv2+)", "core-licenses/PPSSPP-THIRD-PARTY.txt"},
+                {"PPSSPP · Licença principal", "core-licenses/PPSSPP-LICENSE.txt"},
+                {"mGBA (MPL-2.0)", "core-licenses/mGBA-LICENSE.txt"},
+                {"PokéAPI (BSD-3-Clause)", "PokeAPI-LICENSE.txt"},
+                {"Pokédex · Avisos e Sprites", "POKEDEX-NOTICES.txt"}
+        };
+
+        for (String[] doc : bundledDocs) {
+            final String title = doc[0];
+            final String assetPath = doc[1];
+            Button btn = gamingAction(title, false, v -> showBundledLicenseText(title, assetPath));
+            btn.setTextSize(11);
+            panel.addView(btn, margins(-1, 0, -1, 8, 42));
+        }
+
+        ScrollView scroll = scroll();
+        scroll.addView(panel);
+        new AlertDialog.Builder(this)
+                .setTitle("Licenças de terceiros")
+                .setView(scroll)
+                .setPositiveButton("Fechar", null)
+                .show();
+    }
+
+    private void showBundledLicenseText(String title, String assetPath) {
+        String content = readAssetTextSafe(assetPath);
+        if (content.isEmpty()) {
+            content = "Documento " + assetPath + " não empacotado nesta compilação local.\n\nConsulte THIRD-PARTY-NOTICES.md e LICENSES/ no repositório oficial.";
+        }
+        ScrollView scroll = scroll();
+        TextView body = text(content, 11, TEXT, false);
+        body.setTextIsSelectable(true);
+        body.setPadding(dp(16), dp(12), dp(16), dp(12));
+        scroll.addView(body);
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(scroll)
+                .setPositiveButton("Voltar", null)
+                .show();
+    }
+
+    private String readAssetTextSafe(String assetPath) {
+        try (InputStream in = getAssets().open(assetPath)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) >= 0) {
+                total += n;
+                if (total > 512 * 1024) break;
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private void handleBackNavigation() {
