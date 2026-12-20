@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Licenças e Avisos — Brum Classics</title>
+  <meta name="description" content="Licenças do host nativo e avisos reais de componentes de terceiros distribuídos com o Brum Classics.">
+  <link rel="icon" type="image/png" href="assets/icon-256.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/brand-mark.svg" alt="Logotipo Brum Classics" width="24" height="24">
+        <span>BRUMCLASSICS</span>
+      </a>
+      <nav class="nav" aria-label="Navegação principal">
+        <a href="index.html">Início</a>
+        <a href="index.html#download">Download</a>
+        <a href="privacidade.html">Privacidade</a>
+        <a href="licencas.html" aria-current="page">Licenças</a>
+        <a href="https://github.com/GBrum0o0/BRUMCLASSICS" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="section">
+      <p class="kicker">Conformidade e código-fonte</p>
+      <h1>Licenças e avisos de terceiros</h1>
+      <p class="lead">
+        Resumo fiel dos termos e avisos mantidos no repositório oficial do Brum Classics em <code>native/BRUM-HOST-LICENSE.md</code> e <code>LICENSES/</code>.
+      </p>
+    </section>
+
+    <section class="section grid-2">
+      <article class="card">
+        <h2>BRUM Core PC — Host nativo</h2>
+        <p>
+          O código de autoria BRUMCLASSICS em <code>native/brum-core-pc/</code>, <code>native/on-brum/</code> e nos componentes correspondentes de <code>shared/brum-core/</code> é oferecido sob <strong>GNU GPL, versão 3 ou posterior</strong>, com permissão adicional (seção 7 da GPLv3) para vinculação com núcleos Libretro independentes (Genesis Plus GX, PicoDrive, Snes9x, FBNeo e Opera).
+        </p>
+        <p class="muted">
+          Esta licença não abrange a interface Electron (<code>src/</code>), marca, arte, contas, dados pessoais, ROMs, BIOS, chaves ou firmware. O código-fonte correspondente acompanha a release oficial.
+        </p>
+        <p><a href="https://github.com/GBrum0o0/BRUMCLASSICS/blob/main/native/BRUM-HOST-LICENSE.md" target="_blank" rel="noopener noreferrer">Ler BRUM-HOST-LICENSE.md no GitHub</a></p>
+      </article>
+
+      <article class="card">
+        <h2>Componentes nativos e de runtime</h2>
+        <ul class="list-clean">
+          <li><strong>rcheevos</strong> (v12.5.0, revisão <code>1433173220a7eaede6a9ed7a18e94117be1821e0</code>): licença <strong>MIT</strong> (<code>third_party/rcheevos/LICENSE</code>).</li>
+          <li><strong>Sonic</strong>: licença <strong>Apache-2.0</strong>.</li>
+          <li><strong>PPSSPP Libretro</strong> (<code>ppsspp_libretro.dll</code> / <code>ppsspp_libretro_ios.dylib</code>): licença <strong>GPL-2.0-or-later</strong>, com avisos preservados em <code>licenses/ppsspp/</code>.</li>
+        </ul>
+      </article>
+
+      <article class="card">
+        <h2>Introdução audiovisual</h2>
+        <p>
+          A trilha da introdução V8 é uma composição e arranjo originais do BRUM CLASSICS. Os instrumentos virtuais usados na renderização são de <strong>GeneralUser GS v2.0.3</strong> (S. Christian Collins), sob <strong>GeneralUser GS License v2.0</strong>. O banco SoundFont não é redistribuído no pacote.
+        </p>
+        <p>
+          <a href="https://github.com/GBrum0o0/BRUMCLASSICS/blob/main/LICENSES/BRUM-INTRO-MUSIC.txt" target="_blank" rel="noopener noreferrer">BRUM-INTRO-MUSIC.txt</a> ·
+          <a href="https://github.com/GBrum0o0/BRUMCLASSICS/blob/main/LICENSES/GeneralUser-GS-LICENSE.txt" target="_blank" rel="noopener noreferrer">GeneralUser-GS-LICENSE.txt</a>
+        </p>
+      </article>
+
+      <article class="card">
+        <h2>Pokédex Universal e referências</h2>
+        <p>
+          Catálogo offline <code>#001..#809</code> derivado de <code>PokeAPI/pokeapi</code> sob licença <strong>BSD-3-Clause</strong>, e referências técnicas de mapas baseadas em documentação pública de <code>pret/pokefirered</code> (sem inclusão de ROM, BIOS ou código executável de jogo).
+        </p>
+        <p>
+          <a href="https://github.com/GBrum0o0/BRUMCLASSICS/blob/main/LICENSES/PokeAPI-LICENSE.txt" target="_blank" rel="noopener noreferrer">PokeAPI-LICENSE.txt</a> ·
+          <a href="https://github.com/GBrum0o0/BRUMCLASSICS/blob/main/LICENSES/POKEDEX-NOTICES.txt" target="_blank" rel="noopener noreferrer">POKEDEX-NOTICES.txt</a>
+        </p>
+      </article>
+    </section>
+
+    <section class="section">
+      <div class="card">
+        <h2>Nota sobre ROMs, BIOS e pacotes de terceiros</h2>
+        <p>
+          O Brum Classics não distribui nem inclui ROMs, BIOS, chaves proprietárias ou pacotes comunitários de texturas protegidos por direitos autorais. Arquivos de mídia e firmware permanecem sob controle e responsabilidade exclusiva do usuário.
+        </p>
+        <p><a href="https://github.com/GBrum0o0/BRUMCLASSICS/tree/main/LICENSES" target="_blank" rel="noopener noreferrer">Abrir pasta LICENSES no GitHub</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div>
+        <strong>BRUMCLASSICS</strong>
+        <p class="muted">Avisos e licenças preservados conforme a distribuição oficial.</p>
+      </div>
+      <div class="footer-links">
+        <a href="index.html">Voltar ao início</a>
+        <a href="privacidade.html">Privacidade</a>
+        <a href="https://github.com/GBrum0o0/BRUMCLASSICS/issues" target="_blank" rel="noopener noreferrer">Suporte e Issues</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

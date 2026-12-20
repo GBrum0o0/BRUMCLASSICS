@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Privacidade — Brum Classics</title>
+  <meta name="description" content="Política de privacidade e arquitetura local-first do Brum Classics Desktop, BRUMCLASSICS+ e deste site oficial.">
+  <link rel="icon" type="image/png" href="assets/icon-256.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/brand-mark.svg" alt="Logotipo Brum Classics" width="24" height="24">
+        <span>BRUMCLASSICS</span>
+      </a>
+      <nav class="nav" aria-label="Navegação principal">
+        <a href="index.html">Início</a>
+        <a href="index.html#download">Download</a>
+        <a href="privacidade.html" aria-current="page">Privacidade</a>
+        <a href="licencas.html">Licenças</a>
+        <a href="https://github.com/GBrum0o0/BRUMCLASSICS" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="section">
+      <p class="kicker">Arquitetura local-first</p>
+      <h1>Privacidade e proteção de credenciais</h1>
+      <p class="lead">
+        O Brum Classics armazena biblioteca, coleções, preferências, histórico de sessões e caches localmente no dispositivo do usuário, com persistência atômica e cópia de recuperação.
+      </p>
+    </section>
+
+    <section class="section grid-2">
+      <article class="card">
+        <h2>Credenciais protegidas no dispositivo</h2>
+        <p>
+          Tokens de lojas, chaves opcionais (como Steam Web API, SteamGridDB, IGDB e RetroAchievements) e segredos locais são protegidos pela criptografia do sistema operacional: <code>safeStorage</code> / DPAPI no Windows, e Keychain (iOS) / Keystore (Android) nos aplicativos móveis.
+        </p>
+      </article>
+      <article class="card">
+        <h2>Separação estrita em exportações e nuvem</h2>
+        <p>
+          Pacotes portáteis de perfil (<code>.brumprofile</code> protegidos com AES-256-GCM e derivação scrypt), snapshots enviados ao celular, registros do Save Vault e sincronizações entre dispositivos <strong>nunca</strong> exportam senhas, tokens, cookies ou caminhos internos sensíveis.
+        </p>
+      </article>
+      <article class="card">
+        <h2>Pareamento móvel autenticado</h2>
+        <p>
+          A comunicação entre computador e celular no <code>BRUMCLASSICS+</code> usa pareamento por QR Code com impressão TLS verificada e tokens revogáveis individualmente por aparelho.
+        </p>
+      </article>
+      <article class="card">
+        <h2>Zero rastreamento neste site</h2>
+        <p>
+          Este site estático não usa cookies, scripts de terceiros, fontes externas, analytics ou telemetria. O navegador realiza apenas requisições opcionais de leitura para <code>./brumclassics-releases-manifest.json</code> e, em fallback público, para <code>https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/latest</code>.
+        </p>
+      </article>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div>
+        <strong>BRUMCLASSICS</strong>
+        <p class="muted">Transparência técnica e controle local dos seus dados.</p>
+      </div>
+      <div class="footer-links">
+        <a href="index.html">Voltar ao início</a>
+        <a href="licencas.html">Licenças</a>
+        <a href="https://github.com/GBrum0o0/BRUMCLASSICS/issues" target="_blank" rel="noopener noreferrer">Suporte e Issues</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

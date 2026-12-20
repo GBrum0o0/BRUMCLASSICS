@@ -1,11 +1,11 @@
 {
-  "version": "0.47.0",
-  "build": 80,
+  "version": "0.48.0",
+  "build": 81,
   "minimumIos": "16.0",
-  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.47.0",
+  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.48.0",
   "notes": [
-    "Pokédex Universal Gen 1–7 integrada ao runtime compartilhado C++17 com catálogo regional completo (809 espécies), captura em tempo de execução e interface Kanto Gen-1.",
-    "RetroAchievements com transporte endurecido contra respostas atrasadas, concorrência serializada e identificação automática pela hash oficial.",
-    "Correções de ciclo de vida na rotação de tela, acessos diretos MYbrumCONTROL (Controles) e Estatísticas (Perfil), paridade gráfica Dolphin/3DS e marca unificada BRUMCLASSICS+."
+    "Companion A5/A6: seleção de jogos do PC por lista de instalados e suporte ao mini trackpad e teclado remoto pareado em sessão TLS.",
+    "Comunicação PC ↔ iPhone mais resiliente (ETag persistido, guarda de cache vazio, HTTP 423 para perfil bloqueado e higiene nos cards do Gaming Mode).",
+    "Brum Cloud D3/D4: ação Liberar espaço local com verificação MD5/SHA-256 no Drive, fila offline exclusiva para .srm e pull automático seguro em LAN."
   ]
 }
