@@ -105,8 +105,8 @@ def restore(archive_path, app=None, recipe_hash=None):
         app = Path(app).resolve()
         info = plistlib.loads((app / "Info.plist").read_bytes())
         if (info.get("CFBundleIdentifier"), info.get("CFBundleShortVersionString"), info.get("CFBundleVersion")) != (
-                "com.brumclassics.mobile.ios", "0.48.0", "81"):
-            raise ValueError("Compile the new 0.48.0/build81 application before restoring dependencies")
+                "com.brumclassics.mobile.ios", "0.48.1", "82"):
+            raise ValueError("Compile the new 0.48.1/build82 application before restoring dependencies")
         for name in ("Info.plist", info["CFBundleExecutable"]):
             preserved[name] = digest((app / name).read_bytes())
     records = []

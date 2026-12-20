@@ -7,6 +7,7 @@
 - (void)finishMenuPause;
 - (void)finishOrientationTransition;
 - (void)presentPausedController:(UIViewController *)controller;
+- (void)showBrumQuickMenu;
 - (void)showStateMenu;
 @end
 
@@ -23,6 +24,15 @@
     (void)controller; (void)animated; (void)completion;
     // UIKit can refuse without a completion; its presenting relationship stays nil.
 }
+@end
+
+@interface BrumRealPresentationProbe : BrumLibretroViewController
+@end
+@implementation BrumRealPresentationProbe
+- (BOOL)prepareDirectories:(NSError **)error { (void)error; return YES; }
+- (void)loadView { self.view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 852, 393)]; }
+- (void)viewDidAppear:(BOOL)animated { (void)animated; }
+- (void)persistSaveRAM {}
 @end
 
 @interface BrumRotationLifecycleTests : XCTestCase
@@ -108,5 +118,70 @@
     [self.probe setValue:@NO forKey:@"gameLoaded"];
     [self.probe showStateMenu];
     XCTAssertFalse([[self.probe valueForKey:@"menuPaused"] boolValue]);
+}
+- (void)testQuickMenuDoesNotProbeSerializeSizeBeforePause {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    window.rootViewController = self.probe;
+    window.hidden = NO;
+    [self.probe loadViewIfNeeded];
+    [self.probe setValue:@10 forKey:@"sessionFrames"];
+    XCTAssertFalse([[self.probe valueForKey:@"hasCachedSerializeSize"] boolValue]);
+    [self.probe showBrumQuickMenu];
+    XCTAssertFalse([[self.probe valueForKey:@"hasCachedSerializeSize"] boolValue]);
+    XCTAssertTrue([[self.probe valueForKey:@"menuPaused"] boolValue]);
+    XCTestExpectation *done = [self expectationWithDescription:@"quick menu probe settles cleanly"];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        window.hidden = YES;
+        [done fulfill];
+    });
+    [self waitForExpectations:@[done] timeout:2];
+}
+- (void)testPresentPausedControllerRemainsPausedWhenPresentedByParentContainer {
+    BrumRealPresentationProbe *child = [[BrumRealPresentationProbe alloc]
+        initWithROMURL:[NSURL fileURLWithPath:@"/unused-rotation-parent.brumtest"]
+        title:@"rotation" canonicalGameID:@"rotation" systemID:@"nds"
+        contentSHA256:@"rotation" coreID:@"rotation" coreVersion:@"1"
+        coreDisplayName:@"rotation" coreLibraryName:@"unused"
+        retroAchievementsGameID:0 saveIdentifier:@"rotation"
+        legacySaveBasename:@"rotation" onReady:^{} onExit:^{}];
+    [child setValue:@YES forKey:@"gameLoaded"];
+    UIViewController *container = [UIViewController new];
+    container.definesPresentationContext = YES;
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 852, 393)];
+    window.rootViewController = container;
+    window.hidden = NO;
+    [container addChildViewController:child];
+    child.view.frame = container.view.bounds;
+    [container.view addSubview:child.view];
+    [child didMoveToParentViewController:container];
+    [container.view layoutIfNeeded];
+
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Quick Menu"
+                                                                   message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Voltar" style:UIAlertActionStyleCancel handler:nil]];
+    [child presentPausedController:sheet];
+
+    XCTAssertNotEqual(sheet.presentationController.delegate, (id<UIAdaptivePresentationControllerDelegate>)child);
+    XCTAssertTrue([[child valueForKey:@"menuPaused"] boolValue]);
+    XCTAssertTrue(child.isPaused);
+
+    XCTestExpectation *settled = [self expectationWithDescription:@"parent container keeps menu pause"];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        XCTAssertEqual(sheet.presentingViewController, container);
+        XCTAssertTrue([[child valueForKey:@"menuPaused"] boolValue]);
+        XCTAssertTrue(child.isPaused);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            XCTAssertTrue([[child valueForKey:@"menuPaused"] boolValue]);
+            XCTAssertTrue(child.isPaused);
+            [child setValue:@NO forKey:@"gameLoaded"];
+            [child stopCore];
+            [container dismissViewControllerAnimated:NO completion:nil];
+            window.hidden = YES;
+            window.rootViewController = nil;
+            [settled fulfill];
+        });
+    });
+    [self waitForExpectations:@[settled] timeout:5];
 }
 @end

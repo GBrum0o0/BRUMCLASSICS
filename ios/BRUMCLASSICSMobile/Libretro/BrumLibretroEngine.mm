@@ -44,7 +44,7 @@ static const void *BrumHardwareFrameBuffer = (const void *)(intptr_t)-1;
 static NSString *BrumMobileUserAgent(void) {
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     if (![version isKindOfClass:NSString.class] || !version.length) {
-        version = @"0.48.0";
+        version = @"0.48.1";
     }
     return [NSString stringWithFormat:@"BRUMCLASSICSMobile/%@", version];
 }
@@ -1677,21 +1677,48 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     [self updatePauseState];
 }
 
+- (UIViewController *)activePresentedController {
+    if (self.presentedViewController) return self.presentedViewController;
+    if (_pausePresentationController && _pausePresentationController.presentingViewController) {
+        return _pausePresentationController;
+    }
+    return self.parentViewController.presentedViewController;
+}
+
+- (void)configurePopoverAnchorForController:(UIViewController *)controller {
+    UIPopoverPresentationController *popover = controller.popoverPresentationController;
+    if (!popover) return;
+    UIView *anchor = (_brumMenuButton && _brumMenuButton.window) ? _brumMenuButton : self.view;
+    popover.sourceView = anchor;
+    if (!CGRectIsEmpty(anchor.bounds)) {
+        popover.sourceRect = anchor.bounds;
+    } else {
+        popover.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), 24, 1, 1);
+    }
+    popover.permittedArrowDirections = UIPopoverArrowDirectionAny;
+}
+
 - (void)presentPausedController:(UIViewController *)controller {
-    if (_stopped || _orientationTransitionCount || !self.view.window ||
-        self.presentedViewController || self.isBeingDismissed || self.transitionCoordinator) {
+    if (!controller || _stopped || _orientationTransitionCount || !self.view.window ||
+        [self activePresentedController] || self.isBeingDismissed || self.transitionCoordinator) {
         [self finishMenuPause];
         return;
     }
     _menuPaused = YES;
     _pausePresentationController = controller;
     [self updatePauseState];
+    [self configurePopoverAnchorForController:controller];
     [self presentViewController:controller animated:YES completion:nil];
-    controller.presentationController.delegate = self;
+    // UIAlertController manages its own presentation controller / delegate.
+    if (![controller isKindOfClass:UIAlertController.class]) {
+        controller.presentationController.delegate = self;
+    }
     // UIKit can reject a presentation without invoking its completion handler.
+    // Note: inside SwiftUI .fullScreenCover, UIKit presents on parentViewController,
+    // so controller.presentingViewController can legitimately differ from self.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self->_pausePresentationController == controller &&
-            controller.presentingViewController != self) [self finishMenuPause];
+            controller.presentingViewController == nil) [self finishMenuPause];
     });
 }
 
@@ -1701,11 +1728,16 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 
 - (void)continueMenuAfterDismissal:(dispatch_block_t)next {
     void (^presentNext)(void) = ^{
+        if (self->_pausePresentationController && !self->_pausePresentationController.presentingViewController) {
+            self->_pausePresentationController = nil;
+        }
         if (self->_stopped) { [self finishMenuPause]; return; }
         next();
     };
-    UIViewController *presented = self.presentedViewController;
-    id<UIViewControllerTransitionCoordinator> coordinator = presented.transitionCoordinator ?: self.transitionCoordinator;
+    UIViewController *presented = [self activePresentedController];
+    UIViewController *presenter = presented.presentingViewController ?: self;
+    id<UIViewControllerTransitionCoordinator> coordinator =
+        presented.transitionCoordinator ?: presenter.transitionCoordinator ?: self.transitionCoordinator;
     if (presented.isBeingDismissed || (!presented && coordinator)) {
         // UIAlertController starts its own dismissal before invoking an action.
         // Join that transition instead of issuing a second dismiss request.
@@ -1714,29 +1746,25 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         }];
         if (!registered) dispatch_async(dispatch_get_main_queue(), presentNext);
     } else if (presented) {
-        [self dismissViewControllerAnimated:YES completion:^{ dispatch_async(dispatch_get_main_queue(), presentNext); }];
+        [presenter dismissViewControllerAnimated:YES completion:^{ dispatch_async(dispatch_get_main_queue(), presentNext); }];
     } else {
         dispatch_async(dispatch_get_main_queue(), presentNext);
     }
 }
 
 - (void)shareDiagnostics {
-    if (self.presentedViewController) return;
+    if ([self activePresentedController]) return;
     UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[self.diagnosticsReport] applicationActivities:nil];
     __weak BrumLibretroViewController *weakSelf = self;
     share.completionWithItemsHandler = ^(__unused UIActivityType activity, __unused BOOL completed, __unused NSArray *items, __unused NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf finishMenuPause]; });
     };
-    if (share.popoverPresentationController) {
-        UIView *anchor = _brumMenuButton ?: self.view;
-        share.popoverPresentationController.sourceView = anchor;
-        share.popoverPresentationController.sourceRect = anchor.bounds;
-    }
+    [self configurePopoverAnchorForController:share];
     [self presentPausedController:share];
 }
 
 - (void)showStartupFailure {
-    if (_failurePresented || self.presentedViewController || !self.view.window) return;
+    if (_failurePresented || [self activePresentedController] || !self.view.window) return;
     _failurePresented = YES;
     NSString *detail = _diagnostics.failureDetail;
     if (detail.length > 600) detail = [detail substringToIndex:600];
@@ -1781,12 +1809,19 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     if (_audioQueue) result |= BrumBackendAudio;
     if (_screenManager.screens.size() > 1) result |= BrumBackendMultipleScreens;
     if ([self hasTouchScreen]) result |= BrumBackendTouch;
-    if (_core.getMemoryData(BRUM_RETRO_MEMORY_SAVE_RAM) && _core.getMemorySize(BRUM_RETRO_MEMORY_SAVE_RAM)) result |= BrumBackendSave;
+    if (_core.getMemoryData && _core.getMemorySize &&
+        _core.getMemoryData(BRUM_RETRO_MEMORY_SAVE_RAM) && _core.getMemorySize(BRUM_RETRO_MEMORY_SAVE_RAM)) {
+        result |= BrumBackendSave;
+    }
     // Do not probe serializeSize() before the first emulated frame: PPSSPP allocates
     // GPU state lazily on frame 1 and dereferences gpu inside DoState().
     // Cache the probe once after frame 1 so UI checks never repeatedly pause EmuThread.
     if (!_hasCachedSerializeSize && _sessionFrames > 0 && _core.serializeSize) {
+        EAGLContext *previousContext = EAGLContext.currentContext;
+        const BOOL switchContext = (_hardwareInitialized && _hardwareContext && previousContext != _hardwareContext);
+        if (switchContext) [EAGLContext setCurrentContext:_hardwareContext];
         _cachedSerializeSize = _core.serializeSize();
+        if (switchContext) [EAGLContext setCurrentContext:previousContext];
         _hasCachedSerializeSize = YES;
     }
     const size_t size = _hasCachedSerializeSize ? _cachedSerializeSize : 0;
@@ -2780,7 +2815,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 }
 
 - (void)showScreenMenu {
-    if (self.presentedViewController) return;
+    if ([self activePresentedController]) return;
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"TELAS" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray<NSString *> *titles = @[@"Superior em cima", @"Inferior em cima", @"Superior à esquerda", @"Inferior à esquerda", @"Somente superior", @"Somente inferior", @"Superior em destaque", @"Inferior em destaque"];
     for (NSUInteger i = 0; i < titles.count; i++) {
@@ -2804,9 +2839,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         [self finishMenuPause];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Voltar ao jogo" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) { [self finishMenuPause]; }]];
-    UIView *anchor = _brumMenuButton ?: self.view;
-    menu.popoverPresentationController.sourceView = anchor;
-    menu.popoverPresentationController.sourceRect = anchor.bounds;
+    [self configurePopoverAnchorForController:menu];
     [self presentPausedController:menu];
 }
 
@@ -2886,7 +2919,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 
 - (void)showStateMenu {
     if (!_gameLoaded || _stopped) { [self finishMenuPause]; return; }
-    if (self.presentedViewController) return;
+    if ([self activePresentedController]) return;
     if (!(self.capabilities & BrumBackendSaveState)) { [self finishMenuPause]; [self showStateStatus:@"ESTADO RÁPIDO INDISPONÍVEL" error:YES]; return; }
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"ESTADOS RÁPIDOS"
                                                                    message:@"O save normal continua separado. Escolha um dos três slots locais."
@@ -2903,25 +2936,39 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         [menu addAction:load];
     }
     [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) { [self finishMenuPause]; }]];
-    if (menu.popoverPresentationController) {
-        UIView *anchor = _brumMenuButton ?: self.view;
-        menu.popoverPresentationController.sourceView = anchor;
-        menu.popoverPresentationController.sourceRect = anchor.bounds;
-    }
+    [self configurePopoverAnchorForController:menu];
     [self presentPausedController:menu];
 }
 
 - (void)saveStateAtSlot:(NSInteger)slot {
+    if (!_gameLoaded || _stopped || !_core.serializeSize || !_core.serialize) {
+        [self showStateStatus:@"ESTADO RÁPIDO INDISPONÍVEL" error:YES];
+        return;
+    }
+    EAGLContext *previousContext = EAGLContext.currentContext;
+    const BOOL switchContext = (_hardwareInitialized && _hardwareContext && previousContext != _hardwareContext);
+    if (switchContext) [EAGLContext setCurrentContext:_hardwareContext];
     size_t size = _core.serializeSize();
-    if (!size || size > 64 * 1024 * 1024) { [self showStateStatus:@"ESTADO RÁPIDO INDISPONÍVEL" error:YES]; return; }
+    if (!size || size > 64 * 1024 * 1024) {
+        if (switchContext) [EAGLContext setCurrentContext:previousContext];
+        [self showStateStatus:@"ESTADO RÁPIDO INDISPONÍVEL" error:YES];
+        return;
+    }
     NSMutableData *state = [NSMutableData dataWithLength:size];
-    if (!_core.serialize(state.mutableBytes, size) || ![state writeToFile:[self statePathForSlot:slot] options:NSDataWritingAtomic error:nil]) {
+    const BOOL serialized = _core.serialize(state.mutableBytes, size);
+    if (switchContext) [EAGLContext setCurrentContext:previousContext];
+    if (!serialized || ![state writeToFile:[self statePathForSlot:slot] options:NSDataWritingAtomic error:nil]) {
         [self showStateStatus:@"NÃO FOI POSSÍVEL SALVAR O SLOT" error:YES]; return;
     }
     NSDictionary *metadata = @{
-        @"schemaVersion": @1, @"canonicalGameID": _canonicalGameID, @"systemID": _emulatedSystemID, @"coreID": _coreID,
-        @"coreVersion": _coreVersion, @"slot": @(slot),
-        @"sizeBytes": @(size), @"updatedAt": [NSISO8601DateFormatter stringFromDate:NSDate.date timeZone:[NSTimeZone timeZoneForSecondsFromGMT:0] formatOptions:NSISO8601DateFormatWithInternetDateTime]
+        @"schemaVersion": @1,
+        @"canonicalGameID": _canonicalGameID ?: @"",
+        @"systemID": _emulatedSystemID ?: @"",
+        @"coreID": _coreID ?: @"",
+        @"coreVersion": _coreVersion ?: @"",
+        @"slot": @(slot),
+        @"sizeBytes": @(size),
+        @"updatedAt": [NSISO8601DateFormatter stringFromDate:NSDate.date timeZone:[NSTimeZone timeZoneForSecondsFromGMT:0] formatOptions:NSISO8601DateFormatWithInternetDateTime] ?: @""
     };
     NSData *json = [NSJSONSerialization dataWithJSONObject:metadata options:NSJSONWritingSortedKeys error:nil];
     if (!json || ![json writeToFile:[[self statePathForSlot:slot] stringByAppendingString:@".json"] options:NSDataWritingAtomic error:nil]) {
@@ -2932,16 +2979,27 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 }
 
 - (void)loadStateAtSlot:(NSInteger)slot {
+    if (!_gameLoaded || _stopped || !_core.serializeSize || !_core.unserialize) {
+        [self showStateStatus:@"ESTADO RÁPIDO INDISPONÍVEL" error:YES];
+        return;
+    }
     NSString *path = [self statePathForSlot:slot];
     NSData *metadataData = [NSData dataWithContentsOfFile:[path stringByAppendingString:@".json"]];
     NSDictionary *metadata = metadataData ? [NSJSONSerialization JSONObjectWithData:metadataData options:0 error:nil] : nil;
     BOOL compatible = [metadata isKindOfClass:NSDictionary.class] && [metadata[@"schemaVersion"] integerValue] == 1 &&
-        [metadata[@"slot"] integerValue] == slot && [metadata[@"canonicalGameID"] isEqualToString:_canonicalGameID] &&
-        [metadata[@"systemID"] isEqualToString:_emulatedSystemID] && [metadata[@"coreID"] isEqualToString:_coreID] &&
-        [metadata[@"coreVersion"] isEqualToString:_coreVersion];
+        [metadata[@"slot"] integerValue] == slot && [metadata[@"canonicalGameID"] isEqualToString:_canonicalGameID ?: @""] &&
+        [metadata[@"systemID"] isEqualToString:_emulatedSystemID ?: @""] && [metadata[@"coreID"] isEqualToString:_coreID ?: @""] &&
+        [metadata[@"coreVersion"] isEqualToString:_coreVersion ?: @""];
     NSData *state = compatible ? [NSData dataWithContentsOfFile:path] : nil;
+    EAGLContext *previousContext = EAGLContext.currentContext;
+    const BOOL switchContext = (_hardwareInitialized && _hardwareContext && previousContext != _hardwareContext);
+    if (switchContext) [EAGLContext setCurrentContext:_hardwareContext];
     size_t expected = _core.serializeSize();
-    if (!state || !expected || state.length != expected || [metadata[@"sizeBytes"] unsignedLongLongValue] != state.length || !_core.unserialize(state.bytes, state.length)) {
+    const BOOL ok = (state && expected && state.length == expected &&
+                     [metadata[@"sizeBytes"] unsignedLongLongValue] == state.length &&
+                     _core.unserialize(state.bytes, state.length));
+    if (switchContext) [EAGLContext setCurrentContext:previousContext];
+    if (!ok) {
         [self showStateStatus:@"ESTADO INCOMPATÍVEL OU CORROMPIDO" error:YES]; return;
     }
     std::shared_ptr<brum::RetroAchievementsRuntime> ra;
@@ -2972,11 +3030,12 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 }
 
 - (void)showBrumQuickMenu {
-    if (_stopped || self.presentedViewController) return;
-    NSString *title = _gameTitle.length ? _gameTitle : _coreDisplayName;
+    if (_stopped || [self activePresentedController]) return;
+    NSString *displayCore = _coreDisplayName.length ? _coreDisplayName : @"BRUM CORE";
+    NSString *title = _gameTitle.length ? _gameTitle : displayCore;
     NSString *menuMessage = _raStatusSummary.length
-        ? [NSString stringWithFormat:@"BRUM CORE · %@\n%@", _coreDisplayName, _raStatusSummary]
-        : [NSString stringWithFormat:@"BRUM CORE · %@", _coreDisplayName];
+        ? [NSString stringWithFormat:@"BRUM CORE · %@\n%@", displayCore, _raStatusSummary]
+        : [NSString stringWithFormat:@"BRUM CORE · %@", displayCore];
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:title
                                                                    message:menuMessage
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
@@ -2998,7 +3057,11 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     UIAlertAction *slotsAction = [UIAlertAction actionWithTitle:@"Estados rápidos (Slots)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         [self continueMenuAfterDismissal:^{ [self showStateMenu]; }];
     }];
-    slotsAction.enabled = _gameLoaded && (self.capabilities & BrumBackendSaveState) != 0;
+    // Avoid calling _core.serializeSize() while opening the logo menu unpaused
+    // without a bound GL context; validate exports here and probe only if the
+    // user actually opens the save state submenu while paused.
+    const BOOL hasStateExports = _core.serializeSize != nullptr && _core.serialize != nullptr && _core.unserialize != nullptr;
+    slotsAction.enabled = _gameLoaded && hasStateExports && (!_hasCachedSerializeSize || (_cachedSerializeSize > 0 && _cachedSerializeSize <= 64 * 1024 * 1024));
     [menu addAction:slotsAction];
 
     if (_screenManager.screens.size() > 1) {
@@ -3039,11 +3102,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         [self finishMenuPause];
         [self resume];
     }]];
-    if (menu.popoverPresentationController) {
-        UIView *anchor = _brumMenuButton ?: self.view;
-        menu.popoverPresentationController.sourceView = anchor;
-        menu.popoverPresentationController.sourceRect = anchor.bounds;
-    }
+    [self configurePopoverAnchorForController:menu];
     [self presentPausedController:menu];
 }
 
@@ -3082,11 +3141,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     [sheet addAction:[UIAlertAction actionWithTitle:@"Voltar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
         [self finishMenuPause];
     }]];
-    if (sheet.popoverPresentationController) {
-        UIView *anchor = _brumMenuButton ?: self.view;
-        sheet.popoverPresentationController.sourceView = anchor;
-        sheet.popoverPresentationController.sourceRect = anchor.bounds;
-    }
+    [self configurePopoverAnchorForController:sheet];
     [self presentPausedController:sheet];
 }
 
@@ -3116,11 +3171,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     [sheet addAction:[UIAlertAction actionWithTitle:@"Voltar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
         [self finishMenuPause];
     }]];
-    if (sheet.popoverPresentationController) {
-        UIView *anchor = _brumMenuButton ?: self.view;
-        sheet.popoverPresentationController.sourceView = anchor;
-        sheet.popoverPresentationController.sourceRect = anchor.bounds;
-    }
+    [self configurePopoverAnchorForController:sheet];
     [self presentPausedController:sheet];
 }
 
@@ -3464,7 +3515,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 
     NSString *userAgent = BrumMobileUserAgent();
     brum::RetroAchievementsCallbacks cb;
-    cb.userAgent = userAgent.UTF8String ?: "BRUMCLASSICSMobile/0.48.0";
+    cb.userAgent = userAgent.UTF8String ?: "BRUMCLASSICSMobile/0.48.1";
     cb.httpPost = [userAgent](const std::string &urlStr,
                               const std::string &postData,
                               const std::string &contentType,
@@ -3727,17 +3778,18 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 }
 
 - (void)restoreSaveRAM {
+    if (!_core.getMemoryData || !_core.getMemorySize) return;
     void *memory = _core.getMemoryData(BRUM_RETRO_MEMORY_SAVE_RAM);
     size_t size = _core.getMemorySize(BRUM_RETRO_MEMORY_SAVE_RAM);
     NSData *save = [NSData dataWithContentsOfFile:_savePath];
-    if (memory && size && save.length == size) memcpy(memory, save.bytes, size);
+    if (memory && size && size <= 64 * 1024 * 1024 && save.length == size) memcpy(memory, save.bytes, size);
 }
 
 - (void)persistSaveRAM {
-    if (!_gameLoaded) return;
+    if (!_gameLoaded || !_core.getMemoryData || !_core.getMemorySize) return;
     void *memory = _core.getMemoryData(BRUM_RETRO_MEMORY_SAVE_RAM);
     size_t size = _core.getMemorySize(BRUM_RETRO_MEMORY_SAVE_RAM);
-    if (!memory || !size) return;
+    if (!memory || !size || size > 64 * 1024 * 1024) return;
 
     NSData *payload = [NSData dataWithBytes:memory length:size];
     NSString *payloadHash = BrumSHA256(payload);
@@ -3764,18 +3816,18 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
                                                    formatOptions:NSISO8601DateFormatWithInternetDateTime];
     NSDictionary *manifest = @{
         @"schemaVersion": @1,
-        @"canonicalGameID": _canonicalGameID,
-        @"systemID": _emulatedSystemID,
-        @"coreID": _coreID,
-        @"coreVersion": _coreVersion,
+        @"canonicalGameID": _canonicalGameID ?: @"",
+        @"systemID": _emulatedSystemID ?: @"",
+        @"coreID": _coreID ?: @"",
+        @"coreVersion": _coreVersion ?: @"",
         @"slot": @"battery",
         @"generation": @(generation),
-        @"payloadSHA256": payloadHash,
+        @"payloadSHA256": payloadHash ?: @"",
         @"sizeBytes": @(size),
-        @"updatedAt": updatedAt,
+        @"updatedAt": updatedAt ?: @"",
         @"deviceID": deviceID,
         @"formatVersion": @1,
-        @"saveIdentifier": _saveIdentifier
+        @"saveIdentifier": _saveIdentifier ?: @""
     };
     NSData *manifestData = [NSJSONSerialization dataWithJSONObject:manifest options:NSJSONWritingSortedKeys error:&writeError];
     if (!manifestData || ![manifestData writeToFile:_saveManifestPath options:NSDataWritingAtomic error:&writeError]) {
@@ -3805,8 +3857,10 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     _statusLabel.textColor = UIColor.systemRedColor;
     _statusLabel.hidden = NO;
     _statusLabel.alpha = 1;
-    if (self.presentedViewController) {
-        [self dismissViewControllerAnimated:YES completion:^{ [self showStartupFailure]; }];
+    UIViewController *presented = [self activePresentedController];
+    if (presented) {
+        UIViewController *presenter = presented.presentingViewController ?: self;
+        [presenter dismissViewControllerAnimated:YES completion:^{ [self showStartupFailure]; }];
     } else { [self showStartupFailure]; }
 }
 

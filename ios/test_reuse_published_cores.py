@@ -41,8 +41,8 @@ class ReusedDependenciesTests(unittest.TestCase):
         self.app = self.root / "New.app"
         self.app.mkdir()
         (self.app / "Frameworks").mkdir()
-        self.info = {"CFBundleIdentifier": "com.brumclassics.mobile.ios", "CFBundleShortVersionString": "0.48.0",
-                     "CFBundleVersion": "81", "CFBundleExecutable": "BRUMCLASSICSMobile"}
+        self.info = {"CFBundleIdentifier": "com.brumclassics.mobile.ios", "CFBundleShortVersionString": "0.48.1",
+                     "CFBundleVersion": "82", "CFBundleExecutable": "BRUMCLASSICSMobile"}
         (self.app / "Info.plist").write_bytes(plistlib.dumps(self.info))
         (self.app / "BRUMCLASSICSMobile").write_bytes(b"NEW APP")
         (self.app / "Frameworks/libswiftCore.dylib").write_bytes(b"NEW SWIFT")
@@ -69,7 +69,7 @@ class ReusedDependenciesTests(unittest.TestCase):
     def test_old_application_identity_is_rejected(self):
         self.info["CFBundleVersion"] = "79"
         (self.app / "Info.plist").write_bytes(plistlib.dumps(self.info))
-        with patch.object(reuse, "SHA256", self.hash), self.assertRaisesRegex(ValueError, "build81"):
+        with patch.object(reuse, "SHA256", self.hash), self.assertRaisesRegex(ValueError, "build82"):
             reuse.restore(self.archive, self.app)
 
     def test_different_existing_dependency_is_not_replaced(self):

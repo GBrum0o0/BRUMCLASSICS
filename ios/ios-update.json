@@ -1,11 +1,10 @@
 {
-  "version": "0.48.0",
-  "build": 81,
+  "version": "0.48.1",
+  "build": 82,
   "minimumIos": "16.0",
-  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.48.0",
+  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.48.1",
   "notes": [
-    "Companion A5/A6: seleção de jogos do PC por lista de instalados e suporte ao mini trackpad e teclado remoto pareado em sessão TLS.",
-    "Comunicação PC ↔ iPhone mais resiliente (ETag persistido, guarda de cache vazio, HTTP 423 para perfil bloqueado e higiene nos cards do Gaming Mode).",
-    "Brum Cloud D3/D4: ação Liberar espaço local com verificação MD5/SHA-256 no Drive, fila offline exclusiva para .srm e pull automático seguro em LAN."
+    "Corrige o fechamento inesperado do jogo ao tocar na logo do BRUM CLASSICS durante uma partida no Gaming Mode para abrir as configurações rápidas.",
+    "Evita sondar serializeSize() sem pausa ou contexto GL ativo ao abrir o menu rápido e protege persistSaveRAM/save states em núcleos 3D e SwiftUI."
   ]
 }
