@@ -201,7 +201,7 @@ final class ClassicDriveCloudServiceTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: saveFile.path), "Saves must never be removed by removeLocalCopy")
 
         let cpAfterRemove = await service.currentCheckpoint()
-        XCTAssertTrue(cpAfterRemove.items.contains { $0.id == "validFile_1234567890" && $0.title == "FireRed" })
+        XCTAssertTrue(cpAfterRemove.items.contains { $0.id == "validFile_1234567890" && $0.title == "Fire Red" })
 
         // Unsupported consoles (Wii U, Wii, PS2) route to PC Companion instead of claiming native support
         XCTAssertFalse(ClassicDriveSupport.isSupportedOnDevice(systemHint: "wiiu", filename: "MarioKart8.wud", requireInstalledLibrary: false))
