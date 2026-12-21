@@ -22,18 +22,26 @@ struct CompanionTrackpadView: View {
                 )
 
                 BrumCard {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("AVISO DE SEGURANÇA")
-                            .font(.caption.bold())
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: "hand.raised.fill")
+                            .font(.subheadline)
                             .foregroundStyle(.orange)
-                        Text("Nunca use em telas UAC ou senha do Windows")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(BrumTheme.text)
-                        Text(store.remoteInputEnabled
-                             ? "Ativo no computador. O texto digitado abaixo é efêmero e nunca fica salvo."
-                             : "Desativado no computador. Ative em Configurações → Móvel no Brum Classics Desktop.")
-                            .font(.caption)
-                            .foregroundStyle(store.remoteInputEnabled ? BrumTheme.primary : BrumTheme.muted)
+                            .padding(8)
+                            .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("AVISO DE SEGURANÇA")
+                                .font(.caption2.bold())
+                                .tracking(0.8)
+                                .foregroundStyle(.orange)
+                            Text("Nunca use em telas UAC ou senha do Windows")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(BrumTheme.text)
+                            Text(store.remoteInputEnabled
+                                 ? "Ativo no computador · texto efêmero nunca é gravado."
+                                 : "Desativado no PC · ative em Configurações → Móvel.")
+                                .font(.caption)
+                                .foregroundStyle(store.remoteInputEnabled ? BrumTheme.primary : BrumTheme.muted)
+                        }
                     }
                 }
 
@@ -126,22 +134,41 @@ struct CompanionTrackpadView: View {
 
     private var trackpadSurface: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 14)
                 .fill(BrumTheme.surface)
+                .overlay {
+                    Canvas { context, size in
+                        let step: CGFloat = 20
+                        var y: CGFloat = 14
+                        while y < size.height - 8 {
+                            var x: CGFloat = 14
+                            while x < size.width - 8 {
+                                context.fill(
+                                    Path(ellipseIn: CGRect(x: x, y: y, width: 2, height: 2)),
+                                    with: .color(Color.white.opacity(0.08))
+                                )
+                                x += step
+                            }
+                            y += step
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(store.remoteInputEnabled ? BrumTheme.primary.opacity(0.45) : BrumTheme.line, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(store.remoteInputEnabled ? BrumTheme.primary.opacity(0.55) : BrumTheme.line, lineWidth: 1)
                 )
-            VStack(spacing: 6) {
-                Image(systemName: "hand.draw")
+            VStack(spacing: 8) {
+                Image(systemName: "hand.draw.fill")
                     .font(.title2)
                     .foregroundStyle(store.remoteInputEnabled ? BrumTheme.primary : BrumTheme.muted)
                 Text("DESLIZE PARA MOVER · TOQUE PARA CLICAR")
                     .font(.caption2.bold())
+                    .tracking(0.8)
                     .foregroundStyle(BrumTheme.muted)
             }
         }
-        .frame(height: 220)
+        .frame(height: 224)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)

@@ -1,5 +1,40 @@
 import SwiftUI
 
+enum CompanionSwitchScope: String, CaseIterable, Identifiable {
+    case all
+    case pc
+    case classics
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "Todos"
+        case .pc: return "Jogos de PC"
+        case .classics: return "Classics"
+        }
+    }
+
+    func matches(_ game: Game) -> Bool {
+        switch self {
+        case .all: return true
+        case .pc: return !game.isClassic
+        case .classics: return game.isClassic
+        }
+    }
+
+    static func filter(games: [Game], query: String, scope: CompanionSwitchScope) -> [Game] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return games
+            .filter {
+                $0.installed &&
+                scope.matches($0) &&
+                (trimmed.isEmpty || $0.title.localizedCaseInsensitiveContains(trimmed))
+            }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+}
+
 enum CompanionSwitchAction: String, Encodable, Equatable {
     case prepare, start, status, cancel
 }
@@ -31,6 +66,7 @@ struct CompanionGamePicker: View {
     @Environment(\.dismiss) private var dismiss
     var initialGame: Game? = nil
     @State private var search = ""
+    @State private var scope: CompanionSwitchScope = .all
     @State private var operation: CompanionSwitchResult?
     @State private var requesting = false
     @State private var confirming = false
@@ -39,10 +75,7 @@ struct CompanionGamePicker: View {
     @State private var didAutoPrepareInitial = false
 
     private var games: [Game] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return store.snapshot.games
-            .filter { $0.installed && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)) }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        CompanionSwitchScope.filter(games: store.snapshot.games, query: search, scope: scope)
     }
 
     private var tracking: Bool { requesting || operation?.isWorking == true }
@@ -52,32 +85,128 @@ struct CompanionGamePicker: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    if !notice.isEmpty {
-                        Text(notice).font(.subheadline).foregroundStyle(BrumTheme.text)
-                            .accessibilityIdentifier("companion-switch-status")
-                    }
-                    if operation?.canCancel == true, let id = operation?.operationId {
-                        Button("CANCELAR TROCA") { send(.init(action: .cancel, operationId: id)) }
-                            .disabled(requesting || store.connection != .online)
-                    }
-                    if pendingStatusID != nil && !requesting && !notice.isEmpty {
-                        Button("CONSULTAR ESTADO") { resumeStatus() }
-                            .disabled(store.connection != .online)
-                    }
-                    if games.isEmpty {
-                        Text(search.isEmpty ? "Nenhum jogo instalado no computador." : "Nenhum jogo encontrado.")
-                            .foregroundStyle(BrumTheme.muted)
-                    }
-                    ForEach(games) { game in
-                        Button {
-                            send(.init(action: .prepare, gameId: game.id))
-                        } label: {
-                            SettingsRow(icon: game.isClassic ? "gamecontroller" : "desktopcomputer",
-                                        title: game.title, detail: game.isClassic ? "Classics" : "Jogo de PC")
+                    if let active = store.activeGame {
+                        BrumCard {
+                            HStack(spacing: 12) {
+                                GameCoverView(game: active, cornerRadius: 8)
+                                    .frame(width: 40, height: 54)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("EM EXECUÇÃO NO PC")
+                                        .font(.caption2.bold())
+                                        .tracking(1.1)
+                                        .foregroundStyle(BrumTheme.primary)
+                                    Text(active.title)
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(BrumTheme.text)
+                                        .lineLimit(1)
+                                    Text("Selecione outro título abaixo para trocar com segurança.")
+                                        .font(.caption2)
+                                        .foregroundStyle(BrumTheme.muted)
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(busy || !store.canSwitchCompanionGame)
-                        .accessibilityIdentifier("companion-switch-game-\(game.id)")
+                    }
+
+                    if !notice.isEmpty || tracking {
+                        BrumCard {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 10) {
+                                    if tracking {
+                                        ProgressView().tint(BrumTheme.primary)
+                                    } else {
+                                        Image(systemName: operation?.launched == true ? "checkmark.circle.fill" : "info.circle.fill")
+                                            .foregroundStyle(operation?.launched == true ? BrumTheme.primary : .orange)
+                                    }
+                                    Text(notice.isEmpty ? "Comunicando com o computador…" : notice)
+                                        .font(.subheadline)
+                                        .foregroundStyle(BrumTheme.text)
+                                        .accessibilityIdentifier("companion-switch-status")
+                                }
+                                if operation?.canCancel == true, let id = operation?.operationId {
+                                    Button("CANCELAR TROCA") { send(.init(action: .cancel, operationId: id)) }
+                                        .buttonStyle(SecondaryButtonStyle())
+                                        .disabled(requesting || store.connection != .online)
+                                }
+                                if pendingStatusID != nil && !requesting && !notice.isEmpty {
+                                    Button("CONSULTAR ESTADO") { resumeStatus() }
+                                        .buttonStyle(SecondaryButtonStyle())
+                                        .disabled(store.connection != .online)
+                                }
+                            }
+                        }
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(CompanionSwitchScope.allCases) { item in
+                                FilterChip(title: item.title, selected: scope == item) {
+                                    scope = item
+                                }
+                            }
+                        }
+                    }
+
+                    if games.isEmpty {
+                        BrumCard {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("NENHUM JOGO DISPONÍVEL")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(BrumTheme.muted)
+                                Text(search.isEmpty ? "Nenhum jogo instalado no computador para este filtro." : "Nenhum jogo encontrado para \"\(search)\".")
+                                    .font(.subheadline)
+                                    .foregroundStyle(BrumTheme.muted)
+                            }
+                        }
+                    } else {
+                        ForEach(games) { game in
+                            let isRunning = store.activeGame?.id == game.id
+                            Button {
+                                send(.init(action: .prepare, gameId: game.id))
+                            } label: {
+                                BrumCard {
+                                    HStack(spacing: 12) {
+                                        GameCoverView(game: game, cornerRadius: 8)
+                                            .frame(width: 44, height: 60)
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(game.title)
+                                                .font(.subheadline.bold())
+                                                .foregroundStyle(BrumTheme.text)
+                                                .lineLimit(1)
+                                            HStack(spacing: 6) {
+                                                Text(game.isClassic ? "CLASSICS" : "PC")
+                                                    .font(.caption2.bold())
+                                                    .foregroundStyle(game.isClassic ? BrumTheme.primary : BrumTheme.muted)
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 2)
+                                                    .background((game.isClassic ? BrumTheme.primary : BrumTheme.muted).opacity(0.14), in: Capsule())
+                                                Text(game.platform.uppercased())
+                                                    .font(.caption2)
+                                                    .foregroundStyle(BrumTheme.muted)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer(minLength: 4)
+                                        if isRunning {
+                                            Text("ATIVO")
+                                                .font(.caption2.bold())
+                                                .foregroundStyle(.black)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(BrumTheme.primary, in: Capsule())
+                                        } else {
+                                            Image(systemName: "play.fill")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(BrumTheme.primary)
+                                                .padding(9)
+                                                .background(BrumTheme.elevated, in: Circle())
+                                        }
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(busy || !store.canSwitchCompanionGame)
+                            .accessibilityIdentifier("companion-switch-game-\(game.id)")
+                        }
                     }
                 }
                 .padding(20)

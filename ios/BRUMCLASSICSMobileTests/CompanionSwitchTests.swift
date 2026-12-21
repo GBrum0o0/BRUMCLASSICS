@@ -42,4 +42,45 @@ final class CompanionSwitchTests: XCTestCase {
             XCTAssertEqual(result.isWorking, working, state)
         }
     }
+
+    func testNoteTabReadsWritesCountsAndPreviewsDeterministically() {
+        var notes = Game.Notes.empty
+        XCTAssertEqual(CompanionNoteTab.filledCount(in: notes), 0)
+        XCTAssertNil(CompanionNoteTab.firstFilledTab(in: notes))
+        XCTAssertNil(CompanionNoteTab.firstPreview(in: notes))
+
+        CompanionNoteTab.objectives.setValue("  Derrotar o chefe norte\nSegunda linha  ", in: &notes)
+        CompanionNoteTab.commands.setValue("L1+R1 para defesa", in: &notes)
+
+        XCTAssertEqual(CompanionNoteTab.filledCount(in: notes), 2)
+        XCTAssertEqual(CompanionNoteTab.firstFilledTab(in: notes), .objectives)
+        XCTAssertEqual(CompanionNoteTab.firstPreview(in: notes), "Objetivos: Derrotar o chefe norte")
+        XCTAssertEqual(CompanionNoteTab.commands.value(in: notes), "L1+R1 para defesa")
+        XCTAssertFalse(CompanionNoteTab.whereStopped.hasContent(in: notes))
+
+        let oversized = String(repeating: "A", count: 6500)
+        CompanionNoteTab.tips.setValue(oversized, in: &notes)
+        XCTAssertEqual(notes.tips.count, 6000)
+    }
+
+    func testCompanionSwitchScopeFiltersInstalledPCAndClassicsGames() throws {
+        func makeGame(id: String, title: String, category: String, installed: Bool) throws -> Game {
+            let json = """
+            {"id":"\(id)","title":"\(title)","description":"","category":"\(category)","platform":"pc","store":"steam","genre":"Ação","collectionId":"","sizeBytes":1,"playtimeMinutes":10,"playtimeAvailable":true,"achievementsCollected":0,"achievementsTotal":0,"achievementsAvailable":false,"achievements":[],"storyCompleted":false,"favorite":false,"wantToPlay":false,"libraryStateRevision":1,"notes":{"whereStopped":"","objectives":"","tips":"","commands":"","revision":0,"updatedAt":""},"installed":\(installed),"integrityStatus":"verified","lastPlayedAt":"","artworkPath":""}
+            """
+            return try JSONDecoder().decode(Game.self, from: Data(json.utf8))
+        }
+
+        let games = try [
+            makeGame(id: "pc1", title: "EA SPORTS FC", category: "modern", installed: true),
+            makeGame(id: "cl1", title: "Castlevania: Aria of Sorrow", category: "classic", installed: true),
+            makeGame(id: "pc2", title: "Uninstalled PC", category: "modern", installed: false)
+        ]
+
+        XCTAssertEqual(CompanionSwitchScope.filter(games: games, query: "", scope: .all).map(\.id), ["cl1", "pc1"])
+        XCTAssertEqual(CompanionSwitchScope.filter(games: games, query: "", scope: .pc).map(\.id), ["pc1"])
+        XCTAssertEqual(CompanionSwitchScope.filter(games: games, query: "", scope: .classics).map(\.id), ["cl1"])
+        XCTAssertEqual(CompanionSwitchScope.filter(games: games, query: "cast", scope: .all).map(\.id), ["cl1"])
+        XCTAssertEqual(CompanionSwitchScope.filter(games: games, query: "cast", scope: .pc), [])
+    }
 }

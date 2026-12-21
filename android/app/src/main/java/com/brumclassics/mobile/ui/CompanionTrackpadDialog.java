@@ -187,7 +187,7 @@ public final class CompanionTrackpadDialog {
         LinearLayout box = new LinearLayout(host);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setBackground(box(SURFACE, 10, LINE));
+        box.setBackground(box(Color.rgb(22, 25, 31), 12, bridge.isRemoteInputEnabled() ? Color.argb(120, 157, 255, 59) : LINE));
         TextView hint = new TextView(host);
         hint.setText("DESLIZE PARA MOVER\n1 DEDO: CLIQUE ESQ. · 2 DEDOS: CLIQUE DIR.");
         hint.setTextColor(MUTED);
@@ -345,7 +345,7 @@ public final class CompanionTrackpadDialog {
         b.setTextSize(10);
         b.setAllCaps(true);
         b.setTextColor(primary ? Color.rgb(10, 12, 14) : TEXT);
-        b.setBackground(box(primary ? ACCENT : SURFACE, 6, primary ? ACCENT : LINE));
+        b.setBackground(box(primary ? ACCENT : SURFACE, 10, primary ? ACCENT : LINE));
         b.setPadding(dp(8), dp(6), dp(8), dp(6));
         return b;
     }

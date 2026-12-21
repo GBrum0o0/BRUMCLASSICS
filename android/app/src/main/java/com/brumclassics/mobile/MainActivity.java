@@ -240,6 +240,7 @@ public final class MainActivity extends Activity {
     private org.json.JSONObject lifeHub = new org.json.JSONObject();
     private org.json.JSONObject sessionStatus = new org.json.JSONObject();
     private org.json.JSONObject companion = new org.json.JSONObject();
+    private int companionNoteTab = 0;
     private CompanionSwitchDialog companionSwitchDialog;
     private CompanionTrackpadDialog companionTrackpadDialog;
     private org.json.JSONObject performance = new org.json.JSONObject();
@@ -872,119 +873,289 @@ public final class MainActivity extends Activity {
         performancePanel = null;
         ScrollView scroll = scroll(); LinearLayout page = page(); scroll.addView(page);
         page.addView(brandHeader("BRUMCOMPANION"));
-        page.addView(text("Sua segunda tela.", 28, TEXT, true), margins(-1, 28, -1, 7));
-        page.addView(text("Consulte e atualize suas anotações sem interromper o jogo.", 11, MUTED, false));
+        page.addView(text("Sua segunda tela.", 28, TEXT, true), margins(-1, 24, -1, 6));
+        page.addView(text("Painel de sessão, anotações e capturas em tempo real.", 11, MUTED, false));
         if (!bridgeClient.isConfigured()) {
-            page.addView(text("Conecte este celular em PERFIL para identificar o jogo ativo.", 12, ACCENT, true), margins(-1, 34, -1, 0));
-            page.addView(text("As anotações já armazenadas continuam disponíveis na Biblioteca.", 10, MUTED, false), margins(-1, 8, -1, 0));
+            LinearLayout offline = column();
+            offline.setPadding(dp(16), dp(16), dp(16), dp(16));
+            offline.setBackground(background(SURFACE, 12, LINE, 1));
+            offline.addView(eyebrow("AGUARDANDO PAREAMENTO"));
+            offline.addView(text("Conecte este celular em PERFIL para identificar o jogo ativo.", 13, TEXT, true), margins(-1, 6, -1, 0));
+            offline.addView(text("As anotações já armazenadas continuam disponíveis na Biblioteca.", 10, MUTED, false), margins(-1, 6, -1, 0));
+            page.addView(offline, margins(-1, 20, -1, 0));
             setScreen("companion", scroll); return;
         }
-        TextView liveStatus = text("●  " + syncDetail.toUpperCase(Locale.ROOT), 8, "connected".equals(syncState) ? ACCENT : MUTED, true);
-        liveStatus.setLetterSpacing(.1f); page.addView(liveStatus, margins(-1, 22, -1, 16));
-        Button computerLibrary = button("BIBLIOTECA DO COMPUTADOR");
-        computerLibrary.setOnClickListener(v -> openCompanionLibrary());
-        page.addView(computerLibrary, margins(-1, 0, -1, 16, 48));
-        if (bridgeClient.isRemoteTrackpadSupported()) {
-            Button trackpadButton = button(bridgeClient.isRemoteInputEnabled()
-                    ? "TRACKPAD & TECLADO · ATIVO"
-                    : "TRACKPAD & TECLADO (OPT-IN)");
-            trackpadButton.setOnClickListener(v -> openCompanionTrackpad());
-            page.addView(trackpadButton, margins(-1, 0, -1, 16, 48));
+
+        boolean isOnline = "connected".equals(syncState);
+        int pendingCount = bridgeClient.pendingCompanionNotes();
+        LinearLayout statusPill = row();
+        statusPill.setGravity(Gravity.CENTER_VERTICAL);
+        statusPill.setPadding(dp(12), dp(8), dp(12), dp(8));
+        statusPill.setBackground(background(SURFACE, 20, isOnline ? Color.argb(90, 157, 255, 59) : LINE, 1));
+        TextView dot = text("●", 10, isOnline ? ACCENT : MUTED, true);
+        statusPill.addView(dot);
+        TextView liveStatus = text(isOnline ? "PC CONECTADO · REDE LOCAL" : syncDetail.toUpperCase(Locale.ROOT), 9, isOnline ? TEXT : MUTED, true);
+        liveStatus.setLetterSpacing(.08f);
+        statusPill.addView(liveStatus, new LinearLayout.LayoutParams(0, -2, 1));
+        ((LinearLayout.LayoutParams) liveStatus.getLayoutParams()).setMargins(dp(8), 0, 0, 0);
+        if (pendingCount > 0) {
+            TextView pendBadge = text(pendingCount + " PEND.", 8, BG, true);
+            pendBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+            pendBadge.setBackground(background(ACCENT, 10, Color.TRANSPARENT, 0));
+            statusPill.addView(pendBadge);
+        } else if (isOnline) {
+            TextView tlsBadge = text("LAN TLS", 8, ACCENT, true);
+            statusPill.addView(tlsBadge);
         }
+        page.addView(statusPill, margins(-1, 16, -1, 14));
 
         String activeGameId = companion.optString("gameId", "");
         Game activeGame = null;
         for (Game candidate : games) if (candidate.id.equals(activeGameId)) { activeGame = candidate; break; }
         boolean hasActiveSession = companion.optBoolean("active", false) && activeGame != null;
-        boolean activeWithoutNotes = hasActiveSession && !bridgeClient.hasCompanionNotes(activeGame);
+
+        if (hasActiveSession) {
+            LinearLayout hero = row();
+            hero.setGravity(Gravity.CENTER_VERTICAL);
+            hero.setPadding(dp(14), dp(14), dp(14), dp(14));
+            hero.setBackground(background(SURFACE, 12, isOnline ? Color.argb(95, 157, 255, 59) : LINE, 1));
+            hero.addView(cover(activeGame, 76, 106), new LinearLayout.LayoutParams(dp(76), dp(106)));
+            LinearLayout heroCopy = column();
+            TextView liveBadge = text(isOnline ? "● AO VIVO NO PC" : "ÚLTIMA SESSÃO · CACHE", 8, isOnline ? ACCENT : MUTED, true);
+            liveBadge.setLetterSpacing(.10f);
+            liveBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+            liveBadge.setBackground(background(isOnline ? Color.argb(30, 157, 255, 59) : RAISED, 10, Color.TRANSPARENT, 0));
+            heroCopy.addView(liveBadge, new LinearLayout.LayoutParams(-2, -2));
+            heroCopy.addView(text(activeGame.title, 18, TEXT, true), margins(-1, 7, -1, 0));
+            String meta = activeGame.platform.toUpperCase(Locale.ROOT) + (activeGame.genre.isEmpty() ? "" : " · " + activeGame.genre.toUpperCase(Locale.ROOT));
+            heroCopy.addView(text(meta, 9, MUTED, false), margins(-1, 4, -1, 0));
+            if (activeGame.achievementsAvailable && activeGame.achievements != null && !activeGame.achievements.isEmpty()) {
+                int unlocked = 0;
+                for (Game.Achievement ach : activeGame.achievements) if (ach.unlocked) unlocked++;
+                int total = activeGame.achievements.size();
+                int pct = Math.max(0, Math.min(100, activeGame.progress));
+                heroCopy.addView(progress(pct), margins(-1, 9, -1, 3));
+                heroCopy.addView(text(unlocked + "/" + total + " conquistas (" + pct + "%)", 8, ACCENT, true));
+            }
+            hero.addView(heroCopy, weightedMargins(14, 0, 0, 0));
+            page.addView(hero, margins(-1, 0, -1, 14));
+        } else {
+            LinearLayout idle = column();
+            idle.setPadding(dp(16), dp(16), dp(16), dp(16));
+            idle.setBackground(background(SURFACE, 12, LINE, 1));
+            idle.addView(eyebrow(isOnline ? "AGUARDANDO SESSÃO NO PC" : "SEM SESSÃO ATIVA"));
+            idle.addView(text("Pronto para acompanhar sua partida", 16, TEXT, true), margins(-1, 6, -1, 0));
+            idle.addView(text("Inicie um jogo no computador ou escolha um título pelo botão Trocar Jogo. Suas anotações salvas continuam disponíveis abaixo.", 10, MUTED, false), margins(-1, 6, -1, 0));
+            page.addView(idle, margins(-1, 0, -1, 14));
+        }
+
+        page.addView(sectionHeading("AÇÕES DE SOFÁ", "", null), margins(-1, 2, -1, 8));
+        Button capture = primaryButton("CAPTURAR MOMENTO");
+        capture.setEnabled(hasActiveSession && isOnline);
+        capture.setAlpha(hasActiveSession && isOnline ? 1f : .45f);
+        if (hasActiveSession) {
+            final Game captureTarget = activeGame;
+            capture.setOnClickListener(v -> captureMoment(captureTarget, capture));
+        } else {
+            capture.setOnClickListener(v -> Toast.makeText(this, "Inicie um jogo no PC para capturar a tela.", Toast.LENGTH_SHORT).show());
+        }
+        page.addView(capture, margins(-1, 0, -1, 8, 48));
+        if (!hasActiveSession || !isOnline) {
+            page.addView(text(isOnline ? "Inicie um jogo pelo launcher para liberar a captura de tela." : "Conecte este celular ao launcher para capturar a tela do jogo.", 9, MUTED, false), margins(-1, 0, -1, 10));
+        }
+
+        LinearLayout quickActions = row();
+        Button computerLibrary = button("TROCAR JOGO");
+        computerLibrary.setTextSize(9);
+        computerLibrary.setTextColor(TEXT);
+        computerLibrary.setBackground(background(SURFACE, 10, LINE, 1));
+        computerLibrary.setOnClickListener(v -> openCompanionLibrary());
+        boolean hasTrackpad = bridgeClient.isRemoteTrackpadSupported();
+        if (hasTrackpad) {
+            quickActions.addView(computerLibrary, new LinearLayout.LayoutParams(0, dp(46), 1f));
+            ((LinearLayout.LayoutParams) computerLibrary.getLayoutParams()).setMargins(0, 0, dp(5), 0);
+            Button trackpadButton = button(bridgeClient.isRemoteInputEnabled() ? "TRACKPAD · ATIVO" : "TRACKPAD (OPT-IN)");
+            trackpadButton.setTextSize(9);
+            trackpadButton.setTextColor(bridgeClient.isRemoteInputEnabled() ? ACCENT : TEXT);
+            trackpadButton.setBackground(background(SURFACE, 10, bridgeClient.isRemoteInputEnabled() ? Color.argb(95, 157, 255, 59) : LINE, 1));
+            trackpadButton.setOnClickListener(v -> openCompanionTrackpad());
+            quickActions.addView(trackpadButton, new LinearLayout.LayoutParams(0, dp(46), 1f));
+            ((LinearLayout.LayoutParams) trackpadButton.getLayoutParams()).setMargins(dp(5), 0, 0, 0);
+        } else {
+            quickActions.addView(computerLibrary, new LinearLayout.LayoutParams(-1, dp(46)));
+        }
+        page.addView(quickActions, margins(-1, 0, -1, 14));
+
         // Reserve a container even before the first sample; events only update it,
         // so a session can begin without rebuilding the user's note editor.
         performancePanel = column();
-        page.addView(performancePanel);
+        page.addView(performancePanel, margins(-1, 0, -1, 14));
         addPerformancePanel(performancePanel);
-        if (hasActiveSession) {
-            final Game captureTarget = activeGame;
-            LinearLayout momentActions = row();
-            Button capture = primaryButton("CAPTURAR MOMENTO");
-            capture.setOnClickListener(v -> captureMoment(captureTarget, capture));
-            momentActions.addView(capture, weightedMargins(0, 0, 5, 0));
-            Button gallery = button("GALERIA"); gallery.setTextSize(8); gallery.setTextColor(ACCENT); gallery.setBackground(background(SURFACE, 3, ACCENT, 1));
-            gallery.setOnClickListener(v -> showMoments()); momentActions.addView(gallery, weightedMargins(5, 0, 0, 0));
-            page.addView(momentActions, margins(-1, 14, -1, 10, 48));
-        }
-        if (!hasActiveSession || activeWithoutNotes) {
-            LinearLayout idle = column(); idle.setPadding(dp(18), dp(20), dp(18), dp(20)); idle.setBackground(background(SURFACE, 4, LINE, 1));
-            idle.addView(text(activeWithoutNotes ? "NENHUMA ANOTAÇÃO PARA EXIBIR" : "AGUARDANDO UMA SESSÃO", 8, MUTED, true));
-            idle.addView(text(activeWithoutNotes ? "O jogo continua oculto; o desempenho permanece disponível." : "Abra um jogo pelo BRUMCLASSICS OFICIAL.", 17, TEXT, true), margins(-1, 9, -1, 0));
-            idle.addView(text(activeWithoutNotes ? "Sem Onde parei, Objetivos, Dicas ou Comandos, o título não aparece aqui. O painel acima mostra apenas as métricas do computador." : "Assim que um jogo com anotações for detectado, o conteúdo aparecerá aqui automaticamente.", 10, MUTED, false), margins(-1, 8, -1, 0));
-            page.addView(idle);
-            int pending = bridgeClient.pendingCompanionNotes();
-            if (pending > 0) page.addView(text(pending + " rascunho(s) aguardando sincronização.", 9, ACCENT, true), margins(-1, 14, -1, 0));
-            page.addView(sectionHeading("ANOTAÇÕES RECENTES", "", null), margins(-1, 34, -1, 12));
+
+        if (!hasActiveSession) {
+            page.addView(sectionHeading("ANOTAÇÕES RECENTES", "", null), margins(-1, 12, -1, 10));
             int shown = 0;
             for (Game game : games) {
                 if (shown >= 4 || !bridgeClient.hasCompanionNotes(game)) continue;
-                LinearLayout row = row(); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(12), dp(10), dp(12), dp(10)); row.setBackground(background(SURFACE, 3, LINE, 1));
-                LinearLayout copy = column(); copy.addView(text(game.title, 11, TEXT, true)); copy.addView(text("Disponível offline", 7, MUTED, true), margins(-1, 3, -1, 0)); row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-                Button open = button("ABRIR"); open.setTextSize(8); open.setTextColor(ACCENT); open.setBackgroundColor(Color.TRANSPARENT); open.setOnClickListener(v -> showDetails(game)); row.addView(open, new LinearLayout.LayoutParams(dp(70), dp(38)));
-                page.addView(row, margins(-1, 5, -1, 0)); shown++;
+                org.json.JSONObject gNotes = bridgeClient.companionNotes(game);
+                String preview = firstCompanionNotePreview(gNotes);
+                LinearLayout noteRow = row(); noteRow.setGravity(Gravity.CENTER_VERTICAL); noteRow.setPadding(dp(12), dp(12), dp(12), dp(12)); noteRow.setBackground(background(SURFACE, 12, LINE, 1));
+                noteRow.addView(cover(game, 46, 64), new LinearLayout.LayoutParams(dp(46), dp(64)));
+                LinearLayout copy = column();
+                copy.addView(text(game.title, 12, TEXT, true));
+                if (!preview.isEmpty()) copy.addView(text(preview, 9, MUTED, false), margins(-1, 3, -1, 0));
+                copy.addView(text("OFFLINE · TOCAR PARA EDITAR", 7, ACCENT, true), margins(-1, 4, -1, 0));
+                noteRow.addView(copy, weightedMargins(12, 0, 6, 0));
+                noteRow.setOnClickListener(v -> showDetails(game));
+                page.addView(noteRow, margins(-1, 0, -1, 8)); shown++;
             }
             if (shown == 0) page.addView(text("Nenhuma anotação criada ainda.", 10, MUTED, false));
-            if (!hasActiveSession) {
-                Button gallery = primaryButton("ABRIR BRUMMOMENTS");
-                gallery.setOnClickListener(v -> showMoments()); page.addView(gallery, margins(-1, 20, -1, 0, 48));
+        } else {
+            final Game game = activeGame;
+            org.json.JSONObject notes = bridgeClient.companionNotes(game);
+            boolean pending = notes.optBoolean("pending", false);
+            boolean conflict = notes.optBoolean("conflict", false);
+            LinearLayout notesHeader = row();
+            notesHeader.setGravity(Gravity.CENTER_VERTICAL);
+            TextView secLabel = eyebrow("CADERNO DA SESSÃO");
+            notesHeader.addView(secLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+            String noteState = conflict ? "CONFLITO" : pending ? "PENDENTE" : "SINCRONIZADO";
+            int badgeTone = conflict ? Color.rgb(255, 184, 77) : pending ? MUTED : ACCENT;
+            TextView statePill = text(noteState, 7, badgeTone, true);
+            statePill.setPadding(dp(8), dp(3), dp(8), dp(3));
+            statePill.setBackground(background(RAISED, 10, Color.TRANSPARENT, 0));
+            notesHeader.addView(statePill);
+            page.addView(notesHeader, margins(-1, 8, -1, 10));
+
+            EditText whereStopped = companionEditor("ONDE PAREI", notes.optString("whereStopped", ""), "Ex.: antes do chefe, na entrada da cidade...");
+            EditText objectives = companionEditor("OBJETIVOS", notes.optString("objectives", ""), "Missões, itens e próximos passos...");
+            EditText tips = companionEditor("DICAS", notes.optString("tips", ""), "Estratégias e lembretes pessoais...");
+            EditText commands = companionEditor("COMANDOS", notes.optString("commands", ""), "Atalhos, combinações e controles...");
+
+            computerLibrary.setOnClickListener(v -> {
+                if (!whereStopped.getText().toString().equals(notes.optString("whereStopped", ""))
+                        || !objectives.getText().toString().equals(notes.optString("objectives", ""))
+                        || !tips.getText().toString().equals(notes.optString("tips", ""))
+                        || !commands.getText().toString().equals(notes.optString("commands", ""))) {
+                    Toast.makeText(this, "Salve suas anotações antes de trocar de jogo.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                openCompanionLibrary();
+            });
+
+            String[] tabLabels = {"ONDE PAREI", "OBJETIVOS", "DICAS", "COMANDOS"};
+            EditText[] editors = {whereStopped, objectives, tips, commands};
+            if (companionNoteTab < 0 || companionNoteTab >= editors.length) companionNoteTab = 0;
+            if (editors[companionNoteTab].getText().toString().trim().isEmpty()) {
+                for (int i = 0; i < editors.length; i++) {
+                    if (!editors[i].getText().toString().trim().isEmpty()) { companionNoteTab = i; break; }
+                }
             }
-            page.addView(space(30)); setScreen("companion", scroll); return;
+
+            HorizontalScrollView tabBarScroll = new HorizontalScrollView(this);
+            tabBarScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout tabRow = row();
+            tabBarScroll.addView(tabRow);
+            Button[] tabButtons = new Button[4];
+            TextView activeLabel = text(tabLabels[companionNoteTab], 8, ACCENT, true);
+            Runnable refreshTabs = () -> {
+                for (int i = 0; i < tabButtons.length; i++) {
+                    boolean selected = (i == companionNoteTab);
+                    boolean filled = !editors[i].getText().toString().trim().isEmpty();
+                    Button tb = tabButtons[i];
+                    tb.setText(filled ? tabLabels[i] + " ●" : tabLabels[i]);
+                    tb.setTextColor(selected ? BG : TEXT);
+                    tb.setBackground(background(selected ? ACCENT : SURFACE, 16, selected ? Color.TRANSPARENT : LINE, 1));
+                    editors[i].setVisibility(selected ? View.VISIBLE : View.GONE);
+                }
+                activeLabel.setText(tabLabels[companionNoteTab]);
+            };
+            for (int i = 0; i < tabLabels.length; i++) {
+                final int idx = i;
+                Button tb = button(tabLabels[i]);
+                tb.setTextSize(8);
+                tb.setPadding(dp(12), dp(7), dp(12), dp(7));
+                tb.setOnClickListener(v -> { companionNoteTab = idx; refreshTabs.run(); });
+                tabButtons[i] = tb;
+                tabRow.addView(tb, margins(-2, 0, 8, 0));
+            }
+            page.addView(tabBarScroll, margins(-1, 0, -1, 10));
+
+            LinearLayout editorCard = column();
+            editorCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+            editorCard.setBackground(background(SURFACE, 12, LINE, 1));
+            editorCard.addView(activeLabel, margins(-1, 0, -1, 8));
+            for (EditText ed : editors) editorCard.addView(ed);
+            refreshTabs.run();
+            page.addView(editorCard);
+
+            TextView saveState = text("Cada seção aceita até 6.000 caracteres.", 8, MUTED, false);
+            page.addView(saveState, margins(-1, 10, -1, 8));
+            Button save = primaryButton("SALVAR NO BRUMCOMPANION");
+            save.setOnClickListener(v -> saveCompanionDraft(game, whereStopped, objectives, tips, commands, false, saveState));
+            page.addView(save, new LinearLayout.LayoutParams(-1, dp(50)));
+            if (conflict) {
+                Button resolve = button("RESOLVER CONFLITO"); resolve.setTextSize(8); resolve.setTextColor(Color.rgb(255, 184, 77)); resolve.setBackground(background(SURFACE, 10, Color.rgb(255, 184, 77), 1));
+                resolve.setOnClickListener(v -> showCompanionConflict(game, whereStopped, objectives, tips, commands, saveState));
+                page.addView(resolve, margins(-1, 8, -1, 0, 48));
+            }
         }
 
-        final Game game = activeGame;
-        LinearLayout hero = row(); hero.setGravity(Gravity.CENTER_VERTICAL); hero.setPadding(dp(12), dp(12), dp(12), dp(12)); hero.setBackground(background(SURFACE, 4, ACCENT, 1));
-        hero.addView(cover(game, 78, 108), new LinearLayout.LayoutParams(dp(78), dp(108)));
-        LinearLayout heroCopy = column(); heroCopy.addView(eyebrow("● JOGO ATIVO")); heroCopy.addView(text(game.title, 18, TEXT, true), margins(-1, 7, -1, 0)); heroCopy.addView(text(game.platform + (game.genre.isEmpty() ? "" : " · " + game.genre), 9, MUTED, false), margins(-1, 5, -1, 0)); hero.addView(heroCopy, weightedMargins(14, 0, 0, 0));
-        page.addView(hero);
-
-        org.json.JSONObject notes = bridgeClient.companionNotes(game);
-        boolean pending = notes.optBoolean("pending", false);
-        boolean conflict = notes.optBoolean("conflict", false);
-        String noteState = conflict ? "CONFLITO · ESCOLHA QUAL VERSÃO MANTER" : pending ? "SALVO NO CELULAR · SINCRONIZAÇÃO PENDENTE" : "SINCRONIZADO COM O LAUNCHER";
-        page.addView(text(noteState, 8, conflict ? Color.rgb(255, 184, 77) : pending ? MUTED : ACCENT, true), margins(-1, 18, -1, 8));
-
-        EditText whereStopped = companionEditor("ONDE PAREI", notes.optString("whereStopped", ""), "Ex.: antes do chefe, na entrada da cidade...");
-        EditText objectives = companionEditor("OBJETIVOS", notes.optString("objectives", ""), "Missões, itens e próximos passos...");
-        EditText tips = companionEditor("DICAS", notes.optString("tips", ""), "Estratégias e lembretes pessoais...");
-        EditText commands = companionEditor("COMANDOS", notes.optString("commands", ""), "Atalhos, combinações e controles...");
-        computerLibrary.setOnClickListener(v -> {
-            if (!whereStopped.getText().toString().equals(notes.optString("whereStopped", ""))
-                    || !objectives.getText().toString().equals(notes.optString("objectives", ""))
-                    || !tips.getText().toString().equals(notes.optString("tips", ""))
-                    || !commands.getText().toString().equals(notes.optString("commands", ""))) {
-                Toast.makeText(this, "Salve suas anotações antes de trocar de jogo.", Toast.LENGTH_LONG).show();
-                return;
+        List<Moment> allMoments = momentRepository.all();
+        page.addView(sectionHeading("BRUMMOMENTS", allMoments.isEmpty() ? "" : allMoments.size() + " CAPTURAS", null), margins(-1, 22, -1, 10));
+        if (!allMoments.isEmpty()) {
+            HorizontalScrollView momentScroll = new HorizontalScrollView(this);
+            momentScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout strip = row();
+            momentScroll.addView(strip);
+            int limit = Math.min(6, allMoments.size());
+            for (int i = 0; i < limit; i++) {
+                final Moment m = allMoments.get(i);
+                LinearLayout tile = column();
+                tile.setPadding(dp(8), dp(8), dp(8), dp(10));
+                tile.setBackground(background(SURFACE, 12, LINE, 1));
+                ImageView thumb = new ImageView(this);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumb.setImageBitmap(decodeMomentPreview(m.imagePath));
+                tile.addView(thumb, new LinearLayout.LayoutParams(dp(156), dp(88)));
+                TextView mTitle = text(m.gameTitle, 11, TEXT, true); mTitle.setMaxLines(1);
+                tile.addView(mTitle, margins(-1, 7, -1, 2));
+                TextView mSub = text(m.location.isEmpty() ? m.category : m.location, 8, ACCENT, true); mSub.setMaxLines(1);
+                tile.addView(mSub);
+                tile.setOnClickListener(v -> showEditMomentDialog(m));
+                strip.addView(tile, margins(172, 0, 10, 0));
             }
-            openCompanionLibrary();
-        });
-        page.addView(companionField("ONDE PAREI", whereStopped), margins(-1, 8, -1, 0));
-        page.addView(companionField("OBJETIVOS", objectives), margins(-1, 8, -1, 0));
-        page.addView(companionField("DICAS", tips), margins(-1, 8, -1, 0));
-        page.addView(companionField("COMANDOS", commands), margins(-1, 8, -1, 0));
-        TextView saveState = text("Cada campo aceita até 6.000 caracteres.", 8, MUTED, false);
-        page.addView(saveState, margins(-1, 10, -1, 8));
-        Button save = primaryButton("SALVAR NO BRUMCOMPANION");
-        save.setOnClickListener(v -> saveCompanionDraft(game, whereStopped, objectives, tips, commands, false, saveState));
-        page.addView(save, new LinearLayout.LayoutParams(-1, dp(50)));
-        if (conflict) {
-            Button resolve = button("RESOLVER CONFLITO"); resolve.setTextSize(8); resolve.setTextColor(Color.rgb(255, 184, 77)); resolve.setBackground(background(SURFACE, 3, Color.rgb(255, 184, 77), 1));
-            resolve.setOnClickListener(v -> showCompanionConflict(game, whereStopped, objectives, tips, commands, saveState));
-            page.addView(resolve, margins(-1, 8, -1, 0, 48));
+            page.addView(momentScroll, margins(-1, 0, -1, 10));
         }
+        Button gallery = button(allMoments.isEmpty() ? "ABRIR BRUMMOMENTS (GALERIA OFFLINE)" : "VER GALERIA COMPLETA (" + allMoments.size() + ")");
+        gallery.setTextSize(9);
+        gallery.setTextColor(TEXT);
+        gallery.setBackground(background(SURFACE, 12, LINE, 1));
+        gallery.setOnClickListener(v -> showMoments());
+        page.addView(gallery, margins(-1, 0, -1, 0, 48));
+
         page.addView(space(34)); setScreen("companion", scroll);
+    }
+
+    private String firstCompanionNotePreview(org.json.JSONObject notes) {
+        if (notes == null) return "";
+        String[] keys = {"whereStopped", "objectives", "tips", "commands"};
+        String[] names = {"Onde parei", "Objetivos", "Dicas", "Comandos"};
+        for (int i = 0; i < keys.length; i++) {
+            String raw = notes.optString(keys[i], "").trim();
+            if (!raw.isEmpty()) {
+                String firstLine = raw.split("\\R")[0].trim();
+                return names[i] + ": " + firstLine;
+            }
+        }
+        return "";
     }
 
     private void addPerformancePanel(LinearLayout page) {
         boolean detailed = getSharedPreferences("brum_companion", MODE_PRIVATE).getBoolean("performance_detailed", false);
-        page.addView(sectionHeading("DESEMPENHO AO VIVO", detailed ? "VISÃO SIMPLES" : "VER DETALHES", v -> {
+        page.addView(sectionHeading("DESEMPENHO", detailed ? "VISÃO SIMPLES" : "DETALHES", v -> {
             getSharedPreferences("brum_companion", MODE_PRIVATE).edit().putBoolean("performance_detailed", !detailed).apply(); showCompanion();
-        }), margins(-1, 8, -1, 6));
+        }), margins(-1, 4, -1, 6));
         TextView perfStatus = text("Aguardando medições ao vivo do computador…", 9, MUTED, true);
         performanceValues.put("perfStatus", perfStatus);
         page.addView(perfStatus, margins(-1, 0, -1, 10));
@@ -1015,9 +1186,9 @@ public final class MainActivity extends Activity {
     }
 
     private View performanceMetricCard(String key, String label) {
-        LinearLayout card = column(); card.setPadding(dp(13), dp(13), dp(13), dp(13)); card.setBackground(background(SURFACE, 4, LINE, 1));
-        TextView value = text("—", 18, TEXT, true); performanceValues.put(key, value); card.addView(value);
-        TextView small = text(label, 7, MUTED, true); small.setLetterSpacing(.12f); card.addView(small, margins(-1, 6, -1, 0)); return card;
+        LinearLayout card = column(); card.setPadding(dp(12), dp(12), dp(12), dp(12)); card.setBackground(background(SURFACE, 12, LINE, 1));
+        TextView small = text(label, 7, MUTED, true); small.setLetterSpacing(.12f); card.addView(small, margins(-1, 0, -1, 5));
+        TextView value = text("—", 19, TEXT, true); performanceValues.put(key, value); card.addView(value); return card;
     }
 
     private void refreshPerformanceValues() {
@@ -1190,7 +1361,7 @@ public final class MainActivity extends Activity {
             page.addView(text("Abra um jogo, entre no BRUMCOMPANION e toque em CAPTURAR MOMENTO.", 12, MUTED, false), margins(-1, 16, -1, 0));
         }
         for (Moment moment : moments) {
-            LinearLayout card = column(); card.setPadding(dp(10), dp(10), dp(10), dp(13)); card.setBackground(background(SURFACE, 4, LINE, 1));
+            LinearLayout card = column(); card.setPadding(dp(12), dp(12), dp(12), dp(14)); card.setBackground(background(SURFACE, 12, LINE, 1));
             ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP); image.setImageBitmap(decodeMomentPreview(moment.imagePath));
             card.addView(image, new LinearLayout.LayoutParams(-1, dp(205)));
             card.addView(eyebrow(moment.category.toUpperCase(Locale.ROOT) + (moment.favorite ? " · ★" : "")), margins(-1, 12, -1, 4));
@@ -1461,11 +1632,16 @@ public final class MainActivity extends Activity {
 
         Game activeGame = companion.optBoolean("active", false) ? gameById(companion.optString("gameId", "")) : null;
         if (activeGame != null && "connected".equals(syncState)) {
-            LinearLayout active = column(); active.setPadding(dp(16), dp(14), dp(16), dp(14));
-            active.setBackground(background(Color.argb(24, 157, 255, 59), 5, Color.argb(90, 157, 255, 59), 1));
-            active.addView(eyebrow("SESSÃO ATIVA · CONTINUAR NO CELULAR"));
-            active.addView(text(activeGame.title, 17, TEXT, true), margins(-1, 7, -1, 4));
-            active.addView(text("Anotações e desempenho ao vivo", 9, MUTED, false));
+            LinearLayout active = row(); active.setGravity(Gravity.CENTER_VERTICAL);
+            active.setPadding(dp(14), dp(14), dp(14), dp(14));
+            active.setBackground(background(SURFACE, 12, Color.argb(95, 157, 255, 59), 1));
+            active.addView(cover(activeGame, 54, 76), new LinearLayout.LayoutParams(dp(54), dp(76)));
+            LinearLayout copy = column();
+            copy.addView(eyebrow("● AO VIVO NO PC · BRUMCOMPANION"));
+            copy.addView(text(activeGame.title, 16, TEXT, true), margins(-1, 5, -1, 3));
+            copy.addView(text("Anotações, desempenho e capturas em tempo real", 9, MUTED, false));
+            copy.addView(text("ABRIR SEGUNDA TELA →", 8, ACCENT, true), margins(-1, 6, -1, 0));
+            active.addView(copy, weightedMargins(12, 0, 0, 0));
             active.setOnClickListener(v -> showCompanion());
             page.addView(active, margins(-1, 0, -1, 18));
         }

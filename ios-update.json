@@ -1,10 +1,10 @@
 {
-  "version": "0.48.1",
-  "build": 82,
+  "version": "0.48.2",
+  "build": 83,
   "minimumIos": "16.0",
-  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.48.1",
+  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.48.2",
   "notes": [
-    "Corrige o fechamento inesperado do jogo ao tocar na logo do BRUM CLASSICS durante uma partida no Gaming Mode para abrir as configurações rápidas.",
-    "Evita sondar serializeSize() sem pausa ou contexto GL ativo ao abrir o menu rápido e protege persistSaveRAM/save states em núcleos 3D e SwiftUI."
+    "Redesign completo do BRUMCOMPANION como segunda tela de console: pílula de status da ponte, hero cinematográfico com capa do jogo ativo e ações rápidas de sofá.",
+    "Caderno tático de anotações em abas (Onde parei, Objetivos, Dicas, Comandos) com indicador de preenchimento, faixa de BRUMMOMENTS e filtros PC/Classics no Trocar Jogo."
   ]
 }

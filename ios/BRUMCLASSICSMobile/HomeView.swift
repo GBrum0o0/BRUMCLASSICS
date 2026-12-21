@@ -245,14 +245,39 @@ struct CompanionCard: View {
     @EnvironmentObject private var store: AppStore
     let game: Game
     var body: some View {
-        BrumCard {
-            VStack(alignment: .leading, spacing: 13) {
-                HStack { BrumSectionLabel(text: "BRUMCOMPANION"); Spacer(); Text("SESSÃO ATIVA").font(.caption2.bold()).foregroundStyle(BrumTheme.primary) }
-                Text(game.title).font(.title3.bold()).foregroundStyle(BrumTheme.text)
-                let note = [game.notes.whereStopped, game.notes.objectives, game.notes.tips, game.notes.commands].first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                Text(note ?? "O jogo está aberto no computador. Acompanhe a sessão em tempo real.").font(.subheadline).foregroundStyle(BrumTheme.muted).lineLimit(3)
-                Text("CONTINUAR SESSÃO").font(.caption.bold()).foregroundStyle(BrumTheme.primary)
+        HStack(spacing: 14) {
+            GameCoverView(game: game, cornerRadius: 8)
+                .frame(width: 58, height: 82)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    BrumSectionLabel(text: "BRUMCOMPANION")
+                    Spacer()
+                    Text("● AO VIVO NO PC")
+                        .font(.caption2.bold())
+                        .foregroundStyle(BrumTheme.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(BrumTheme.primary.opacity(0.14), in: Capsule())
+                }
+                Text(game.title)
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(BrumTheme.text)
+                    .lineLimit(1)
+                let note = [game.notes.whereStopped, game.notes.objectives, game.notes.tips, game.notes.commands]
+                    .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                Text(note ?? "Sessão ativa no computador. Acompanhe FPS, anotações e capturas.")
+                    .font(.caption)
+                    .foregroundStyle(BrumTheme.muted)
+                    .lineLimit(2)
+                Text("ABRIR SEGUNDA TELA →")
+                    .font(.caption2.bold())
+                    .tracking(0.8)
+                    .foregroundStyle(BrumTheme.primary)
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(BrumTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(BrumTheme.primary.opacity(0.35), lineWidth: 1))
     }
 }

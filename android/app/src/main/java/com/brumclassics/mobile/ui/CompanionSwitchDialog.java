@@ -2,16 +2,22 @@ package com.brumclassics.mobile.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -29,8 +35,16 @@ import java.util.Locale;
 public final class CompanionSwitchDialog {
     private static final long POLL_DELAY_MS = 1000L;
     private static final long OBSERVE_FOR_MS = 160_000L;
+    private static final int BG = Color.rgb(9, 10, 12);
+    private static final int SURFACE = Color.rgb(17, 19, 23);
+    private static final int RAISED = Color.rgb(23, 26, 31);
+    private static final int LINE = Color.argb(28, 255, 255, 255);
+    private static final int ACCENT = Color.rgb(157, 255, 59);
+    private static final int TEXT = Color.rgb(245, 246, 248);
+    private static final int MUTED = Color.rgb(117, 123, 134);
 
     private enum Action { PREPARE, START, CANCEL, STATUS }
+    private enum Scope { ALL, PC, CLASSICS }
 
     private final Activity host;
     private final BridgeClient bridge;
@@ -111,27 +125,125 @@ public final class CompanionSwitchDialog {
 
         LinearLayout content = new LinearLayout(host);
         content.setOrientation(LinearLayout.VERTICAL);
-        int inset = Math.round(16 * host.getResources().getDisplayMetrics().density);
-        content.setPadding(inset, 0, inset, 0);
+        content.setBackgroundColor(BG);
+        int inset = dp(14);
+        content.setPadding(inset, dp(10), inset, dp(8));
+
         EditText search = new EditText(host);
         search.setSingleLine(true);
-        search.setHint("Buscar jogo");
-        content.addView(search, new LinearLayout.LayoutParams(-1, -2));
+        search.setHint("Buscar jogo instalado no PC...");
+        search.setHintTextColor(MUTED);
+        search.setTextColor(TEXT);
+        search.setTextSize(13);
+        search.setPadding(dp(12), dp(10), dp(12), dp(10));
+        search.setBackground(box(SURFACE, 10, LINE));
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, -2);
+        searchLp.setMargins(0, 0, 0, dp(10));
+        content.addView(search, searchLp);
+
+        final Scope[] activeScope = {Scope.ALL};
+        HorizontalScrollView chipScroll = new HorizontalScrollView(host);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = new LinearLayout(host);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chipScroll.addView(chips);
+        Button[] scopeButtons = new Button[3];
+        Scope[] scopeOrder = {Scope.ALL, Scope.PC, Scope.CLASSICS};
+        String[] scopeLabels = {"TODOS", "JOGOS DE PC", "CLASSICS"};
 
         ListView list = new ListView(host);
+        list.setDividerHeight(dp(6));
+        list.setDivider(null);
+        list.setBackgroundColor(BG);
         int height = host.getResources().getDisplayMetrics().heightPixels;
-        content.addView(list, new LinearLayout.LayoutParams(-1, height / 2));
+        content.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
+        ((LinearLayout.LayoutParams) chipScroll.getLayoutParams()).setMargins(0, 0, 0, dp(10));
+        content.addView(list, new LinearLayout.LayoutParams(-1, Math.max(dp(240), height * 45 / 100)));
         TextView empty = new TextView(host);
         empty.setText("Nenhum jogo encontrado.");
+        empty.setTextColor(MUTED);
+        empty.setPadding(dp(8), dp(16), dp(8), dp(16));
         content.addView(empty);
         list.setEmptyView(empty);
-        ArrayAdapter<GameChoice> rows = new ArrayAdapter<>(host, android.R.layout.simple_list_item_1);
+
+        ArrayAdapter<GameChoice> rows = new ArrayAdapter<GameChoice>(host, 0) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                GameChoice item = getItem(position);
+                LinearLayout row = convertView instanceof LinearLayout
+                        ? (LinearLayout) convertView
+                        : new LinearLayout(host);
+                row.removeAllViews();
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                row.setBackground(box(SURFACE, 10, LINE));
+                if (item == null) return row;
+
+                LinearLayout info = new LinearLayout(host);
+                info.setOrientation(LinearLayout.VERTICAL);
+                TextView title = new TextView(host);
+                title.setText(item.game.title);
+                title.setTextColor(TEXT);
+                title.setTextSize(13);
+                title.setTypeface(Typeface.create("sans", Typeface.BOLD));
+                title.setMaxLines(1);
+                info.addView(title);
+
+                boolean isClassic = "classic".equals(item.game.category);
+                TextView sub = new TextView(host);
+                sub.setText((isClassic ? "CLASSICS" : "PC") + " · " + item.game.platform.toUpperCase(Locale.ROOT));
+                sub.setTextColor(isClassic ? ACCENT : MUTED);
+                sub.setTextSize(10);
+                info.addView(sub);
+                row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                TextView playPill = new TextView(host);
+                playPill.setText("▶");
+                playPill.setTextColor(ACCENT);
+                playPill.setTextSize(11);
+                playPill.setPadding(dp(10), dp(6), dp(10), dp(6));
+                playPill.setBackground(box(RAISED, 14, Color.TRANSPARENT));
+                row.addView(playPill);
+                return row;
+            }
+        };
         list.setAdapter(rows);
-        updateChoices(rows, choices, "");
+
+        Runnable applyFilter = () -> updateChoices(rows, choices, search.getText().toString(), activeScope[0]);
+        Runnable refreshChips = () -> {
+            for (int i = 0; i < scopeButtons.length; i++) {
+                boolean selected = (activeScope[0] == scopeOrder[i]);
+                Button cb = scopeButtons[i];
+                cb.setTextColor(selected ? BG : TEXT);
+                cb.setBackground(box(selected ? ACCENT : SURFACE, 16, selected ? ACCENT : LINE));
+            }
+        };
+        for (int i = 0; i < scopeOrder.length; i++) {
+            final int idx = i;
+            Button chip = new Button(host);
+            chip.setText(scopeLabels[i]);
+            chip.setTextSize(10);
+            chip.setAllCaps(true);
+            chip.setTypeface(Typeface.create("sans", Typeface.BOLD));
+            chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+            chip.setMinHeight(0); chip.setMinimumHeight(0);
+            chip.setOnClickListener(v -> {
+                activeScope[0] = scopeOrder[idx];
+                refreshChips.run();
+                applyFilter.run();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMargins(0, 0, dp(8), 0);
+            chips.addView(chip, lp);
+            scopeButtons[i] = chip;
+        }
+        refreshChips.run();
+        applyFilter.run();
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
-                updateChoices(rows, choices, value.toString());
+                applyFilter.run();
             }
             @Override public void afterTextChanged(Editable value) {}
         });
@@ -152,16 +264,31 @@ public final class CompanionSwitchDialog {
         });
     }
 
-    private static void updateChoices(ArrayAdapter<GameChoice> rows, List<Game> games, String query) {
+    private static void updateChoices(ArrayAdapter<GameChoice> rows, List<Game> games, String query, Scope scope) {
         String filter = query.trim().toLowerCase(Locale.ROOT);
         List<GameChoice> visible = new ArrayList<>();
         for (Game game : games) {
+            boolean isClassic = "classic".equals(game.category);
+            if (scope == Scope.PC && isClassic) continue;
+            if (scope == Scope.CLASSICS && !isClassic) continue;
             if (game.title.toLowerCase(Locale.ROOT).contains(filter)) visible.add(new GameChoice(game));
         }
         rows.setNotifyOnChange(false);
         rows.clear();
         rows.addAll(visible);
         rows.notifyDataSetChanged();
+    }
+
+    private GradientDrawable box(int fill, int radiusDp, int strokeColor) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(radiusDp));
+        d.setStroke(dp(1), strokeColor);
+        return d;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * host.getResources().getDisplayMetrics().density);
     }
 
     private static final class GameChoice {
