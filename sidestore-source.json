@@ -21,12 +21,22 @@
       "tintColor": "#10B981",
       "category": "games",
       "screenshotURLs": [],
-      "version": "0.48.1",
-      "versionDate": "2026-12-20T22:07:27Z",
-      "versionDescription": "# BRUMCLASSICS+ iOS 0.48.1 — build 82\n\n- Corrige o fechamento inesperado do jogo ao tocar na logo do BRUM CLASSICS durante uma partida no Gaming Mode para abrir as configurações rápidas.\n- Evita sondar serializeSize() sem pausa ou contexto GL ativo ao abrir o menu rápido, corrige apresentação hospedada pelo .fullScreenCover do SwiftUI e blinda save states / persistSaveRAM.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50684470697. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
-      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.1/BRUMCLASSICS-MOVEL-IOS-0.48.1.ipa",
-      "size": 69667860,
+      "version": "0.48.2",
+      "versionDate": "2026-12-21T10:21:17Z",
+      "versionDescription": "# BRUMCLASSICS+ iOS 0.48.2 — build 83\n\n- Redesign completo do BRUMCOMPANION como segunda tela de console: pílula de status da ponte, hero cinematográfico com capa e progresso de conquistas, ações rápidas de sofá e telemetria compacta.\n- Caderno tático de anotações em abas (Onde parei, Objetivos, Dicas, Comandos) com indicador de preenchimento, chips de prévia, faixa de BRUMMOMENTS e filtros PC/Classics no Trocar Jogo.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50775934088. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
+      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.2/BRUMCLASSICS-MOVEL-IOS-0.48.2.ipa",
+      "size": 69820177,
       "versions": [
+        {
+          "version": "0.48.2",
+          "buildVersion": "83",
+          "date": "2026-12-21T10:21:17Z",
+          "localizedDescription": "# BRUMCLASSICS+ iOS 0.48.2 — build 83\n\n- Redesign completo do BRUMCOMPANION como segunda tela de console: pílula de status da ponte, hero cinematográfico com capa e progresso de conquistas, ações rápidas de sofá e telemetria compacta.\n- Caderno tático de anotações em abas (Onde parei, Objetivos, Dicas, Comandos) com indicador de preenchimento, chips de prévia, faixa de BRUMMOMENTS e filtros PC/Classics no Trocar Jogo.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50775934088. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
+          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.2/BRUMCLASSICS-MOVEL-IOS-0.48.2.ipa",
+          "size": 69820177,
+          "sha256": "724356ccaea0316a3937fee1f25aa253446584cd1a793e6b178e89c07834dff3",
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.48.1",
           "buildVersion": "82",
