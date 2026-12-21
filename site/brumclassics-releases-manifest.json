@@ -2,7 +2,7 @@
   "schema": 1,
   "product": "brumclassics",
   "repository": "GBrum0o0/BRUMCLASSICS",
-  "generatedAt": "2026-12-21T12:47:56.726Z",
+  "generatedAt": "2026-12-21T15:56:42.202Z",
   "channels": {
     "desktopPortable": {
       "product": "brumclassics-desktop",
@@ -158,28 +158,33 @@
       "channel": "official",
       "platform": "android",
       "applicationId": "com.brumclassics.mobile",
-      "tag": "android-v0.45.0",
-      "version": "0.45.0",
-      "releaseId": 463239786,
-      "publishedAt": "2026-11-30T10:54:44Z",
-      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/android-v0.45.0",
-      "targetCommitish": "8d07353f8c0f30fdb425a2c6c27e6c2c6ff47684",
+      "tag": "android-v0.46.0",
+      "version": "0.46.0",
+      "releaseId": 491462520,
+      "publishedAt": "2026-12-21T15:55:49Z",
+      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/android-v0.46.0",
+      "targetCommitish": "6641574f7bc2f7a6083c89f696e52bbb7a9bf943",
       "checksumAsset": {
-        "id": 812294537,
+        "id": 916632367,
         "name": "SHA256SUMS.txt",
         "size": 97,
-        "sha256": "fed72e873691454cf5e3dd39a46e779ae21e889564d766a3ecb1d9e52d41bcd4",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.45.0/SHA256SUMS.txt",
+        "sha256": "c51f371e66800931f45ff81758fdb311043a7fd4c941a035ef8de02ba7714376",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.46.0/SHA256SUMS.txt",
         "verified": true
       },
-      "signing": null,
+      "signing": {
+        "certificateSha256": "5c29755134da98b270d6f631cc7136373c9c8d088b5bc85fd356654b9f394813",
+        "algorithm": "SHA-256",
+        "keyType": "RSA-4096",
+        "continuityVerified": false
+      },
       "artifact": {
-        "id": 812294352,
-        "name": "BRUMCLASSICS-MOVEL-0.45.0.apk",
-        "size": 27665784,
-        "sha256": "9da6d76f94ee6f70eb690c0767020465513841f20c1ca1c6053a668e80550606",
-        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/812294352",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.45.0/BRUMCLASSICS-MOVEL-0.45.0.apk"
+        "id": 916631252,
+        "name": "BRUMCLASSICS-MOVEL-0.46.0.apk",
+        "size": 81107581,
+        "sha256": "c139567e8f51a5f39314d98c101b9f48e7ae1d0fcafd4d99f3e20ddd9587519c",
+        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/916631252",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.46.0/BRUMCLASSICS-MOVEL-0.46.0.apk"
       }
     },
     "ios": {
