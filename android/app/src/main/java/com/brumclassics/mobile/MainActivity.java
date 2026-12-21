@@ -79,6 +79,8 @@ import com.brumclassics.mobile.classics.ClassicsRules;
 import com.brumclassics.mobile.classics.CoreRegistry;
 import com.brumclassics.mobile.classics.LocalClassic;
 import com.brumclassics.mobile.classics.LocalArtworkClient;
+import com.brumclassics.mobile.assistant.TuchoAssistant;
+import com.brumclassics.mobile.assistant.TuchoState;
 import com.brumclassics.mobile.classics.RetroAchievementsClient;
 import com.brumclassics.mobile.emulation.BrumAchievementOverlay;
 import com.brumclassics.mobile.emulation.BrumCoreBridge;
@@ -178,6 +180,8 @@ public final class MainActivity extends Activity {
     private RetroAchievementsClient retroAchievements;
     private LocalArtworkClient localArtwork;
     private BrumAchievementOverlay achievementOverlay;
+    private TuchoAssistant tuchoAssistant;
+    private boolean tuchoWasConnected;
     private NativeAutoSaveQueue nativeAutoSaveQueue;
     private MurbTokenStore murbTokenStore;
     private com.brumclassics.mobile.extensions.PokedexUniversalStore pokedexStore;
@@ -225,6 +229,9 @@ public final class MainActivity extends Activity {
     private String syncDetail = "Dados locais";
     private BridgeClient bridgeClient;
     private MobileUpdateManager updateManager;
+    private final Runnable startupUpdateCheck = () -> {
+        if (!isFinishing() && !isDestroyed()) updateManager.check(false);
+    };
     private MobileUpdateManager.UpdateInfo mobileUpdate;
     private String mobileUpdateState = "idle";
     private String mobileUpdateDetail = "Verifique se existe uma versão móvel mais recente.";
@@ -268,6 +275,7 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configurationLayout = new ConfigurationLayout(this);
+        tuchoAssistant = new TuchoAssistant(this, this::animationsEnabled);
         Window window = getWindow();
         window.setStatusBarColor(BG);
         window.setNavigationBarColor(BG);
@@ -283,7 +291,14 @@ public final class MainActivity extends Activity {
         pokedexStore = new com.brumclassics.mobile.extensions.PokedexUniversalStore(this, "primary");
         bridgeClient = new BridgeClient(this, new BridgeClient.Listener() {
             @Override public void onStatus(String state, String detail) {
+                if (isFinishing() || isDestroyed()) return;
                 syncState = state; syncDetail = detail;
+                if ("syncing".equals(state)) tuchoAssistant.react(TuchoState.Event.SYNC_STARTED);
+                if ("connected".equals(state)) tuchoWasConnected = true;
+                if ("offline".equals(state) && tuchoWasConnected) {
+                    tuchoWasConnected = false;
+                    tuchoAssistant.react(TuchoState.Event.DISCONNECTED);
+                }
                 updateConnectionDots();
                 if ("offline".equals(state) || "connecting".equals(state)
                         || SnapshotResilienceRules.PROFILE_LOCKED_STATUS.equals(state)) {
@@ -297,6 +312,7 @@ public final class MainActivity extends Activity {
                     if (pokedexStore != null) modelExecutor.execute(() -> pokedexStore.flushPendingCaptures());
                     bridgeClient.fetchActiveRemoteGamepad(new BridgeClient.BCardCallback() {
                         @Override public void onResult(org.json.JSONObject result) {
+                            if (isFinishing() || isDestroyed()) return;
                             activeRemoteGamepadSession = (result != null && result.optBoolean("active", false)) ? result : null;
                             if ("gaming".equals(currentScreen)) showGamingMode();
                         }
@@ -308,6 +324,7 @@ public final class MainActivity extends Activity {
                 if ("settings".equals(currentScreen)) showSettings();
             }
             @Override public void onSnapshot(String rawJson) {
+                if (isFinishing() || isDestroyed()) return;
                 modelExecutor.execute(() -> {
                     try {
                         org.json.JSONObject snapshot = new org.json.JSONObject(rawJson);
@@ -320,6 +337,7 @@ public final class MainActivity extends Activity {
                         repository.replaceFromSnapshot(rawJson);
                         List<Game> nextGames = repository.all();
                         handler.post(() -> {
+                            if (isFinishing() || isDestroyed()) return;
                             lifeHub = nextLifeHub;
                             sessionStatus = nextSessionStatus;
                             companion = nextCompanion;
@@ -328,6 +346,7 @@ public final class MainActivity extends Activity {
                             performanceLive.accept(performance.optBoolean("active"), performance.optString("gameId", ""), SystemClock.elapsedRealtime());
                             experience = nextExperience;
                             games = nextGames;
+                            tuchoAssistant.react(TuchoState.Event.SYNCED);
                             refreshCurrentScreen();
                             bridgeClient.prefetchArtwork(games);
                             updateManager.check(false);
@@ -339,8 +358,10 @@ public final class MainActivity extends Activity {
                 });
             }
             @Override public void onEvent(String type, org.json.JSONObject payload) {
+                if (isFinishing() || isDestroyed()) return;
                 if ("achievement_unlocked".equals(type)) {
                     BrumAchievementOverlay.Payload popup = BrumAchievementOverlay.Payload.fromBridgeEvent(payload);
+                    if (popup != null) tuchoAssistant.react(TuchoState.Event.ACHIEVEMENT);
                     if (com.brumclassics.mobile.murb.MurbRemoteGamepadActivity.activeOnForeground) {
                         Intent relay = new Intent(com.brumclassics.mobile.murb.MurbRemoteGamepadActivity.ACTION_ACHIEVEMENT_UNLOCKED);
                         relay.setPackage(getPackageName());
@@ -371,6 +392,7 @@ public final class MainActivity extends Activity {
                         } catch (Exception ignored) {}
                     }
                     if (!newPokedexDiscovery) return;
+                    tuchoAssistant.react(TuchoState.Event.DISCOVERY);
                     BrumAchievementOverlay.Payload popup = BrumAchievementOverlay.Payload.fromPokedexBridgeEvent(payload);
                     if (com.brumclassics.mobile.murb.MurbRemoteGamepadActivity.activeOnForeground) {
                         Intent relay = new Intent(com.brumclassics.mobile.murb.MurbRemoteGamepadActivity.ACTION_ACHIEVEMENT_UNLOCKED);
@@ -395,11 +417,21 @@ public final class MainActivity extends Activity {
                     if (companionTrackpadDialog != null) companionTrackpadDialog.onRemoteInputStateChanged(enabled);
                     if ("companion".equals(currentScreen)) showCompanion();
                 } else if ("install_changed".equals(type)) {
-                    org.json.JSONObject update = payload.optJSONObject("update");
+                    org.json.JSONObject update = payload == null ? null : payload.optJSONObject("update");
+                    if (update != null) {
+                        switch (update.optString("state")) {
+                            case "downloading": tuchoAssistant.react(TuchoState.Event.DOWNLOADING); break;
+                            case "installed": tuchoAssistant.react(TuchoState.Event.INSTALLED); break;
+                            case "failed":
+                            case "installation_error": tuchoAssistant.react(TuchoState.Event.PROBLEM); break;
+                            default: break;
+                        }
+                    }
                     syncDetail = update == null ? "Download atualizado" : "Download · " + Math.round(update.optDouble("percent", 0)) + "% · " + update.optString("state", "em andamento");
                     if ("companion".equals(currentScreen)) showCompanion();
                 } else if ("session_completed".equals(type)) {
-                    org.json.JSONObject session = payload.optJSONObject("session");
+                    org.json.JSONObject session = payload == null ? null : payload.optJSONObject("session");
+                    if (session != null) tuchoAssistant.react(TuchoState.Event.SESSION_FINISHED);
                     syncDetail = session == null ? "Sessão concluída" : "Sessão concluída · " + session.optString("gameTitle", "jogo");
                     if ("companion".equals(currentScreen)) showCompanion();
                 } else if ("companion_changed".equals(type)) {
@@ -417,6 +449,8 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void onError(String safeMessage) {
+                if (isFinishing() || isDestroyed()) return;
+                tuchoAssistant.react(TuchoState.Event.PROBLEM);
                 Toast.makeText(MainActivity.this, safeMessage, Toast.LENGTH_LONG).show();
             }
         });
@@ -433,6 +467,7 @@ public final class MainActivity extends Activity {
                     mobileUpdateDetail = "Versão " + update.version + " disponível pelo " + ("github".equals(update.source) ? "GitHub" : "launcher local") + ".";
                     String announced = getSharedPreferences("brum_mobile_updates", MODE_PRIVATE).getString("announced_version", "");
                     if (!update.version.equals(announced)) {
+                        tuchoAssistant.react(TuchoState.Event.UPDATED);
                         getSharedPreferences("brum_mobile_updates", MODE_PRIVATE).edit().putString("announced_version", update.version).apply();
                         Toast.makeText(MainActivity.this, "BRUMCLASSICS+ " + update.version + " disponível em Perfil.", Toast.LENGTH_LONG).show();
                     }
@@ -468,13 +503,15 @@ public final class MainActivity extends Activity {
                 if (!cached.isEmpty()) repository.replaceFromSnapshot(cached);
                 List<Game> loadedGames = repository.all();
                 handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     games = loadedGames;
                     List<Game> startupArtwork = startupArtworkGames();
                     bridgeClient.warmArtwork(startupArtwork, 4, () -> {
+                        if (isFinishing() || isDestroyed()) return;
                         showHome();
                         if (bridgeClient.isConfigured()) { bridgeClient.fetchSnapshot(); bridgeClient.startRealtime(); }
                         handlePairingIntent(getIntent());
-                        handler.postDelayed(() -> updateManager.check(false), 1200);
+                        handler.postDelayed(startupUpdateCheck, 1200);
                     });
                 });
             } catch (Exception error) {
@@ -507,6 +544,7 @@ public final class MainActivity extends Activity {
                         ClassicsRepository.SessionResult result = classicsRepository.finishIntegratedSession(gameId, elapsed);
                         LocalClassic game = result != null ? classicsRepository.find(result.gameId) : classicsRepository.find(gameId);
                         if (result != null) handler.post(() -> {
+                            tuchoAssistant.react(TuchoState.Event.SESSION_FINISHED);
                             Toast.makeText(this, "Sessão concluída · " + Math.max(0, result.addedSeconds / 60) + " min", Toast.LENGTH_LONG).show();
                             if (game != null) syncClassic(game, false);
                             refreshCurrentScreen();
@@ -632,6 +670,7 @@ public final class MainActivity extends Activity {
         if (companionSwitchDialog != null) companionSwitchDialog.close();
         if (companionTrackpadDialog != null) companionTrackpadDialog.close();
         bridgeClient.close();
+        handler.removeCallbacks(startupUpdateCheck);
         updateManager.close();
         retroAchievements.close();
         localArtwork.close();
@@ -654,6 +693,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (companionSwitchDialog != null) companionSwitchDialog.resume();
+        tuchoAssistant.setForeground(true);
         pspAutoForeground = true;
         handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 1000);
         handler.removeCallbacks(nativeAutoRetry); handler.postDelayed(nativeAutoRetry, 1000);
@@ -673,6 +713,7 @@ public final class MainActivity extends Activity {
             try {
                 ClassicsRepository.SessionResult result = classicsRepository.finishReturnedSession();
                 if (result != null) handler.post(() -> {
+                    tuchoAssistant.react(TuchoState.Event.SESSION_FINISHED);
                     launchingClassic = false;
                     LocalClassic game = classicsRepository.find(result.gameId);
                     if (game != null) {
@@ -689,6 +730,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         if (companionSwitchDialog != null) companionSwitchDialog.pause();
         if (companionTrackpadDialog != null) companionTrackpadDialog.pause();
+        tuchoAssistant.setForeground(false);
         pspAutoForeground = false;
         handler.removeCallbacks(pspAutoRetry);
         handler.removeCallbacks(nativeAutoRetry);
@@ -873,6 +915,7 @@ public final class MainActivity extends Activity {
         performancePanel = null;
         ScrollView scroll = scroll(); LinearLayout page = page(); scroll.addView(page);
         page.addView(brandHeader("BRUMCOMPANION"));
+        if (!companion.optBoolean("active", false)) addTuchoEntry(page);
         page.addView(text("Sua segunda tela.", 28, TEXT, true), margins(-1, 24, -1, 6));
         page.addView(text("Painel de sessão, anotações e capturas em tempo real.", 11, MUTED, false));
         if (!bridgeClient.isConfigured()) {
@@ -1573,11 +1616,29 @@ public final class MainActivity extends Activity {
         setScreen("error", error);
     }
 
+    private void addTuchoEntry(LinearLayout page) {
+        View entry = tuchoAssistant.launcherEntry(this::showTuchoActions);
+        if (entry != null) page.addView(entry, margins(-2, 12, -1, 0));
+    }
+
+    private void showTuchoActions() {
+        String connectionStatus = "connected".equals(syncState)
+                ? "Conectado ao computador."
+                : "Confira a conexão e o estado da biblioteca no perfil.";
+        tuchoAssistant.showActions(connectionStatus, () -> showLibrary(true),
+                this::openGamingMode, this::showProfile, this::showTuchoPreferences);
+    }
+
+    private void showTuchoPreferences() {
+        tuchoAssistant.showPreferences(this::refreshCurrentScreen, this::showTuchoActions);
+    }
+
     private void showHome() {
         ScrollView scroll = scroll();
         LinearLayout page = page();
         scroll.addView(page);
         page.addView(brandHeader(bridgeClient.isConfigured() && "connected".equals(syncState) ? "CONECTADO" : "VISÃO GERAL"));
+        addTuchoEntry(page);
 
         TextView greeting = text(MobileUiRules.greetingForHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)), 12, ACCENT, true);
         greeting.setLetterSpacing(.12f);
@@ -1951,6 +2012,7 @@ public final class MainActivity extends Activity {
                     }), margins(-1, 0, -1, 0, 38));
                 } else {
                     row.addView(gamingAction("Baixar para jogar offline", true, v -> {
+                        tuchoAssistant.react(TuchoState.Event.DOWNLOADING);
                         statusText.setText("Baixando " + item.title + "…");
                         driveDownloadExecutor.execute(() -> {
                             try {
@@ -1961,12 +2023,14 @@ public final class MainActivity extends Activity {
                                 List<LocalClassic> nextVerified = classicsRepository.accessibleForGaming();
                                 handler.post(() -> {
                                     verifiedGamingClassics = nextVerified;
+                                    tuchoAssistant.react(TuchoState.Event.DOWNLOAD_COMPLETE);
                                     statusText.setText(item.title + " pronto para jogar offline!");
                                     Toast.makeText(this, item.title + " baixado com sucesso.", Toast.LENGTH_SHORT).show();
                                     rebuildListHolder[0].run();
                                 });
                             } catch (Exception err) {
                                 handler.post(() -> {
+                                    tuchoAssistant.react(TuchoState.Event.PROBLEM);
                                     statusText.setText("Falha no download: " + err.getMessage());
                                     rebuildListHolder[0].run();
                                 });
@@ -4124,6 +4188,7 @@ public final class MainActivity extends Activity {
                                             Runnable onErrorUi) {
         if (item == null) return;
         activeDriveDownloadIds.add(item.id);
+        tuchoAssistant.react(TuchoState.Event.DOWNLOADING);
         driveDownloadPercentById.put(item.id, 0);
         if (liveLabel != null) {
             liveLabel.setText("BAIXANDO DO GOOGLE DRIVE…");
@@ -4149,6 +4214,7 @@ public final class MainActivity extends Activity {
                     verifiedGamingClassics = nextVerified;
                     activeDriveDownloadIds.remove(item.id);
                     driveDownloadPercentById.remove(item.id);
+                    tuchoAssistant.react(TuchoState.Event.DOWNLOAD_COMPLETE);
                     Toast.makeText(this, item.title + " pronto para jogar offline!", Toast.LENGTH_SHORT).show();
                     if (onCompletedUi != null) onCompletedUi.run();
                 });
@@ -4156,6 +4222,7 @@ public final class MainActivity extends Activity {
                 handler.post(() -> {
                     activeDriveDownloadIds.remove(item.id);
                     driveDownloadPercentById.remove(item.id);
+                    tuchoAssistant.react(TuchoState.Event.PROBLEM);
                     String msg = err.getMessage() == null ? "Falha no download" : err.getMessage();
                     if (liveLabel != null) {
                         liveLabel.setText(msg);
@@ -5420,6 +5487,9 @@ public final class MainActivity extends Activity {
         bridgeClient.syncPendingNativeSaves(nativeAutoSaveQueue, new BridgeClient.NativeSaveQueueCallback() {
             @Override public void onComplete(int syncedCount, int conflictCount, int failedCount) {
                 nativeAutoRetryQueued.set(false);
+                if (conflictCount > 0) tuchoAssistant.react(TuchoState.Event.SAVE_CONFLICT);
+                else if (failedCount > 0) tuchoAssistant.react(TuchoState.Event.PROBLEM);
+                else if (syncedCount > 0) tuchoAssistant.react(TuchoState.Event.SAVE_SYNCED);
                 if (announce) {
                     if (syncedCount == 0 && conflictCount == 0 && failedCount == 0) {
                         Toast.makeText(MainActivity.this, "Nenhum save nativo pendente na fila.", Toast.LENGTH_SHORT).show();
@@ -5998,6 +6068,7 @@ public final class MainActivity extends Activity {
                     catch (Exception error) {
                         integratedLaunchPending = false;
                         activeIntegratedCanonicalId = "";
+                        tuchoAssistant.react(TuchoState.Event.PROBLEM);
                         Toast.makeText(this, "Não foi possível abrir o jogo: " + error.getMessage(), Toast.LENGTH_LONG).show();
                     }
                 });
@@ -6141,7 +6212,12 @@ public final class MainActivity extends Activity {
             intent.putExtra("ROM", rom.toString()); intent.putExtra("LIBRETRO", "/data/user/0/" + packageName + "/cores/" + core + "_libretro_android.so");
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_CLEAR_TOP); intent.setClipData(ClipData.newRawUri("ROM", rom));
             launchingClassic = true; startActivity(intent);
-        } catch (Exception error) { launchingClassic = false; classicsRepository.cancelSession(); Toast.makeText(this, "Não foi possível abrir no RetroArch: " + error.getMessage(), Toast.LENGTH_LONG).show(); }
+        } catch (Exception error) {
+            launchingClassic = false;
+            classicsRepository.cancelSession();
+            tuchoAssistant.react(TuchoState.Event.PROBLEM);
+            Toast.makeText(this, "Não foi possível abrir no RetroArch: " + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private List<String> installedRetroArchPackages() {
@@ -6469,7 +6545,9 @@ public final class MainActivity extends Activity {
         return bridgeClient.favorite(game) || repository.isFavorite(game.id);
     }
 
-    private void showLibrary() {
+    private void showLibrary() { showLibrary(false); }
+
+    private void showLibrary(boolean focusSearch) {
         LinearLayout root = column();
         root.setBackgroundColor(BG);
         LinearLayout header = page();
@@ -6531,6 +6609,14 @@ public final class MainActivity extends Activity {
         });
         render.run();
         setScreen("library", root);
+        if (focusSearch) {
+            search.requestFocus();
+            search.post(() -> {
+                if (!search.isShown() || !search.hasFocus()) return;
+                getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
     }
 
     private void renderLibraryResults(FrameLayout host) {
@@ -7429,6 +7515,9 @@ public final class MainActivity extends Activity {
 
         // 3. Controles e Interface
         page.addView(sectionHeading("3 · CONTROLES E INTERFACE", "", null), margins(-1, 24, -1, 10));
+        page.addView(gamingAction("Assistente Tucho", false, v -> showTuchoPreferences()),
+                margins(-1, 0, -1, 6, 44));
+        page.addView(text(tuchoAssistant.modeLabel(), 10, MUTED, false), margins(-1, 0, -1, 10));
         page.addView(gamingAction("Controles conectados e Gamepad para PC (LAN)", false, v -> showGamingControllers()),
                 margins(-1, 0, -1, 10, 44));
         Switch haptics = new Switch(this);

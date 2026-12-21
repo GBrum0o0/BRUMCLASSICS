@@ -38,6 +38,7 @@ struct HomeView: View {
                     Text(greeting).font(.system(size: 20, weight: .bold)).foregroundStyle(BrumTheme.primary)
                     Text("Sua biblioteca,\nem qualquer lugar.").font(.system(size: 40, weight: .black)).foregroundStyle(BrumTheme.text)
                 }
+                TuchoHomeAccess(selection: $selection)
                 if BrumMobileFeatureFlags.showNotificationCenter {
                     NavigationLink { NotificationsView() } label: {
                         SettingsRow(icon: "bell.fill", title: "NOTIFICAÇÕES", detail: notificationDetail)

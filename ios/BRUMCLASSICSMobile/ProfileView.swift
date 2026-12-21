@@ -359,6 +359,8 @@ struct MobileSettingsView: View {
                 }
             }
 
+            TuchoPreferencesSection()
+
             Section("Vídeo e Resolução") {
                 NavigationLink("Resolução e Filtros") { GraphicsResolutionSettingsView() }
                 Toggle("Preencher tela por padrão ao iniciar jogo", isOn: $defaultFillDisplay)

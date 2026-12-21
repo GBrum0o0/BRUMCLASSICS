@@ -44,7 +44,7 @@ static const void *BrumHardwareFrameBuffer = (const void *)(intptr_t)-1;
 static NSString *BrumMobileUserAgent(void) {
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     if (![version isKindOfClass:NSString.class] || !version.length) {
-        version = @"0.48.2";
+        version = @"0.49.0";
     }
     return [NSString stringWithFormat:@"BRUMCLASSICSMobile/%@", version];
 }
@@ -2004,6 +2004,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         _brumMenuButton.tintColor = UIColor.whiteColor;
     }
     _brumMenuButton.accessibilityLabel = @"Menu rápido BRUMCLASSICS+";
+    _brumMenuButton.accessibilityIdentifier = @"brum-core-quick-menu";
     _brumMenuButton.accessibilityHint = @"Abre controles, ajustes, slots, dimensão de tela, gráficos, avanço rápido e saída.";
     [_brumMenuButton addTarget:self action:@selector(showBrumQuickMenu) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_brumMenuButton];
@@ -3061,7 +3062,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     // without a bound GL context; validate exports here and probe only if the
     // user actually opens the save state submenu while paused.
     const BOOL hasStateExports = _core.serializeSize != nullptr && _core.serialize != nullptr && _core.unserialize != nullptr;
-    slotsAction.enabled = _gameLoaded && hasStateExports && (!_hasCachedSerializeSize || (_cachedSerializeSize > 0 && _cachedSerializeSize <= 64 * 1024 * 1024));
+    slotsAction.enabled = _gameLoaded && _sessionFrames > 0 && hasStateExports && (!_hasCachedSerializeSize || (_cachedSerializeSize > 0 && _cachedSerializeSize <= 64 * 1024 * 1024));
     [menu addAction:slotsAction];
 
     if (_screenManager.screens.size() > 1) {
@@ -3515,7 +3516,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 
     NSString *userAgent = BrumMobileUserAgent();
     brum::RetroAchievementsCallbacks cb;
-    cb.userAgent = userAgent.UTF8String ?: "BRUMCLASSICSMobile/0.48.2";
+    cb.userAgent = userAgent.UTF8String ?: "BRUMCLASSICSMobile/0.49.0";
     cb.httpPost = [userAgent](const std::string &urlStr,
                               const std::string &postData,
                               const std::string &contentType,

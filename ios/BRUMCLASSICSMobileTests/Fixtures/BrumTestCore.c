@@ -89,6 +89,11 @@ void *retro_get_memory_data(unsigned id) { (void)id; return NULL; }
 size_t retro_get_memory_size(unsigned id) { (void)id; return 0; }
 size_t retro_serialize_size(void) {
     serialize_size_calls++;
+    if (mode == 'Q') {
+        brum_retro_log_callback log = {0};
+        if (environment(BRUM_RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log)) log.log(3, "probe: quick menu measured save state");
+        return 1024;
+    }
     if (mode == 'P') {
         if (frames_run == 0) __builtin_trap();
         return 1024;
