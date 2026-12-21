@@ -410,15 +410,37 @@ jobs:
       - name: Compile Android application
         working-directory: android
         shell: bash
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           GRADLE_LOG="$RUNNER_TEMP/gradle-build.log"
           GRADLE_ERRORS="$RUNNER_TEMP/gradle-errors.log"
+          KEYSTORE_FILE=""
+          cleanup_keystore() {
+            if [ -n "$KEYSTORE_FILE" ] && [ -f "$KEYSTORE_FILE" ]; then
+              rm -f "$KEYSTORE_FILE"
+            fi
+          }
+          trap cleanup_keystore EXIT
+          GRADLE_TASK=":app:assembleDebug"
+          if [ -n "${ANDROID_RELEASE_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_RELEASE_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_RELEASE_KEY_ALIAS:-}" ] && [ -n "${ANDROID_RELEASE_KEY_PASSWORD:-}" ]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/brum-release.jks"
+            printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            export BRUM_ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
+            export BRUM_ANDROID_KEYSTORE_PASSWORD="$ANDROID_RELEASE_KEYSTORE_PASSWORD"
+            export BRUM_ANDROID_KEY_ALIAS="$ANDROID_RELEASE_KEY_ALIAS"
+            export BRUM_ANDROID_KEY_PASSWORD="$ANDROID_RELEASE_KEY_PASSWORD"
+            GRADLE_TASK=":app:assembleRelease"
+          fi
           df -h "$PWD" "$RUNNER_TEMP"
           free -h
           set +e
           # The ZIP compressor needs heap for the arm64 native libraries.
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain \
+          ./gradlew "$GRADLE_TASK" --no-daemon --stacktrace --console=plain \
             '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8' 2>&1 | tee "$GRADLE_LOG"
           BUILD_PIPE_STATUS=("${PIPESTATUS[@]}")
           set -e
@@ -439,49 +461,56 @@ jobs:
             done < "$GRADLE_ERRORS"
             exit "$GRADLE_STATUS"
           fi
+          mkdir -p app/build/outputs/apk/ci-selected
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/ci-selected/brum-ci.apk
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/ci-selected/brum-ci.apk
+          fi
       - name: Verify integrated native core
         shell: bash
         run: |
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libbrumcore.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmgba_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libskyemu_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libgeolith_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libgearsystem_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libnestopia_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmednafen_pce_fast_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmednafen_wswan_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libbsnes_mercury_performance_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/play_libretro_android.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/ppsspp_libretro_android.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libazahar_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmupen64plus_next_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmednafen_psx_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmednafen_saturn_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libstella2014_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libblastem_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libflycast_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libmamearcade2016_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libdolphin_libretro.so' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/system/PPSSPP/ppge_atlas.zim' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/system/PPSSPP/flash0/font/jpn0.pgf' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/system/dolphin-emu/Sys/' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/PPSSPP-THIRD-PARTY.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/BlastEm-libchdr-LICENSE.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/BlastEm-LZMA-LICENSE.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/BlastEm-zlib-LICENSE.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/MAME2016-expat-LICENSE.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/MAME2016-FLAC-LICENSE.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/MAME2016-libuv-LICENSE.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/MAME2016-http-parser-LICENSE.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/Dolphin-COPYING.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/Dolphin-BSD-3-Clause.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/Dolphin-CC0-1.0.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/core-licenses/Dolphin-MIT.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/GPL-3.0.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/rcheevos-LICENSE.txt' >/dev/null
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep 'assets/PokeAPI-LICENSE.txt' >/dev/null
+          APK_CHECK="android/app/build/outputs/apk/ci-selected/brum-ci.apk"
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libbrumcore.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libmgba_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libskyemu_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libgeolith_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libgearsystem_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libnestopia_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libmednafen_pce_fast_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libmednafen_wswan_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libbsnes_mercury_performance_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/play_libretro_android.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/ppsspp_libretro_android.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libazahar_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libmupen64plus_next_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libmednafen_psx_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libmednafen_saturn_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libstella2014_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libblastem_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libflycast_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libmamearcade2016_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'lib/arm64-v8a/libdolphin_libretro.so' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/system/PPSSPP/ppge_atlas.zim' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/system/PPSSPP/flash0/font/jpn0.pgf' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/system/dolphin-emu/Sys/' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/PPSSPP-THIRD-PARTY.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/BlastEm-libchdr-LICENSE.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/BlastEm-LZMA-LICENSE.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/BlastEm-zlib-LICENSE.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/MAME2016-expat-LICENSE.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/MAME2016-FLAC-LICENSE.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/MAME2016-libuv-LICENSE.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/MAME2016-http-parser-LICENSE.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/Dolphin-COPYING.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/Dolphin-BSD-3-Clause.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/Dolphin-CC0-1.0.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/core-licenses/Dolphin-MIT.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/GPL-3.0.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/rcheevos-LICENSE.txt' >/dev/null
+          unzip -l "$APK_CHECK" | grep 'assets/PokeAPI-LICENSE.txt' >/dev/null
           for license in mGBA SkyEmu Geolith Play PPSSPP Azahar Gearsystem Nestopia Beetle-PCE-Fast Beetle-WonderSwan bsnes-mercury Mupen64Plus-Next Beetle-PSX Beetle-Saturn Stella2014 BlastEm Flycast MAME2016 Dolphin; do
-            unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep "assets/core-licenses/${license}-LICENSE.txt" >/dev/null
+            unzip -l "$APK_CHECK" | grep "assets/core-licenses/${license}-LICENSE.txt" >/dev/null
           done
       - name: Run contract tests
         shell: bash
@@ -520,6 +549,7 @@ jobs:
             android/app/src/main/java/com/brumclassics/mobile/extensions/KantoPokedexPresenter.java \
             android/app/src/main/java/com/brumclassics/mobile/extensions/PokedexSpeciesCatalogData.java \
             android/app/src/main/java/com/brumclassics/mobile/extensions/PokedexUniversalEngine.java \
+            android/app/src/main/java/com/brumclassics/mobile/assistant/TuchoState.java \
             android/app/src/test/java/com/brumclassics/mobile/GamingModeRulesTest.java \
             android/app/src/test/java/com/brumclassics/mobile/GamingModeCatalogTest.java \
             android/app/src/test/java/com/brumclassics/mobile/MobileUiRulesTest.java \
@@ -544,7 +574,8 @@ jobs:
             android/app/src/test/java/com/brumclassics/mobile/murb/MurbRemoteProtocolTest.java \
             android/app/src/test/java/com/brumclassics/mobile/murb/MurbTokenMigrationRulesTest.java \
             android/app/src/test/java/com/brumclassics/mobile/extensions/KantoPokedexPresenterTest.java \
-            android/app/src/test/java/com/brumclassics/mobile/extensions/PokedexUniversalEngineTest.java
+            android/app/src/test/java/com/brumclassics/mobile/extensions/PokedexUniversalEngineTest.java \
+            android/app/src/test/java/com/brumclassics/mobile/assistant/TuchoStateTest.java
           for test in \
             com.brumclassics.mobile.GamingModeRulesTest \
             com.brumclassics.mobile.GamingModeCatalogTest \
@@ -570,7 +601,8 @@ jobs:
             com.brumclassics.mobile.murb.MurbRemoteProtocolTest \
             com.brumclassics.mobile.murb.MurbTokenMigrationRulesTest \
             com.brumclassics.mobile.extensions.KantoPokedexPresenterTest \
-            com.brumclassics.mobile.extensions.PokedexUniversalEngineTest; do
+            com.brumclassics.mobile.extensions.PokedexUniversalEngineTest \
+            com.brumclassics.mobile.assistant.TuchoStateTest; do
             java -cp "$RUNNER_TEMP/brum-tests" "$test"
           done
           clang++ -std=c++17 -Wall -Wextra -Werror shared/brum-core/PokemonFireRedAdapter.cpp shared/brum-core/PokemonPlatinumAdapter.cpp shared/brum-core/pokedex_tests.cpp -o "$RUNNER_TEMP/brum-pokedex-tests"
@@ -597,7 +629,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BRUMCLASSICS-MOVEL-ANDROID-NATIVE
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/ci-selected/brum-ci.apk
           retention-days: 14
 
       - name: Publicar release Android
@@ -608,14 +640,14 @@ jobs:
           set -euo pipefail
           VERSION=$(grep -oE 'versionName[[:space:]]+"[^"]+"' android/app/build.gradle | head -n1 | sed -E 's/.*"([^"]+)"/\1/')
           TAG="android-v${VERSION}"
-          APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          APK_SRC="android/app/build/outputs/apk/ci-selected/brum-ci.apk"
           APK_OUT="BRUMCLASSICS-MOVEL-${VERSION}.apk"
           if [ ! -f "$APK_SRC" ]; then
             echo "APK não encontrado em $APK_SRC"
             exit 1
           fi
-          # A different certificate cannot update the existing installation.
-          EXPECTED_SIGNER="f2faa380efafaba8b58643b7db9974a03110ff36d87c1cdd9a05fdebe6ddf1a3"
+          # Official persistent Android release keystore fingerprint.
+          EXPECTED_SIGNER="5c29755134da98b270d6f631cc7136373c9c8d088b5bc85fd356654b9f394813"
           SIGNER_REPORT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK_SRC")
           mapfile -t SIGNERS < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p' <<< "$SIGNER_REPORT")
           if [ "${#SIGNERS[@]}" -ne 1 ] || [ "${SIGNERS[0]}" != "$EXPECTED_SIGNER" ]; then
@@ -623,20 +655,22 @@ jobs:
             exit 1
           fi
           cp "$APK_SRC" "$APK_OUT"
-          sha256sum "$APK_OUT" > SHA256SUMS.txt
+          APK_SHA=$(sha256sum "$APK_OUT" | awk '{print $1}')
+          printf '%s  %s\n' "$APK_SHA" "$APK_OUT" > SHA256SUMS.txt
+          python3 -c 'import json, sys; open("ANDROID-SIGNING.json", "w", encoding="utf-8").write(json.dumps({"schema": 1, "product": "brumclassics-plus-android", "channel": "official", "platform": "android", "applicationId": "com.brumclassics.mobile", "tag": sys.argv[1], "version": sys.argv[2], "apkName": sys.argv[3], "apkSha256": sys.argv[4], "certificateSha256": sys.argv[5], "algorithm": "SHA-256", "keyType": "RSA-4096", "continuityVerified": True}, indent=2) + "\n")' "$TAG" "$VERSION" "$APK_OUT" "$APK_SHA" "$EXPECTED_SIGNER"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG já existe; preservando binários publicados."
             exit 0
           fi
           NOTES_FILE="releases/${TAG}/RELEASE-NOTES.md"
           if [ -f "$NOTES_FILE" ]; then
-            gh release create "$TAG" "$APK_OUT" SHA256SUMS.txt \
+            gh release create "$TAG" "$APK_OUT" SHA256SUMS.txt ANDROID-SIGNING.json \
               --target "$GITHUB_SHA" \
               --title "BRUMCLASSICS+ Android ${VERSION}" \
               --latest=false \
               --notes-file "$NOTES_FILE"
           else
-            gh release create "$TAG" "$APK_OUT" SHA256SUMS.txt \
+            gh release create "$TAG" "$APK_OUT" SHA256SUMS.txt ANDROID-SIGNING.json \
               --target "$GITHUB_SHA" \
               --title "BRUMCLASSICS+ Android ${VERSION}" \
               --latest=false \

@@ -27,12 +27,27 @@ android {
         }
     }
 
+    signingConfigs {
+        brumRelease {
+            def ksPath = System.getenv("BRUM_ANDROID_KEYSTORE_PATH")
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv("BRUM_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("BRUM_ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("BRUM_ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             debuggable false
         }
         release {
             minifyEnabled false
+            if (System.getenv("BRUM_ANDROID_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.brumRelease
+            }
         }
     }
 
