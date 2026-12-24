@@ -654,7 +654,7 @@ private struct CompanionSessionStage: View {
     @EnvironmentObject private var store: AppStore
     let game: Game?
     let online: Bool
-    let syncState: SyncIndicatorState
+    let syncState: AppStore.SyncIndicatorState
     let pendingCount: Int
     @Binding var telemetryExpanded: Bool
     let onOpenSwitch: () -> Void
