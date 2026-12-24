@@ -365,7 +365,7 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
     private void showP2Dialog() {
         MurbRemoteClient.PairingTarget target = MurbRemoteClient.parseUri(p2Uri);
         String msg = target != null
-            ? "No segundo celular, abra Controles → Gamepad MURB para PC e conecte:\n\nIP: " + target.host + "\nPorta: " + target.port + "\nToken: " + target.token + "\n\nLink: " + p2Uri
+            ? "No segundo celular, use o ícone QR Code no topo ou abra Controles → MYbrumCONTROL e leia o QR Code acima (ou conecte manualmente):\n\nIP: " + target.host + "\nPorta: " + target.port + "\nToken: " + target.token + "\n\nLink: " + p2Uri
             : p2Uri;
 
         LinearLayout container = new LinearLayout(this);

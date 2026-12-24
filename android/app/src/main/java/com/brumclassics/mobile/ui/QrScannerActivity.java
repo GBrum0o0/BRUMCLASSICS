@@ -47,11 +47,13 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.google.zxing.BarcodeFormat;
+import com.google.zxing.Binarizer;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
 import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.ReaderException;
 import com.google.zxing.Result;
+import com.google.zxing.common.GlobalHistogramBinarizer;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
 
@@ -69,6 +71,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class QrScannerActivity extends Activity {
     public static final String EXTRA_MODE = "mode";
     public static final String EXTRA_RESULT = "qr_result";
+    public static final String EXTRA_MANUAL_REQUESTED = "manual_requested";
+    public static final int RESULT_MANUAL_ENTRY = RESULT_FIRST_USER;
 
     private static final int REQUEST_CAMERA_PERMISSION = 4101;
     private static final long DECODE_INTERVAL_MS = 120L;
@@ -117,6 +121,7 @@ public final class QrScannerActivity extends Activity {
     private final Map<DecodeHintType, Object> decodeHints = new EnumMap<>(DecodeHintType.class);
     private byte[] luminanceBuffer;
     private long lastDecodeElapsedMs;
+    private long decodeFrameCounter;
 
     private final TextureView.SurfaceTextureListener surfaceListener = new TextureView.SurfaceTextureListener() {
         @Override public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
@@ -163,6 +168,8 @@ public final class QrScannerActivity extends Activity {
 
         decodeHints.put(DecodeHintType.POSSIBLE_FORMATS, Collections.singletonList(BarcodeFormat.QR_CODE));
         decodeHints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+        decodeHints.put(DecodeHintType.ALSO_INVERTED, Boolean.TRUE);
+        decodeHints.put(DecodeHintType.CHARACTER_SET, "UTF-8");
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 28) {
@@ -180,6 +187,7 @@ public final class QrScannerActivity extends Activity {
         rootLayout.setBackgroundColor(BG_COLOR);
 
         previewView = new TextureView(this);
+        previewView.setOnClickListener(v -> triggerTapFocus());
         rootLayout.addView(previewView, new FrameLayout.LayoutParams(-1, -1));
 
         viewfinderOverlay = new ViewfinderOverlayView(this);
@@ -224,9 +232,22 @@ public final class QrScannerActivity extends Activity {
         rootLayout.addView(topBar, topLp);
 
         LinearLayout bottomBar = new LinearLayout(this);
-        bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setGravity(Gravity.CENTER_HORIZONTAL);
+        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
+        bottomBar.setGravity(Gravity.CENTER);
         bottomBar.setPadding(dp(20), dp(12), dp(20), dp(24));
+
+        Button manualButton = new Button(this);
+        manualButton.setText("Digitar código");
+        manualButton.setAllCaps(false);
+        manualButton.setTextColor(ACCENT_COLOR);
+        manualButton.setTextSize(14);
+        manualButton.setTypeface(Typeface.DEFAULT_BOLD);
+        manualButton.setBackground(pillDrawable(Color.argb(230, 23, 26, 31), Color.argb(140, 157, 255, 59), dp(12), dp(1)));
+        manualButton.setPadding(dp(20), dp(10), dp(20), dp(10));
+        manualButton.setOnClickListener(v -> requestManualEntry());
+        LinearLayout.LayoutParams manualLp = new LinearLayout.LayoutParams(-2, dp(46));
+        manualLp.rightMargin = dp(10);
+        bottomBar.addView(manualButton, manualLp);
 
         Button cancelButton = new Button(this);
         cancelButton.setText("Cancelar");
@@ -235,7 +256,7 @@ public final class QrScannerActivity extends Activity {
         cancelButton.setTextSize(14);
         cancelButton.setTypeface(Typeface.DEFAULT_BOLD);
         cancelButton.setBackground(pillDrawable(Color.argb(230, 23, 26, 31), Color.argb(120, 255, 255, 255), dp(12), dp(1)));
-        cancelButton.setPadding(dp(28), dp(10), dp(28), dp(10));
+        cancelButton.setPadding(dp(24), dp(10), dp(24), dp(10));
         cancelButton.setOnClickListener(v -> cancelScan());
         bottomBar.addView(cancelButton, new LinearLayout.LayoutParams(-2, dp(46)));
 
@@ -573,7 +594,7 @@ public final class QrScannerActivity extends Activity {
             Size[] previewSizes = map.getOutputSizes(SurfaceTexture.class);
             previewSize = chooseOptimalSize(previewSizes, 1280, 720, 1920);
             Size[] yuvSizes = map.getOutputSizes(ImageFormat.YUV_420_888);
-            analysisSize = chooseOptimalSize(yuvSizes, 960, 720, 1280);
+            analysisSize = chooseOptimalSize(yuvSizes, 1280, 960, 1920);
         }
     }
 
@@ -614,6 +635,8 @@ public final class QrScannerActivity extends Activity {
 
         Handler handler;
         CameraDevice device;
+        final Surface activePreviewSurface;
+        final Surface activeReaderSurface;
         synchronized (cameraLock) {
             device = cameraDevice;
             handler = cameraHandler;
@@ -624,25 +647,30 @@ public final class QrScannerActivity extends Activity {
                 previewSurface.release();
             }
             previewSurface = new Surface(texture);
+            activePreviewSurface = previewSurface;
 
             if (imageReader != null) {
                 imageReader.close();
             }
             imageReader = ImageReader.newInstance(analysisSize.getWidth(), analysisSize.getHeight(), ImageFormat.YUV_420_888, 2);
             imageReader.setOnImageAvailableListener(imageListener, handler);
+            activeReaderSurface = imageReader.getSurface();
         }
+        if (activePreviewSurface == null || activeReaderSurface == null) return;
 
         try {
             previewRequestBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-            previewRequestBuilder.addTarget(previewSurface);
-            previewRequestBuilder.addTarget(imageReader.getSurface());
+            previewRequestBuilder.addTarget(activePreviewSurface);
+            previewRequestBuilder.addTarget(activeReaderSurface);
+            previewRequestBuilder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+            previewRequestBuilder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
             if (continuousAfSupported) {
                 previewRequestBuilder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
             }
             applyTorchToBuilder(previewRequestBuilder);
 
             device.createCaptureSession(
-                    Arrays.asList(previewSurface, imageReader.getSurface()),
+                    Arrays.asList(activePreviewSurface, activeReaderSurface),
                     new CameraCaptureSession.StateCallback() {
                         @Override public void onConfigured(CameraCaptureSession session) {
                             synchronized (cameraLock) {
@@ -687,6 +715,21 @@ public final class QrScannerActivity extends Activity {
         updateTorchButtonStyle();
         synchronized (cameraLock) {
             updateRepeatingRequestLocked();
+        }
+    }
+
+    private void triggerTapFocus() {
+        synchronized (cameraLock) {
+            if (captureSession == null || previewRequestBuilder == null || cameraHandler == null || paused) return;
+            try {
+                previewRequestBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START);
+                captureSession.capture(previewRequestBuilder.build(), null, cameraHandler);
+                previewRequestBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE);
+                updateRepeatingRequestLocked();
+            } catch (CameraAccessException | IllegalStateException ignored) {}
+        }
+        if (previewView != null) {
+            previewView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
         }
     }
 
@@ -765,19 +808,45 @@ public final class QrScannerActivity extends Activity {
             }
         }
 
-        PlanarYUVLuminanceSource source = new PlanarYUVLuminanceSource(
-                luminanceBuffer, width, height, 0, 0, width, height, false);
-        BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
+        int roiSize = Math.max(120, Math.round(Math.min(width, height) * 0.74f));
+        int roiLeft = Math.max(0, (width - roiSize) / 2);
+        int roiTop = Math.max(0, (height - roiSize) / 2);
+        int roiW = Math.min(roiSize, width - roiLeft);
+        int roiH = Math.min(roiSize, height - roiTop);
+
+        PlanarYUVLuminanceSource centerSource = new PlanarYUVLuminanceSource(
+                luminanceBuffer, width, height, roiLeft, roiTop, roiW, roiH, false);
+        String decoded = tryDecodeSource(centerSource, true);
+        if (decoded == null) {
+            decoded = tryDecodeSource(centerSource, false);
+        }
+        if (decoded == null && ((decodeFrameCounter++ & 1L) == 1L)) {
+            PlanarYUVLuminanceSource fullSource = new PlanarYUVLuminanceSource(
+                    luminanceBuffer, width, height, 0, 0, width, height, false);
+            decoded = tryDecodeSource(fullSource, true);
+            if (decoded == null) {
+                decoded = tryDecodeSource(fullSource, false);
+            }
+        }
+        if (decoded != null) {
+            deliverResult(decoded);
+        }
+    }
+
+    private String tryDecodeSource(PlanarYUVLuminanceSource source, boolean hybrid) {
+        Binarizer binarizer = hybrid ? new HybridBinarizer(source) : new GlobalHistogramBinarizer(source);
+        BinaryBitmap bitmap = new BinaryBitmap(binarizer);
         try {
             Result result = qrReader.decode(bitmap, decodeHints);
             String text = result == null ? null : result.getText();
             if (text != null && !text.trim().isEmpty()) {
-                deliverResult(text.trim());
+                return text.trim();
             }
         } catch (ReaderException ignored) {
         } finally {
             qrReader.reset();
         }
+        return null;
     }
 
     private void deliverResult(String text) {
@@ -801,6 +870,13 @@ public final class QrScannerActivity extends Activity {
 
     private void cancelScan() {
         setResult(RESULT_CANCELED);
+        finish();
+    }
+
+    private void requestManualEntry() {
+        Intent data = new Intent();
+        data.putExtra(EXTRA_MANUAL_REQUESTED, true);
+        setResult(RESULT_MANUAL_ENTRY, data);
         finish();
     }
 
@@ -846,7 +922,13 @@ public final class QrScannerActivity extends Activity {
         matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL);
 
         if (Surface.ROTATION_90 == rotation || Surface.ROTATION_270 == rotation) {
-            float scale = Math.max(viewHeight / texW, viewWidth / texH);
+            RectF landscapeBuffer = new RectF(0f, 0f, previewSize.getHeight(), previewSize.getWidth());
+            landscapeBuffer.offset(centerX - landscapeBuffer.centerX(), centerY - landscapeBuffer.centerY());
+            matrix.setRectToRect(viewRect, landscapeBuffer, Matrix.ScaleToFit.FILL);
+            float scale = Math.max(
+                    (float) viewHeight / Math.max(1, previewSize.getHeight()),
+                    (float) viewWidth / Math.max(1, previewSize.getWidth())
+            );
             matrix.postScale(scale, scale, centerX, centerY);
             matrix.postRotate(90f * (rotation - 2), centerX, centerY);
         } else {
@@ -880,22 +962,24 @@ public final class QrScannerActivity extends Activity {
         }
     }
 
-    private static String normalizeMode(String raw) {
+    public static String normalizeMode(String raw) {
         if (raw == null) return "pair";
         String m = raw.trim().toLowerCase(Locale.ROOT);
-        if ("murb".equals(m) || "mybrum".equals(m) || "pair".equals(m)) return m;
+        if ("murb".equals(m) || "mybrum".equals(m) || "pair".equals(m) || "global".equals(m)) return m;
         return "pair";
     }
 
     private static String titleForMode(String mode) {
         if ("murb".equals(mode)) return "Conectar Gamepad MURB";
         if ("mybrum".equals(mode)) return "Parear MYbrumCONTROL";
+        if ("global".equals(mode)) return "Ler QR Code";
         return "Parear com PC";
     }
 
     private static String hintForMode(String mode) {
         if ("murb".equals(mode)) return "Aponte para o QR Code murb:// da sessão no PC";
         if ("mybrum".equals(mode)) return "Aponte para o QR Code do MYbrumCONTROL no PC";
+        if ("global".equals(mode)) return "Aponte para o QR Code de pareamento do PC ou MYbrumCONTROL";
         return "Aponte para o QR Code exibido no Brum Classics do PC";
     }
 

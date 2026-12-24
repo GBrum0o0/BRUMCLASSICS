@@ -113,4 +113,21 @@ public class ConfigurationLifecycleProbe {
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             print(result.stdout, end="")
 
+    def test_qr_modes_and_no_demo_placeholders(self):
+        qr_source = (BASE / "ui/QrScannerActivity.java").read_text(encoding="utf-8")
+        for expected in ['"global"', '"pair"', '"mybrum"', '"murb"', 'EXTRA_MANUAL_REQUESTED', 'ALSO_INVERTED', 'GlobalHistogramBinarizer']:
+            self.assertIn(expected, qr_source)
+
+        repo_source = (BASE / "data/GameRepository.java").read_text(encoding="utf-8")
+        self.assertIn("Collections.emptyList()", repo_source)
+        for forbidden in ["Neon Circuit", "Echoes of Atlas", "Iron Frontier", "Moonlit Vale", "MODO DEMONSTRA"]:
+            self.assertNotIn(forbidden, repo_source)
+
+        main_source = (BASE / "MainActivity.java").read_text(encoding="utf-8")
+        for expected in ['else if ("mybrumcontrol".equals(currentScreen)) return;', 'boolean refreshMyBrumOnResume = false;']:
+            self.assertIn(expected, main_source)
+        for forbidden in ['"MODO DEMONSTRAÇÃO"', "Estes jogos são exemplos", "PERFIL OFFLINE / DEMONSTRATIVO", '"JOGADOR LOCAL"', "biblioteca demonstrativa"]:
+            self.assertNotIn(forbidden, main_source)
+        self.assertFalse((BASE / "sync/LauncherSyncGateway.java").exists())
+
 if __name__ == "__main__": unittest.main()

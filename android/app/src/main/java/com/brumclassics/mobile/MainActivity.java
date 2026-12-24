@@ -148,7 +148,6 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_RUNTIME_TREE = 7302;
     private static final int REQUEST_INTEGRATED_EMULATOR = 7303;
     private static final int REQUEST_MYBRUM_QR_SCAN = 7304;
-    private static final int REQUEST_CAMERA_PERMISSION = 7305;
     private static final int REQUEST_QR_PAIR = 7306;
     private static final int REQUEST_QR_MURB = 7307;
     private static final int REQUEST_QR_GLOBAL = 7308;
@@ -208,6 +207,9 @@ public final class MainActivity extends Activity {
     private final java.util.Map<String, Integer> driveDownloadPercentById = new java.util.HashMap<>();
     private String myBrumControlStatus = "";
     private String myBrumControlError = "";
+    private boolean myBrumManualExpanded = false;
+    private String syncedProfileName = "";
+    private String myBrumReturnScreen = "gaming";
     private List<Game> games = new ArrayList<>();
     private String currentScreen = "home";
     private String detailsReturnScreen = "library";
@@ -336,6 +338,12 @@ public final class MainActivity extends Activity {
                         org.json.JSONObject nextPerformance = snapshot.optJSONObject("performance") == null ? new org.json.JSONObject() : snapshot.optJSONObject("performance");
                         org.json.JSONObject nextNotifications = snapshot.optJSONObject("notifications") == null ? new org.json.JSONObject() : snapshot.optJSONObject("notifications");
                         org.json.JSONObject nextExperience = snapshot.optJSONObject("experience") == null ? new org.json.JSONObject() : snapshot.optJSONObject("experience");
+                        org.json.JSONObject profileObj = snapshot.optJSONObject("profile");
+                        String resolvedProfileName = snapshot.optString("activeProfileName", "").trim();
+                        if (resolvedProfileName.isEmpty() && profileObj != null) {
+                            resolvedProfileName = profileObj.optString("name", "").trim();
+                        }
+                        final String nextProfileName = resolvedProfileName;
                         repository.replaceFromSnapshot(rawJson);
                         List<Game> nextGames = repository.all();
                         handler.post(() -> {
@@ -347,6 +355,7 @@ public final class MainActivity extends Activity {
                             notificationSnapshot = nextNotifications;
                             performanceLive.accept(performance.optBoolean("active"), performance.optString("gameId", ""), SystemClock.elapsedRealtime());
                             experience = nextExperience;
+                            if (!nextProfileName.isEmpty()) syncedProfileName = nextProfileName;
                             games = nextGames;
                             tuchoAssistant.react(TuchoState.Event.SYNCED);
                             refreshCurrentScreen();
@@ -569,6 +578,16 @@ public final class MainActivity extends Activity {
             return;
         }
         if (requestCode == REQUEST_MYBRUM_QR_SCAN) {
+            if (resultCode == QrScannerActivity.RESULT_MANUAL_ENTRY) {
+                myBrumManualExpanded = true;
+                if ("gaming".equals(currentScreen)) {
+                    gamingSection = "mybrumcontrol";
+                    showGamingMode();
+                } else {
+                    showMyBrumControl(myBrumReturnScreen);
+                }
+                return;
+            }
             if (resultCode == RESULT_OK && data != null) {
                 String scanned = extractQrResult(data);
                 if (!scanned.isEmpty()) {
@@ -577,14 +596,22 @@ public final class MainActivity extends Activity {
                         connectMyBrumControl(parsed);
                     } else {
                         myBrumControlError = "O QR Code lido não contém um pareamento MYbrumCONTROL válido.";
-                        gamingSection = "mybrumcontrol";
-                        showGamingMode();
+                        if ("gaming".equals(currentScreen)) {
+                            gamingSection = "mybrumcontrol";
+                            showGamingMode();
+                        } else {
+                            showMyBrumControl(myBrumReturnScreen);
+                        }
                     }
                 }
             }
             return;
         }
         if (requestCode == REQUEST_QR_PAIR) {
+            if (resultCode == QrScannerActivity.RESULT_MANUAL_ENTRY) {
+                showPairDialog("", 46991, "", "");
+                return;
+            }
             if (resultCode == RESULT_OK && data != null) {
                 String scanned = extractQrResult(data);
                 if (!handleScannedPairUri(scanned)) {
@@ -595,6 +622,10 @@ public final class MainActivity extends Activity {
             return;
         }
         if (requestCode == REQUEST_QR_MURB) {
+            if (resultCode == QrScannerActivity.RESULT_MANUAL_ENTRY) {
+                showMurbRemoteDialog();
+                return;
+            }
             if (resultCode == RESULT_OK && data != null) {
                 String scanned = extractQrResult(data);
                 MurbRemoteProtocol.PairingPayload parsed = MurbRemoteProtocol.parseUserInput(scanned);
@@ -609,6 +640,15 @@ public final class MainActivity extends Activity {
             return;
         }
         if (requestCode == REQUEST_QR_GLOBAL) {
+            if (resultCode == QrScannerActivity.RESULT_MANUAL_ENTRY) {
+                if (!bridgeClient.isConfigured()) {
+                    showPairDialog("", 46991, "", "");
+                } else {
+                    myBrumManualExpanded = true;
+                    showMyBrumControl(currentScreen);
+                }
+                return;
+            }
             if (resultCode == RESULT_OK && data != null) {
                 String scanned = extractQrResult(data);
                 if (handleScannedPairUri(scanned)) {
@@ -694,6 +734,17 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        boolean refreshMyBrumOnResume = false;
+        if (myBrumControlStatus.startsWith("Conectando ")) {
+            myBrumControlStatus = "";
+            myBrumControlError = "";
+            refreshMyBrumOnResume = true;
+        }
+        if ("mybrumcontrol".equals(currentScreen) && refreshMyBrumOnResume) {
+            showMyBrumControl(myBrumReturnScreen);
+        } else if ("gaming".equals(currentScreen) && "mybrumcontrol".equals(gamingSection) && refreshMyBrumOnResume) {
+            showGamingMode();
+        }
         if (companionSwitchDialog != null) companionSwitchDialog.resume();
         tuchoAssistant.setForeground(true);
         pspAutoForeground = true;
@@ -781,6 +832,7 @@ public final class MainActivity extends Activity {
         }
         else if ("classic-settings".equals(currentScreen)) showClassicSettings();
         else if ("settings".equals(currentScreen)) showSettings();
+        else if ("mybrumcontrol".equals(currentScreen)) return;
         else if ("notifications".equals(currentScreen)) showNotifications();
         else if ("bcard".equals(currentScreen)) {
             for (Game game : games) if (game.id.equals(bCardGameId)) { showBCard(game); return; }
@@ -893,6 +945,13 @@ public final class MainActivity extends Activity {
         else if ("classics".equals(screen)) showClassics();
         else if ("settings".equals(screen)) showSettings();
         else if ("classic-settings".equals(screen)) showClassicSettings();
+        else if ("notifications".equals(screen)) showNotifications();
+        else if ("bcard-list".equals(screen)) showBCardLibrary();
+        else if ("bcard".equals(screen)) {
+            for (Game game : games) if (game.id.equals(bCardGameId)) { showBCard(game); return; }
+            showBCardLibrary();
+        }
+        else if ("mybrumcontrol".equals(screen)) showMyBrumControl(myBrumReturnScreen);
         else showProfile();
     }
 
@@ -1898,15 +1957,6 @@ public final class MainActivity extends Activity {
         profileAccess.setContentDescription("Abrir perfil e configurações");
         page.addView(profileAccess, margins(-1, 0, -1, 18));
 
-        if (!repository.isSynchronizedLibrary()) {
-            LinearLayout demo = column();
-            demo.setPadding(dp(14), dp(12), dp(14), dp(12));
-            demo.setBackground(background(Color.argb(22, 157, 255, 59), 4, ACCENT, 1));
-            demo.addView(eyebrow("MODO DEMONSTRAÇÃO"));
-            demo.addView(text("Estes jogos são exemplos. Abra Perfil → Conectar ao launcher para carregar sua biblioteca real.", 9, TEXT, false), margins(-1, 6, -1, 0));
-            page.addView(demo, margins(-1, 0, -1, 18));
-        }
-
         Game activeGame = companion.optBoolean("active", false) ? gameById(companion.optString("gameId", "")) : null;
         if (activeGame != null && "connected".equals(syncState)) {
             LinearLayout active = row(); active.setGravity(Gravity.CENTER_VERTICAL);
@@ -1980,14 +2030,33 @@ public final class MainActivity extends Activity {
         }
 
         if (games.isEmpty()) {
+            boolean paired = bridgeClient.isConfigured();
             LinearLayout empty = column();
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(dp(24), dp(34), dp(24), dp(34));
-            empty.setBackground(background(SURFACE, 4, LINE, 1));
-            empty.addView(text("BIBLIOTECA VAZIA", 11, TEXT, true));
-            TextView emptyCopy = text("Abra o launcher no computador e sincronize quando estiver na mesma rede.", 11, MUTED, false);
+            empty.setGravity(Gravity.CENTER_HORIZONTAL);
+            empty.setPadding(dp(20), dp(26), dp(20), dp(26));
+            empty.setBackground(background(SURFACE, 8, LINE, 1));
+            empty.addView(eyebrow(paired ? "SINCRONIZAÇÃO DISPONÍVEL" : "PRIMEIRA CONEXÃO"));
+            empty.addView(text(paired ? "BIBLIOTECA VAZIA" : "CONECTE SEU COMPUTADOR", 15, TEXT, true), margins(-1, 6, -1, 0));
+            TextView emptyCopy = text(
+                    paired
+                        ? "Toque em sincronizar com o Brum Classics aberto no PC na mesma rede Wi-Fi."
+                        : "Pareie com o computador para ver sua biblioteca real, conquistas, save sync e tempo de jogo.",
+                    11, MUTED, false);
             emptyCopy.setGravity(Gravity.CENTER);
-            empty.addView(emptyCopy, margins(-1, 10, -1, 0));
+            empty.addView(emptyCopy, margins(-1, 8, -1, 16));
+            if (paired) {
+                Button syncBtn = gamingAction("SINCRONIZAR AGORA", true, v -> bridgeClient.fetchSnapshot());
+                empty.addView(syncBtn, new LinearLayout.LayoutParams(-1, dp(44)));
+            } else {
+                LinearLayout pairActions = row();
+                Button qrBtn = gamingAction("LER QR CODE", true, v -> launchQrScanner(REQUEST_QR_PAIR, "pair"));
+                Button manualBtn = gamingAction("CONECTAR MANUALMENTE", false, v -> showPairDialog("", 46991, "", ""));
+                pairActions.addView(qrBtn, weightedMargins(0, 0, 5, 0));
+                pairActions.addView(manualBtn, weightedMargins(5, 0, 0, 0));
+                qrBtn.getLayoutParams().height = dp(44);
+                manualBtn.getLayoutParams().height = dp(44);
+                empty.addView(pairActions, new LinearLayout.LayoutParams(-1, dp(44)));
+            }
             page.addView(empty);
             page.addView(space(28));
             setScreen("home", scroll);
@@ -2057,7 +2126,7 @@ public final class MainActivity extends Activity {
         header.addView(topBarIconButton(new TopBarGlyphDrawable(TopBarGlyphDrawable.GLYPH_PROFILE, TEXT, density),
                 "Perfil", v -> showProfile()), margins(38, 0, 6, 0, 38));
         header.addView(topBarIconButton(new TopBarGlyphDrawable(TopBarGlyphDrawable.GLYPH_QR, TEXT, density),
-                "Ler QR Code", v -> launchQrScanner(REQUEST_QR_GLOBAL, "mybrum")), margins(38, 0, 6, 0, 38));
+                "Ler QR Code", v -> launchQrScanner(REQUEST_QR_GLOBAL, "global")), margins(38, 0, 6, 0, 38));
         gamingControllerButton = gamingIcon(R.drawable.ic_gaming_gamepad, "Controles", v -> showGamingControllers());
         header.addView(gamingControllerButton, margins(38, 0, 6, 0, 38));
         header.addView(gamingIcon(R.drawable.ic_gaming_settings, "Configurações",
@@ -2126,10 +2195,14 @@ public final class MainActivity extends Activity {
                 12, Color.rgb(173, 180, 190), false), margins(-1, 14, -1, 0));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Controles").setView(panel)
                 .setPositiveButton("Fechar", null).create();
-        panel.addView(gamingAction("Gamepad para PC (LAN)", true, v -> {
+        panel.addView(gamingAction("MYbrumCONTROL · Conectar a outro PC", true, v -> {
+            dialog.dismiss();
+            showMyBrumControl(currentScreen);
+        }), margins(-1, 14, -1, 8, 44));
+        panel.addView(gamingAction("Gamepad para PC (LAN)", false, v -> {
             dialog.dismiss();
             showMurbRemoteDialog();
-        }), margins(-1, 14, -1, 0, 44));
+        }), margins(-1, 0, -1, 0, 44));
         dialog.setOnDismissListener(ignored -> gamingControllerList = null);
         updateGamingControllers();
         dialog.show();
@@ -2555,10 +2628,10 @@ public final class MainActivity extends Activity {
             if (dialogRef[0] != null) dialogRef[0].dismiss();
             launchQrScanner(REQUEST_QR_MURB, "murb");
         }), margins(-1, 4, -1, 10, 44));
-        panel.addView(text("Ou cole `murb://...` / informe IP, porta e token exibidos no PC:",
+        panel.addView(text("Ou digite código `MBC-...`, link `murb://...` ou IP/porta/token exibidos no PC:",
                 11, Color.rgb(173, 180, 190), false), margins(-1, 0, -1, 8));
 
-        EditText uriOrIp = pairingField("murb://... ou IP do PC", saved.host);
+        EditText uriOrIp = pairingField("Código MBC-..., link murb://... ou IP", saved.host);
         EditText portField = pairingField("Porta", String.valueOf(saved.port > 0 ? saved.port : 8089));
         portField.setInputType(InputType.TYPE_CLASS_NUMBER);
         EditText tokenField = pairingField("Token MURB", saved.token);
@@ -2574,22 +2647,23 @@ public final class MainActivity extends Activity {
         dialogRef[0] = dialog;
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String raw = uriOrIp.getText().toString().trim();
-            MurbRemoteClient.PairingTarget parsed = MurbRemoteClient.parseUri(raw);
-            String host = parsed != null ? parsed.host : raw;
-            int port = parsed != null ? parsed.port : 8089;
-            String token = parsed != null ? parsed.token : tokenField.getText().toString().trim().toUpperCase(Locale.ROOT);
-            String sys = parsed != null ? parsed.system : MurbRemoteClient.normalizeSystem(sysField.getText().toString());
-            if (parsed == null) {
+            MurbRemoteProtocol.PairingPayload userInput = MurbRemoteProtocol.parseUserInput(raw);
+            String host = userInput != null ? userInput.host : raw;
+            int port = userInput != null ? userInput.port : 8089;
+            String token = userInput != null ? userInput.token : tokenField.getText().toString().trim().toUpperCase(Locale.ROOT);
+            String sys = userInput != null ? userInput.system : MurbRemoteProtocol.normalizeSystem(sysField.getText().toString());
+            String pcLabel = userInput != null ? userInput.pcName : "";
+            if (userInput == null) {
                 try { port = Integer.parseInt(portField.getText().toString().trim()); }
                 catch (Exception e) { portField.setError("Porta inválida."); return; }
             }
-            if (host.isEmpty() || token.isEmpty() || port < 1 || port > 65535) {
-                uriOrIp.setError("Informe link `murb://` ou IP e token válidos.");
+            if (!MurbRemoteProtocol.isValidHost(host, false) || !MurbRemoteProtocol.isValidToken(token) || port < 1 || port > 65535) {
+                uriOrIp.setError("Informe código `MBC-...`, link `murb://` ou IP e token válidos.");
                 return;
             }
-            murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, host, port, token, sys, "");
+            murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, host, port, token, sys, pcLabel);
             dialog.dismiss();
-            startActivity(MurbRemoteGamepadActivity.intent(this, host, port, token, sys));
+            startActivity(MurbRemoteGamepadActivity.intent(this, host, port, token, sys, "", 1, ""));
         }));
         dialog.show();
     }
@@ -4167,6 +4241,21 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void showMyBrumControl(String returnScreen) {
+        if (returnScreen != null && !returnScreen.isEmpty() && !"mybrumcontrol".equals(returnScreen)) {
+            myBrumReturnScreen = returnScreen;
+        }
+        gamingOrientationLocked = false;
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        ScrollView scroll = scroll();
+        LinearLayout page = page();
+        scroll.addView(page);
+        page.addView(backHeader("MYbrumCONTROL", () -> navigate(myBrumReturnScreen)));
+        renderMyBrumControlSection(page);
+        page.addView(space(28));
+        setScreen("mybrumcontrol", scroll);
+    }
+
     private void renderMyBrumControlSection(LinearLayout page) {
         MurbTokenStore.Target savedTarget = murbTokenStore.load(MurbTokenStore.NAMESPACE_MYBRUM);
         String savedHost = savedTarget.host;
@@ -4192,12 +4281,12 @@ public final class MainActivity extends Activity {
         headerCard.addView(text(
                 "Conecta apenas como controle virtual na mesma rede Wi-Fi/LAN. Nunca sincroniza saves, biblioteca, credenciais ou o PC principal já pareado.",
                 11, Color.rgb(176, 184, 194), false));
-        if (!myBrumControlStatus.isEmpty()) {
-            headerCard.addView(text(myBrumControlStatus, 11, ACCENT, true), margins(-1, 8, -1, 0));
-        }
-        if (!myBrumControlError.isEmpty()) {
-            headerCard.addView(text(myBrumControlError, 11, Color.rgb(255, 138, 128), true), margins(-1, 6, -1, 0));
-        }
+        TextView statusView = text(myBrumControlStatus, 11, ACCENT, true);
+        statusView.setVisibility(myBrumControlStatus.isEmpty() ? View.GONE : View.VISIBLE);
+        headerCard.addView(statusView, margins(-1, 8, -1, 0));
+        TextView errorView = text(myBrumControlError, 11, Color.rgb(255, 138, 128), true);
+        errorView.setVisibility(myBrumControlError.isEmpty() ? View.GONE : View.VISIBLE);
+        headerCard.addView(errorView, margins(-1, 6, -1, 0));
         page.addView(headerCard, margins(-1, 8, -1, 10));
 
         if (hasSavedTarget) {
@@ -4210,18 +4299,22 @@ public final class MainActivity extends Activity {
             activeCard.addView(text("Porta " + savedPort + " · Perfil " + MurbRemoteProtocol.normalizeSystem(savedSys).toUpperCase(Locale.ROOT),
                     11, MUTED, false), margins(-1, 0, -1, 10));
 
+            MurbRemoteProtocol.PairingPayload savedPayload = new MurbRemoteProtocol.PairingPayload(
+                    savedHost, savedPort, savedToken, savedSys, "", savedPcName);
             LinearLayout btnRow = row();
-            Button openPad = gamingAction("Abrir Joystick Virtual", true, v ->
-                    openMyBrumGamepad(new MurbRemoteProtocol.PairingPayload(savedHost, savedPort, savedToken, savedSys, "", savedPcName)));
-            btnRow.addView(openPad, weightedMargins(0, 0, 6, 0));
+            Button openPad = gamingAction("Abrir Joystick Virtual", true, v -> openMyBrumGamepad(savedPayload));
+            Button reconnectPad = gamingAction("Reconectar", false, v -> openMyBrumGamepad(savedPayload));
+            btnRow.addView(openPad, weightedMargins(0, 0, 5, 0));
+            btnRow.addView(reconnectPad, weightedMargins(5, 0, 0, 0));
+            activeCard.addView(btnRow, new LinearLayout.LayoutParams(-1, dp(44)));
             Button disconnectBtn = gamingAction("Encerrar conexão", false, v -> {
                 murbTokenStore.clear(MurbTokenStore.NAMESPACE_MYBRUM);
                 myBrumControlError = "";
                 myBrumControlStatus = "Sessão MYbrumCONTROL encerrada com segurança. PC principal intacto.";
-                showGamingMode();
+                if ("gaming".equals(currentScreen)) showGamingMode();
+                else showMyBrumControl(myBrumReturnScreen);
             });
-            btnRow.addView(disconnectBtn, weightedMargins(6, 0, 0, 0));
-            activeCard.addView(btnRow, new LinearLayout.LayoutParams(-1, dp(44)));
+            activeCard.addView(disconnectBtn, margins(-1, 8, -1, 0, 42));
             page.addView(activeCard, margins(-1, 0, -1, 10));
         }
 
@@ -4246,25 +4339,53 @@ public final class MainActivity extends Activity {
             if (parsed == null) {
                 myBrumControlError = "Código MBC-... ou link murb://... inválido para rede local.";
                 myBrumControlStatus = "";
-                showGamingMode();
+                statusView.setVisibility(View.GONE);
+                errorView.setText(myBrumControlError);
+                errorView.setVisibility(View.VISIBLE);
                 return;
             }
             connectMyBrumControl(parsed);
         });
-        pairCard.addView(connectCodeBtn, margins(-1, 0, -1, 14, 44));
+        pairCard.addView(connectCodeBtn, margins(-1, 0, -1, 10, 44));
 
-        pairCard.addView(text("OU ENTRADA MANUAL (IP / PORTA / TOKEN)", 10, MUTED, true), margins(-1, 2, -1, 8));
+        LinearLayout manualBox = column();
+        manualBox.setVisibility(myBrumManualExpanded ? View.VISIBLE : View.GONE);
+        Button manualToggleBtn = gamingAction(
+                myBrumManualExpanded ? "Ocultar IP / Porta / Token" : "IP / Porta / Token (manual)",
+                false, null);
+        manualToggleBtn.setOnClickListener(v -> {
+            myBrumManualExpanded = manualBox.getVisibility() != View.VISIBLE;
+            manualBox.setVisibility(myBrumManualExpanded ? View.VISIBLE : View.GONE);
+            manualToggleBtn.setText(myBrumManualExpanded ? "Ocultar IP / Porta / Token" : "IP / Porta / Token (manual)");
+        });
+        pairCard.addView(manualToggleBtn, margins(-1, 0, -1, 10, 42));
+
         EditText hostField = pairingField("IP local do PC (ex.: 192.168.1.40)", savedHost);
         EditText portField = pairingField("Porta LAN", String.valueOf(savedPort > 0 ? savedPort : 8089));
         portField.setInputType(InputType.TYPE_CLASS_NUMBER);
         EditText tokenField = pairingField("Token MURB (6+ caracteres)", savedToken);
         tokenField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        EditText sysField = pairingField("Sistema (gamepad, psp, ds, 3ds, wiiu)", savedSys);
 
-        pairCard.addView(hostField, margins(-1, 0, -1, 8, 44));
-        pairCard.addView(portField, margins(-1, 0, -1, 8, 44));
-        pairCard.addView(tokenField, margins(-1, 0, -1, 8, 44));
-        pairCard.addView(sysField, margins(-1, 0, -1, 10, 44));
+        final String[] systemKeys = {"gamepad", "ds", "3ds", "wiiu", "psp", "ps2", "gamecube", "snes", "n64", "gba"};
+        final String[] systemLabels = {
+                "Gamepad Padrão (PC / Multi)", "Nintendo DS (Dual Screen)", "Nintendo 3DS (Dual Screen)",
+                "Nintendo Wii U (Gamepad)", "PlayStation Portable (PSP)", "PlayStation 2 (PS2)",
+                "Nintendo GameCube", "Super Nintendo (SNES)", "Nintendo 64 (N64)", "Game Boy Advance (GBA)"
+        };
+        Spinner sysSpinner = new Spinner(this);
+        sysSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, systemLabels));
+        String normalizedSavedSys = MurbRemoteProtocol.normalizeSystem(savedSys);
+        for (int i = 0; i < systemKeys.length; i++) {
+            if (systemKeys[i].equals(normalizedSavedSys)) {
+                sysSpinner.setSelection(i);
+                break;
+            }
+        }
+
+        manualBox.addView(hostField, margins(-1, 0, -1, 8, 44));
+        manualBox.addView(portField, margins(-1, 0, -1, 8, 44));
+        manualBox.addView(tokenField, margins(-1, 0, -1, 8, 44));
+        manualBox.addView(sysSpinner, margins(-1, 0, -1, 10, 44));
 
         Button manualBtn = gamingAction("Conectar Manualmente (Somente Controle)", false, v -> {
             String host = hostField.getText().toString().trim();
@@ -4273,32 +4394,29 @@ public final class MainActivity extends Activity {
             catch (Exception ignored) {
                 myBrumControlError = "Porta inválida (use 1 a 65535).";
                 myBrumControlStatus = "";
-                showGamingMode();
+                statusView.setVisibility(View.GONE);
+                errorView.setText(myBrumControlError);
+                errorView.setVisibility(View.VISIBLE);
                 return;
             }
             String token = tokenField.getText().toString().trim().toUpperCase(Locale.ROOT);
-            String sys = MurbRemoteProtocol.normalizeSystem(sysField.getText().toString());
+            String sys = systemKeys[Math.max(0, sysSpinner.getSelectedItemPosition())];
             if (!MurbRemoteProtocol.isValidHost(host, false) || port < 1 || port > 65535 || !MurbRemoteProtocol.isValidToken(token)) {
                 myBrumControlError = "Informe um IP/host da rede local e um token válido (sem loopback 127.0.0.1).";
                 myBrumControlStatus = "";
-                showGamingMode();
+                statusView.setVisibility(View.GONE);
+                errorView.setText(myBrumControlError);
+                errorView.setVisibility(View.VISIBLE);
                 return;
             }
             connectMyBrumControl(new MurbRemoteProtocol.PairingPayload(host, port, token, sys, "", ""));
         });
-        pairCard.addView(manualBtn, new LinearLayout.LayoutParams(-1, dp(44)));
+        manualBox.addView(manualBtn, new LinearLayout.LayoutParams(-1, dp(44)));
+        pairCard.addView(manualBox);
         page.addView(pairCard);
     }
 
     private void triggerMyBrumQrScan() {
-        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQUEST_CAMERA_PERMISSION);
-            return;
-        }
-        launchMyBrumQrIntentOrHint();
-    }
-
-    private void launchMyBrumQrIntentOrHint() {
         launchQrScanner(REQUEST_MYBRUM_QR_SCAN, "mybrum");
     }
 
@@ -4319,20 +4437,6 @@ public final class MainActivity extends Activity {
             remoteIntent.putExtra("pcName", target.pcName);
         }
         startActivity(remoteIntent);
-    }
-
-    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_CAMERA_PERMISSION) {
-            boolean granted = grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (granted) {
-                launchMyBrumQrIntentOrHint();
-            } else {
-                myBrumControlStatus = "";
-                myBrumControlError = "Permissão da câmera negada. Você ainda pode colar o código MBC-... ou link murb://... manualmente.";
-                if ("gaming".equals(currentScreen)) showGamingMode();
-            }
-        }
     }
 
     private String formatPokedexTimestamp(String iso) {
@@ -5751,8 +5855,12 @@ public final class MainActivity extends Activity {
             String pin = uri.getQueryParameter("pin");
             int port = 46991;
             try { port = Integer.parseInt(uri.getQueryParameter("port")); } catch (Exception ignored) {}
-            showPairDialog(host == null ? "" : host, uri.getQueryParameters("alt"), port,
-                    code == null ? "" : code, pin == null ? "" : pin);
+            String safeHost = host == null ? "" : host.trim();
+            String safeCode = code == null ? "" : code.trim();
+            String safePin = pin == null ? "" : pin.trim();
+            boolean shouldAutoConnect = !safeHost.isEmpty() && safeCode.matches("\\d{6}") && !safePin.isEmpty();
+            showPairDialog(safeHost, uri.getQueryParameters("alt"), port,
+                    safeCode, safePin, shouldAutoConnect);
             return true;
         } catch (Exception ignored) {
             return false;
@@ -6772,9 +6880,6 @@ public final class MainActivity extends Activity {
         TextView title = text("Todos os jogos", 27, TEXT, true);
         header.addView(title, margins(-1, 24, -1, 4));
         header.addView(text(games.size() + " ITENS NA BIBLIOTECA", 8, MUTED, true));
-        if (!repository.isSynchronizedLibrary()) {
-            header.addView(text("MODO DEMONSTRAÇÃO · CONECTE AO LAUNCHER PARA VER SEUS JOGOS", 7, ACCENT, true), margins(-1, 8, -1, 0));
-        }
 
         EditText search = new EditText(this);
         search.setSingleLine(true);
@@ -6842,10 +6947,35 @@ public final class MainActivity extends Activity {
             LinearLayout empty = column();
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(32), dp(32), dp(32), dp(32));
-            empty.addView(text("NENHUM JOGO ENCONTRADO", 11, TEXT, true));
-            TextView note = text("Ajuste a pesquisa ou remova alguns filtros.", 11, MUTED, false);
-            note.setGravity(Gravity.CENTER);
-            empty.addView(note, margins(-1, 9, -1, 0));
+            if (games.isEmpty()) {
+                boolean paired = bridgeClient.isConfigured();
+                empty.addView(text(paired ? "BIBLIOTECA SINCRONIZADA VAZIA" : "COMPUTADOR NÃO PAREADO", 13, TEXT, true));
+                TextView note = text(
+                        paired
+                            ? "Nenhum jogo encontrado no último snapshot do PC. Sincronize com o launcher aberto."
+                            : "Pareie seu celular com o Brum Classics no PC para carregar seus jogos instalados e conquistas.",
+                        11, MUTED, false);
+                note.setGravity(Gravity.CENTER);
+                empty.addView(note, margins(-1, 9, -1, 16));
+                if (paired) {
+                    Button syncBtn = gamingAction("SINCRONIZAR AGORA", true, v -> bridgeClient.fetchSnapshot());
+                    empty.addView(syncBtn, new LinearLayout.LayoutParams(-1, dp(44)));
+                } else {
+                    LinearLayout pairActions = row();
+                    Button qrBtn = gamingAction("LER QR CODE", true, v -> launchQrScanner(REQUEST_QR_PAIR, "pair"));
+                    Button manualBtn = gamingAction("CONECTAR MANUALMENTE", false, v -> showPairDialog("", 46991, "", ""));
+                    pairActions.addView(qrBtn, weightedMargins(0, 0, 5, 0));
+                    pairActions.addView(manualBtn, weightedMargins(5, 0, 0, 0));
+                    qrBtn.getLayoutParams().height = dp(44);
+                    manualBtn.getLayoutParams().height = dp(44);
+                    empty.addView(pairActions, new LinearLayout.LayoutParams(-1, dp(44)));
+                }
+            } else {
+                empty.addView(text("NENHUM JOGO ENCONTRADO", 11, TEXT, true));
+                TextView note = text("Ajuste a pesquisa ou remova alguns filtros.", 11, MUTED, false);
+                note.setGravity(Gravity.CENTER);
+                empty.addView(note, margins(-1, 9, -1, 0));
+            }
             host.addView(empty, new FrameLayout.LayoutParams(-1, -1));
             return;
         }
@@ -7348,7 +7478,7 @@ public final class MainActivity extends Activity {
         scroll.addView(page);
         page.addView(backHeader("ESTATÍSTICAS", () -> navigate(statsReturnScreen)));
         page.addView(text("Sua jornada", 29, TEXT, true), margins(-1, 26, -1, 5));
-        page.addView(text("Um retrato da biblioteca demonstrativa neste dispositivo.", 11, MUTED, false));
+        page.addView(text("Resumo real da sua biblioteca sincronizada e dos clássicos jogados neste dispositivo.", 11, MUTED, false));
 
         LinearLayout first = row();
         first.addView(metricCard(String.valueOf(games.size()), "JOGOS"), weightedMargins(0, 0, 6, 0));
@@ -7405,7 +7535,7 @@ public final class MainActivity extends Activity {
             legend.addView(text(platform.toUpperCase(), 8, TEXT, true), new LinearLayout.LayoutParams(0, -2, 1));
             legend.addView(text(count + " JOGO" + (count == 1 ? "" : "S"), 7, MUTED, true));
             page.addView(legend);
-            page.addView(progress(Math.round(count * 100f / games.size())), margins(-1, 8, -1, 17));
+            page.addView(progress(Math.round(count * 100f / Math.max(1, games.size()))), margins(-1, 8, -1, 17));
         }
         page.addView(space(24));
         setScreen("stats", scroll);
@@ -7425,8 +7555,14 @@ public final class MainActivity extends Activity {
         identity.addView(avatar, new LinearLayout.LayoutParams(dp(64), dp(64)));
         LinearLayout name = column();
         name.setPadding(dp(16), 0, 0, 0);
-        name.addView(text("JOGADOR LOCAL", 18, TEXT, true));
-        name.addView(text(repository.isSynchronizedLibrary() ? "BIBLIOTECA SINCRONIZADA" : "PERFIL OFFLINE / DEMONSTRATIVO", 7, ACCENT, true), margins(-1, 5, -1, 0));
+        String profileDisplay = !syncedProfileName.isEmpty()
+                ? syncedProfileName.toUpperCase(Locale.ROOT)
+                : ((Build.MODEL == null || Build.MODEL.trim().isEmpty()) ? "CONTA DO DISPOSITIVO" : Build.MODEL.trim().toUpperCase(Locale.ROOT));
+        String profileSub = repository.isSynchronizedLibrary()
+                ? "BIBLIOTECA SINCRONIZADA"
+                : (bridgeClient.isConfigured() ? "AGUARDANDO SINCRONIZAÇÃO" : "COMPUTADOR NÃO PAREADO");
+        name.addView(text(profileDisplay, 18, TEXT, true));
+        name.addView(text(profileSub, 7, ACCENT, true), margins(-1, 5, -1, 0));
         identity.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         page.addView(identity, margins(-1, 22, -1, 20));
 
@@ -7922,6 +8058,8 @@ public final class MainActivity extends Activity {
             showHome();
         } else if ("classic-settings".equals(currentScreen)) {
             navigate(classicSettingsReturnScreen);
+        } else if ("mybrumcontrol".equals(currentScreen)) {
+            navigate(myBrumReturnScreen);
         } else if ("library".equals(currentScreen) && !query.trim().isEmpty()) {
             query = "";
             showLibrary();
@@ -7972,7 +8110,7 @@ public final class MainActivity extends Activity {
         bar.addView(gamingIcon(R.drawable.ic_gaming_gamepad, "Controles", v -> showGamingControllers()),
                 margins(36, 0, 6, 0, 36));
         bar.addView(topBarIconButton(new TopBarGlyphDrawable(TopBarGlyphDrawable.GLYPH_QR, TEXT, density),
-                "Ler QR Code", v -> launchQrScanner(REQUEST_QR_GLOBAL, "mybrum")), margins(36, 0, 6, 0, 36));
+                "Ler QR Code", v -> launchQrScanner(REQUEST_QR_GLOBAL, "global")), margins(36, 0, 6, 0, 36));
         bar.addView(gamingIcon(R.drawable.ic_gaming_settings, "Configurações", v -> openSettingsFrom(currentScreen)),
                 new LinearLayout.LayoutParams(dp(36), dp(36)));
         return bar;
@@ -8271,14 +8409,18 @@ public final class MainActivity extends Activity {
         int port = 46991;
         try { port = Integer.parseInt(data.getQueryParameter("port")); } catch (Exception ignored) {}
         intent.setData(null);
-        showPairDialog(host == null ? "" : host, data.getQueryParameters("alt"), port, code == null ? "" : code, pin == null ? "" : pin);
+        showPairDialog(host == null ? "" : host, data.getQueryParameters("alt"), port, code == null ? "" : code, pin == null ? "" : pin, false);
     }
 
     private void showPairDialog(String hostValue, int portValue, String codeValue, String pinValue) {
-        showPairDialog(hostValue, java.util.Collections.emptyList(), portValue, codeValue, pinValue);
+        showPairDialog(hostValue, java.util.Collections.emptyList(), portValue, codeValue, pinValue, false);
     }
 
     private void showPairDialog(String hostValue, List<String> alternateHosts, int portValue, String codeValue, String pinValue) {
+        showPairDialog(hostValue, alternateHosts, portValue, codeValue, pinValue, false);
+    }
+
+    private void showPairDialog(String hostValue, List<String> alternateHosts, int portValue, String codeValue, String pinValue, boolean autoConnect) {
         LinearLayout form = column();
         form.setPadding(dp(22), dp(8), dp(22), 0);
         TextView note = text("O computador e o celular precisam estar na mesma rede Wi-Fi.", 10, MUTED, false);
@@ -8305,21 +8447,46 @@ public final class MainActivity extends Activity {
             dialog.dismiss();
             launchQrScanner(REQUEST_QR_PAIR, "pair");
         });
+        Runnable submitPair = () -> {
+            int selectedPort;
+            try { selectedPort = Integer.parseInt(port.getText().toString().trim()); }
+            catch (Exception error) { port.setError("Porta inválida"); return; }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("TESTANDO…");
+            note.setText("1/3 Identidade segura · 2/3 Autorização · 3/3 Teste da biblioteca");
+            bridgeClient.pair(
+                host.getText().toString().trim(),
+                alternateHosts,
+                selectedPort,
+                code.getText().toString().trim(),
+                pin.getText().toString().trim(),
+                new BridgeClient.PairCallback() {
+                    public void onSuccess() {
+                        dialog.dismiss();
+                        syncState = "connecting";
+                        syncDetail = "Identidade confirmada · testando biblioteca";
+                        showProfile();
+                    }
+                    public void onError(String error) {
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("CONECTAR");
+                        note.setText("O teste indicou o que precisa ser corrigido abaixo.");
+                        code.setError(error);
+                    }
+                }
+            );
+        };
         dialog.setOnShowListener(ignored -> {
             dialog.getWindow().setBackgroundDrawable(background(RAISED, 4, LINE, 1));
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(MUTED);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT);
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                int selectedPort;
-                try { selectedPort = Integer.parseInt(port.getText().toString()); } catch (Exception error) { port.setError("Porta inválida"); return; }
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("TESTANDO…");
-                note.setText("1/3 Identidade segura · 2/3 Autorização · 3/3 Teste da biblioteca");
-                bridgeClient.pair(host.getText().toString(), alternateHosts, selectedPort, code.getText().toString(), pin.getText().toString(), new BridgeClient.PairCallback() {
-                    public void onSuccess() { dialog.dismiss(); syncState = "connecting"; syncDetail = "Identidade confirmada · testando biblioteca"; showProfile(); }
-                    public void onError(String error) { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true); dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("CONECTAR"); note.setText("O teste indicou o que precisa ser corrigido abaixo."); code.setError(error); }
-                });
-            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> submitPair.run());
+            if (autoConnect
+                && !host.getText().toString().trim().isEmpty()
+                && !code.getText().toString().trim().isEmpty()
+                && !pin.getText().toString().trim().isEmpty()) {
+                submitPair.run();
+            }
         });
         dialog.show();
     }

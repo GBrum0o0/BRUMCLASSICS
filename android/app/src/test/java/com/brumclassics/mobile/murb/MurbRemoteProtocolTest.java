@@ -56,10 +56,13 @@ public final class MurbRemoteProtocolTest {
 
         MurbRemoteProtocol.PairingPayload uri = MurbRemoteProtocol.validateMurbUri("murb://psp?ip=192.168.1.42&port=8091&token=AB12CD&pc=SalaPC");
         check(uri != null && "192.168.1.42".equals(uri.host) && uri.port == 8091 && "psp".equals(uri.system) && "SalaPC".equals(uri.pcName), "Valid murb:// URI parsed");
+        MurbRemoteProtocol.PairingPayload desktopUri = MurbRemoteProtocol.validateMurbUri("murb://gamepad?ip=192.168.1.42&port=8089&token=ZX98YV&sys=gamepad&session=mybrum-1&pc=DesktopSala");
+        check(desktopUri != null && "192.168.1.42".equals(desktopUri.host) && desktopUri.port == 8089 && "ZX98YV".equals(desktopUri.token) && "gamepad".equals(desktopUri.system) && "DesktopSala".equals(desktopUri.pcName), "Desktop MYbrumCONTROL murb:// URI parsed");
         check(MurbRemoteProtocol.validateMurbUri("murb://gamepad?ip=127.0.0.1&port=8089&token=AB12CD") == null, "Loopback URI rejected");
         check(MurbRemoteProtocol.validateMurbUri("https://example.com?ip=192.168.1.42&token=AB12CD") == null, "Non-murb scheme rejected");
         check(MurbRemoteProtocol.parseUserInput(code) != null, "parseUserInput accepts MBC code");
         check(MurbRemoteProtocol.parseUserInput("murb://gamepad?ip=192.168.1.42&port=8089&token=AB12CD") != null, "parseUserInput accepts murb URI");
+        check(MurbRemoteProtocol.parseUserInput("brumclassics://pair?host=192.168.1.42&port=46991&code=123456&pin=AB") == null, "parseUserInput rejects brumclassics://pair URI as MURB target");
 
         System.out.println("MurbRemoteProtocolTest: OK (vector=" + code + ")");
     }
