@@ -1,5 +1,70 @@
 import SwiftUI
 
+enum CompanionWorkspaceTab: String, CaseIterable, Identifiable {
+    case control
+    case notes
+    case moments
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .control: return "CONTROLE"
+        case .notes: return "CADERNO"
+        case .moments: return "MOMENTS"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .control: return "gamecontroller.fill"
+        case .notes: return "note.text"
+        case .moments: return "photo.on.rectangle.angled"
+        }
+    }
+}
+
+enum CompanionNoteStamp: String, CaseIterable, Identifiable {
+    case checklist
+    case checkpoint
+    case timestamp
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .checklist: return "[ ] Tarefa"
+        case .checkpoint: return "• Ponto"
+        case .timestamp: return "Hora"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .checklist: return "checkmark.square"
+        case .checkpoint: return "bookmark.fill"
+        case .timestamp: return "clock.fill"
+        }
+    }
+
+    static func append(_ stamp: CompanionNoteStamp, to current: String, now: Date = Date()) -> String {
+        guard current.count < 6000 else { return String(current.prefix(6000)) }
+        let token: String
+        switch stamp {
+        case .checklist:
+            token = "[ ] "
+        case .checkpoint:
+            token = "• "
+        case .timestamp:
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm"
+            token = "[\(formatter.string(from: now))] "
+        }
+        let separator = (current.isEmpty || current.hasSuffix("\n")) ? "" : "\n"
+        return String((current + separator + token).prefix(6000))
+    }
+}
+
 enum CompanionNoteTab: String, CaseIterable, Identifiable {
     case whereStopped
     case objectives
@@ -68,11 +133,10 @@ enum CompanionNoteTab: String, CaseIterable, Identifiable {
     }
 
     func singleLinePreview(in notes: Game.Notes) -> String? {
-        let cleaned = value(in: notes)
+        value(in: notes)
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
-        return cleaned
     }
 
     static func filledCount(in notes: Game.Notes) -> Int {
@@ -95,6 +159,8 @@ enum CompanionNoteTab: String, CaseIterable, Identifiable {
 
 struct CompanionView: View {
     @EnvironmentObject private var store: AppStore
+    @State private var workspaceTab: CompanionWorkspaceTab = .control
+    @State private var telemetryExpanded = false
     @State private var gamePickerOpen = false
     @State private var activeMurbTarget: MurbRemoteLaunchTarget?
     @State private var selectedMoment: BrumMoment?
@@ -112,41 +178,65 @@ struct CompanionView: View {
         return Array((sessionMoments + otherMoments).prefix(6))
     }
 
+    private var notesModeBadge: String? {
+        if let active = store.activeGame {
+            let count = CompanionNoteTab.filledCount(in: active.notes)
+            return count > 0 ? "\(count)/4" : nil
+        }
+        return recentNotes.isEmpty ? nil : "\(recentNotes.count)"
+    }
+
+    private var momentsModeBadge: String? {
+        store.moments.isEmpty ? nil : "\(store.moments.count)"
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                PageHeader(
-                    kicker: "BRUMCOMPANION",
-                    title: "Sua segunda tela.",
-                    subtitle: "Painel de sessão, anotações e capturas em tempo real."
-                )
+            ZStack(alignment: .top) {
+                CompanionAmbientBackdrop(game: store.activeGame, online: store.connection == .online)
 
-                bridgeStatusPill
+                VStack(alignment: .leading, spacing: 18) {
+                    PageHeader(
+                        kicker: "BRUMCOMPANION",
+                        title: "Sua segunda tela.",
+                        subtitle: "Estúdio de sessão, caderno tático e capturas ao vivo."
+                    )
 
-                if case .error(let detail) = store.connection {
-                    statusNoticeBanner(icon: "exclamationmark.triangle.fill", text: detail, color: .orange)
+                    if case .error(let detail) = store.connection {
+                        statusNoticeBanner(icon: "exclamationmark.triangle.fill", text: detail, color: .orange)
+                    }
+                    if let warning = store.realtimeWarning {
+                        statusNoticeBanner(icon: "antenna.radiowaves.left.and.right.slash", text: warning, color: BrumTheme.muted)
+                    }
+
+                    CompanionSessionStage(
+                        game: store.activeGame,
+                        online: store.connection == .online,
+                        syncState: store.syncIndicatorState,
+                        pendingCount: store.pendingCount,
+                        telemetryExpanded: $telemetryExpanded,
+                        onOpenSwitch: { gamePickerOpen = true }
+                    )
+
+                    CompanionModeBar(
+                        selected: $workspaceTab,
+                        notesBadge: notesModeBadge,
+                        momentsBadge: momentsModeBadge
+                    )
+
+                    switch workspaceTab {
+                    case .control:
+                        controlWorkspace
+                    case .notes:
+                        notesWorkspace
+                    case .moments:
+                        momentsWorkspace
+                    }
                 }
-                if let warning = store.realtimeWarning {
-                    statusNoticeBanner(icon: "antenna.radiowaves.left.and.right.slash", text: warning, color: BrumTheme.muted)
-                }
-
-                CompanionSessionHero(game: store.activeGame, online: store.connection == .online)
-
-                commandDeck
-
-                PerformancePanel()
-
-                if let game = store.activeGame {
-                    CompanionNotesForm(game: game).id(game.id)
-                } else {
-                    recentNotesSection
-                }
-
-                momentsStripSection
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 36)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 36)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(BrumTheme.background.ignoresSafeArea())
@@ -163,43 +253,142 @@ struct CompanionView: View {
         }
     }
 
-    private var bridgeStatusPill: some View {
-        let online = store.connection == .online
-        return HStack(spacing: 10) {
-            ConnectionDot(state: store.syncIndicatorState)
-            Text(statusHeadline)
-                .font(.caption2.bold())
-                .tracking(0.9)
-                .foregroundStyle(online ? BrumTheme.text : BrumTheme.muted)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            if store.pendingCount > 0 {
-                Text("\(store.pendingCount) PEND.")
-                    .font(.caption2.bold())
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(BrumTheme.primary, in: Capsule())
-            } else if online {
-                Text("LAN TLS")
-                    .font(.caption2.bold())
-                    .tracking(0.8)
-                    .foregroundStyle(BrumTheme.primary)
-            }
+    @ViewBuilder
+    private var controlWorkspace: some View {
+        commandDeck
+
+        if telemetryExpanded {
+            PerformancePanel()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(BrumTheme.surface, in: Capsule())
-        .overlay(
-            Capsule().stroke(online ? BrumTheme.primary.opacity(0.32) : BrumTheme.line, lineWidth: 1)
-        )
+
+        if let game = store.activeGame {
+            quickNotePreviewCard(game: game)
+        } else if let latest = recentNotes.first {
+            quickNotePreviewCard(game: latest)
+        }
+
+        momentsStripSection
     }
 
-    private var statusHeadline: String {
-        switch store.syncIndicatorState {
-        case .synced: return "PC CONECTADO · REDE LOCAL"
-        case .syncing: return "SINCRONIZANDO COM O PC…"
-        case .unsynced: return "MODO OFFLINE · CACHE LOCAL"
+    @ViewBuilder
+    private var notesWorkspace: some View {
+        if let game = store.activeGame {
+            CompanionNotesForm(game: game).id(game.id)
+        } else {
+            recentNotesSection
+        }
+    }
+
+    @ViewBuilder
+    private var momentsWorkspace: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            captureMomentButton
+
+            if store.moments.isEmpty {
+                BrumCard {
+                    VStack(spacing: 10) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.largeTitle)
+                            .foregroundStyle(BrumTheme.muted)
+                        Text("Sua galeria está vazia")
+                            .font(.headline)
+                            .foregroundStyle(BrumTheme.text)
+                        Text("Inicie uma partida no PC para capturar momentos direto do sofá.")
+                            .font(.caption)
+                            .foregroundStyle(BrumTheme.muted)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                }
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 12)], spacing: 14) {
+                    ForEach(previewMoments) { moment in
+                        Button { selectedMoment = moment } label: {
+                            MomentTile(moment: moment)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            momentsGalleryLink
+        }
+    }
+
+    private func quickNotePreviewCard(game: Game) -> some View {
+        let preview = CompanionNoteTab.firstPreview(in: game.notes)
+        let filled = CompanionNoteTab.filledCount(in: game.notes)
+        let activeSession = store.activeGame?.id == game.id
+
+        return Button {
+            if activeSession {
+                workspaceTab = .notes
+            } else {
+                store.selectedGame = game
+            }
+        } label: {
+            BrumCard {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(BrumTheme.primary.opacity(0.14))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "bookmark.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(BrumTheme.primary)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(activeSession ? "CADERNO DA SESSÃO" : "ÚLTIMA ANOTAÇÃO · \(game.title)")
+                                .font(.caption2.bold())
+                                .tracking(1.0)
+                                .foregroundStyle(BrumTheme.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if filled > 0 {
+                                Text("\(filled)/4")
+                                    .font(.caption2.bold().monospacedDigit())
+                                    .foregroundStyle(BrumTheme.muted)
+                            }
+                        }
+                        Text(preview ?? "Toque para registrar onde você parou, objetivos, dicas ou comandos.")
+                            .font(.caption)
+                            .foregroundStyle(preview == nil ? BrumTheme.muted : BrumTheme.text)
+                            .lineLimit(2)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold())
+                        .foregroundStyle(BrumTheme.muted)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("companion-quick-note-card")
+    }
+
+    private var captureMomentButton: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                Task { await store.captureMoment() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: store.capturingMoment ? "hourglass" : "camera.viewfinder")
+                        .font(.system(size: 14, weight: .bold))
+                    Text(store.capturingMoment ? "CAPTURANDO…" : "TIRAR PRINT")
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(!store.canCaptureMoment)
+            .accessibilityIdentifier("companion-capture")
+
+            if !store.canCaptureMoment && !store.capturingMoment {
+                Text(store.connection != .online
+                     ? "Conecte o iPhone ao launcher para capturar a tela do jogo."
+                     : "Inicie um jogo pelo launcher para habilitar a captura. Não é necessário ter anotações.")
+                    .font(.caption)
+                    .foregroundStyle(BrumTheme.muted)
+            }
         }
     }
 
@@ -222,27 +411,7 @@ struct CompanionView: View {
     private var commandDeck: some View {
         VStack(alignment: .leading, spacing: 10) {
             BrumSectionLabel(text: "AÇÕES DE SOFÁ")
-
-            Button {
-                Task { await store.captureMoment() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: store.capturingMoment ? "hourglass" : "camera.viewfinder")
-                        .font(.system(size: 14, weight: .bold))
-                    Text(store.capturingMoment ? "CAPTURANDO…" : "TIRAR PRINT")
-                }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(!store.canCaptureMoment)
-            .accessibilityIdentifier("companion-capture")
-
-            if !store.canCaptureMoment && !store.capturingMoment {
-                Text(store.connection != .online
-                     ? "Conecte o iPhone ao launcher para capturar a tela do jogo."
-                     : "Inicie um jogo pelo launcher para habilitar a captura. Não é necessário ter anotações.")
-                    .font(.caption)
-                    .foregroundStyle(BrumTheme.muted)
-            }
+            captureMomentButton
 
             let showSwitch = store.canSwitchCompanionGame
             let showTrackpad = store.isPaired && store.snapshot.capabilities?.remoteTrackpad == true
@@ -379,88 +548,192 @@ struct CompanionView: View {
                 }
             }
 
-            NavigationLink { MomentsView() } label: {
-                SettingsRow(
-                    icon: "photo.on.rectangle.angled",
-                    title: "BRUMMOMENTS",
-                    detail: store.moments.isEmpty
-                        ? "Sua galeria pessoal, disponível offline"
-                        : "Ver galeria completa (\(store.moments.count) offline)"
-                )
-            }
-            .accessibilityIdentifier("companion-moments-link")
+            momentsGalleryLink
         }
+    }
+
+    private var momentsGalleryLink: some View {
+        NavigationLink { MomentsView() } label: {
+            SettingsRow(
+                icon: "photo.on.rectangle.angled",
+                title: "BRUMMOMENTS",
+                detail: store.moments.isEmpty
+                    ? "Sua galeria pessoal, disponível offline"
+                    : "Ver galeria completa (\(store.moments.count) offline)"
+            )
+        }
+        .accessibilityIdentifier("companion-moments-link")
     }
 }
 
-private struct CompanionSessionHero: View {
+private struct CompanionAmbientBackdrop: View {
     let game: Game?
     let online: Bool
 
     var body: some View {
-        if let game {
-            HStack(alignment: .center, spacing: 14) {
-                GameCoverView(game: game, cornerRadius: 10)
-                    .frame(width: 76, height: 106)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(BrumTheme.line, lineWidth: 1))
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(online ? "● AO VIVO NO PC" : "ÚLTIMA SESSÃO · CACHE")
+        ZStack {
+            if let game {
+                GamingArtwork(game: game)
+                    .blur(radius: 26)
+                    .opacity(online ? 0.24 : 0.14)
+                    .scaleEffect(1.08)
+            } else {
+                RadialGradient(
+                    colors: [BrumTheme.primary.opacity(online ? 0.11 : 0.05), .clear],
+                    center: .topTrailing,
+                    startRadius: 10,
+                    endRadius: 240
+                )
+            }
+            LinearGradient(
+                colors: [BrumTheme.background.opacity(0.18), BrumTheme.background.opacity(0.84), BrumTheme.background],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .frame(height: 220)
+        .clipped()
+        .allowsHitTesting(false)
+    }
+}
+
+private struct CompanionModeBar: View {
+    @Binding var selected: CompanionWorkspaceTab
+    let notesBadge: String?
+    let momentsBadge: String?
+
+    private func badge(for tab: CompanionWorkspaceTab) -> String? {
+        switch tab {
+        case .control: return nil
+        case .notes: return notesBadge
+        case .moments: return momentsBadge
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(CompanionWorkspaceTab.allCases) { tab in
+                let isSelected = selected == tab
+                Button { selected = tab } label: {
+                    VStack(spacing: 9) {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.icon)
+                                .font(.system(size: 10, weight: .bold))
+                            Text(tab.title)
+                                .font(.system(size: 11, weight: .heavy))
+                                .tracking(1.3)
+                            if let count = badge(for: tab) {
+                                Text(count)
+                                    .font(.caption2.bold().monospacedDigit())
+                                    .foregroundStyle(isSelected ? .black : BrumTheme.primary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(isSelected ? BrumTheme.primary : BrumTheme.primary.opacity(0.16), in: Capsule())
+                            }
+                        }
+                        .foregroundStyle(isSelected ? BrumTheme.text : BrumTheme.muted)
+
+                        Rectangle()
+                            .fill(isSelected ? BrumTheme.primary : Color.clear)
+                            .frame(height: 2)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("companion-mode-\(tab.rawValue)")
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(BrumTheme.line).frame(height: 1)
+        }
+    }
+}
+
+private struct CompanionSessionStage: View {
+    @EnvironmentObject private var store: AppStore
+    let game: Game?
+    let online: Bool
+    let syncState: SyncIndicatorState
+    let pendingCount: Int
+    @Binding var telemetryExpanded: Bool
+    let onOpenSwitch: () -> Void
+
+    private var statusHeadline: String {
+        switch syncState {
+        case .synced: return "PC CONECTADO · REDE LOCAL"
+        case .syncing: return "SINCRONIZANDO COM O PC…"
+        case .unsynced: return "MODO OFFLINE · CACHE LOCAL"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                ConnectionDot(state: syncState)
+                Text(statusHeadline)
+                    .font(.caption2.bold())
+                    .tracking(0.9)
+                    .foregroundStyle(online ? BrumTheme.text : BrumTheme.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if pendingCount > 0 {
+                    Text("\(pendingCount) PEND.")
                         .font(.caption2.bold())
-                        .tracking(1.1)
-                        .foregroundStyle(online ? BrumTheme.primary : BrumTheme.muted)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background((online ? BrumTheme.primary : BrumTheme.muted).opacity(0.14), in: Capsule())
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(BrumTheme.primary, in: Capsule())
+                } else if online {
+                    Text("LAN TLS")
+                        .font(.caption2.bold())
+                        .tracking(0.8)
+                        .foregroundStyle(BrumTheme.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(BrumTheme.primary.opacity(0.14), in: Capsule())
+                }
+            }
 
-                    Text(game.title)
-                        .font(.title3.weight(.black))
-                        .foregroundStyle(BrumTheme.text)
-                        .lineLimit(2)
+            if let game {
+                HStack(alignment: .center, spacing: 14) {
+                    GameCoverView(game: game, cornerRadius: 10)
+                        .frame(width: 76, height: 106)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(BrumTheme.line, lineWidth: 1))
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(online ? "● AO VIVO NO PC" : "ÚLTIMA SESSÃO · CACHE")
+                            .font(.caption2.bold())
+                            .tracking(1.1)
+                            .foregroundStyle(online ? BrumTheme.primary : BrumTheme.muted)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background((online ? BrumTheme.primary : BrumTheme.muted).opacity(0.14), in: Capsule())
 
-                    Text([game.platform.uppercased(), game.genre.uppercased(), game.playtimeLabel]
-                        .filter { !$0.isEmpty }
-                        .joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(BrumTheme.muted)
-                        .lineLimit(1)
+                        Text(game.title)
+                            .font(.title3.weight(.black))
+                            .foregroundStyle(BrumTheme.text)
+                            .lineLimit(2)
 
-                    if game.achievementsAvailable, let total = game.achievementsTotal, total > 0 {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ProgressView(value: Double(game.achievementProgress), total: 100)
-                                .tint(BrumTheme.primary)
-                            Text("\(game.achievementsCollected ?? 0)/\(total) conquistas (\(game.achievementProgress)%)")
-                                .font(.caption2.bold())
-                                .foregroundStyle(BrumTheme.primary)
+                        Text([game.platform.uppercased(), game.genre.uppercased(), game.playtimeLabel]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(BrumTheme.muted)
+                            .lineLimit(1)
+
+                        if game.achievementsAvailable, let total = game.achievementsTotal, total > 0 {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ProgressView(value: Double(game.achievementProgress), total: 100)
+                                    .tint(BrumTheme.primary)
+                                Text("\(game.achievementsCollected ?? 0)/\(total) conquistas (\(game.achievementProgress)%)")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(BrumTheme.primary)
+                            }
                         }
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                ZStack {
-                    BrumTheme.elevated
-                    GamingArtwork(game: game)
-                    LinearGradient(
-                        colors: [BrumTheme.background, BrumTheme.background.opacity(0.88), BrumTheme.background.opacity(0.55)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    LinearGradient(
-                        colors: [BrumTheme.background.opacity(0.25), BrumTheme.background.opacity(0.92)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(online ? BrumTheme.primary.opacity(0.35) : BrumTheme.line, lineWidth: 1)
-            )
-        } else {
-            BrumCard {
+            } else {
                 HStack(alignment: .top, spacing: 14) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 12)
@@ -478,13 +751,117 @@ private struct CompanionSessionHero: View {
                         Text("Pronto para acompanhar sua partida")
                             .font(.headline.bold())
                             .foregroundStyle(BrumTheme.text)
-                        Text("Abra um jogo no BRUMCLASSICS OFICIAL ou escolha um título pelo botão Trocar Jogo. Suas anotações salvas continuam disponíveis abaixo.")
+                        Text("Inicie um jogo no BRUMCLASSICS OFICIAL ou escolha um título pelo Trocar Jogo.")
                             .font(.caption)
                             .foregroundStyle(BrumTheme.muted)
+                        if store.canSwitchCompanionGame {
+                            Button("ESCOLHER JOGO NO PC", action: onOpenSwitch)
+                                .font(.caption2.bold())
+                                .tracking(0.8)
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(BrumTheme.primary, in: Capsule())
+                                .padding(.top, 2)
+                        }
                     }
                 }
             }
+
+            CompanionPulseStrip(telemetryExpanded: $telemetryExpanded)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                BrumTheme.surface
+                if let game {
+                    GamingArtwork(game: game)
+                    LinearGradient(
+                        colors: [BrumTheme.background.opacity(0.95), BrumTheme.background.opacity(0.86), BrumTheme.background.opacity(0.68)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    LinearGradient(
+                        colors: [BrumTheme.background.opacity(0.32), BrumTheme.background.opacity(0.95)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(online && game != nil ? BrumTheme.primary.opacity(0.38) : BrumTheme.line, lineWidth: 1)
+        )
+    }
+}
+
+private struct CompanionPulseStrip: View {
+    @EnvironmentObject private var store: AppStore
+    @Binding var telemetryExpanded: Bool
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
+            let value = store.snapshot.performance
+            let live = value?.isLive(
+                gameID: store.snapshot.companion?.gameId,
+                connected: store.connection == .online,
+                receivedUptime: store.performanceReceivedUptime,
+                nowUptime: ProcessInfo.processInfo.systemUptime
+            ) == true
+
+            let fpsText = live && value?.fps.available == true ? String(format: "%.0f", value?.fps.value ?? 0) : "—"
+            let cpuText = live && value?.cpu.available == true ? String(format: "%.0f%%", value?.cpu.usagePercent ?? 0) : "—"
+            let gpuText = live && value?.gpu.available == true ? String(format: "%.0f%%", value?.gpu.usagePercent ?? 0) : "—"
+            let tempText = live && value?.gpu.available == true ? String(format: "%.0f°", value?.gpu.temperatureC ?? 0) : "—"
+
+            HStack(spacing: 8) {
+                pulsePill(label: "FPS", value: fpsText, highlight: live && value?.fps.available == true)
+                pulsePill(label: "CPU", value: cpuText, highlight: false)
+                pulsePill(label: "GPU", value: gpuText, highlight: false)
+                pulsePill(label: "TEMP", value: tempText, highlight: false)
+
+                Button {
+                    telemetryExpanded.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("HUD")
+                            .font(.caption2.bold())
+                            .tracking(0.8)
+                        Image(systemName: telemetryExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(telemetryExpanded ? .black : BrumTheme.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(telemetryExpanded ? BrumTheme.primary : BrumTheme.elevated, in: Capsule())
+                    .overlay(Capsule().stroke(telemetryExpanded ? Color.clear : BrumTheme.primary.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("companion-hud-toggle")
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    private func pulsePill(label: String, value: String, highlight: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: 9, weight: .bold))
+                .tracking(1.0)
+                .foregroundStyle(BrumTheme.muted)
+            Text(value)
+                .font(.caption.bold().monospacedDigit())
+                .foregroundStyle(highlight ? BrumTheme.primary : BrumTheme.text)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(BrumTheme.elevated.opacity(0.88), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(BrumTheme.line, lineWidth: 1))
     }
 }
 
@@ -587,32 +964,63 @@ struct CompanionNotesForm: View {
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: 14) {
                     ForEach(CompanionNoteTab.allCases) { tab in
                         let selected = activeTab == tab
                         let filled = tab.hasContent(in: draft)
                         Button { activeTab = tab } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: tab.icon)
-                                    .font(.caption2.bold())
-                                Text(tab.title.uppercased())
-                                    .font(.caption2.bold())
-                                if filled {
-                                    Circle()
-                                        .fill(selected ? Color.black : BrumTheme.primary)
-                                        .frame(width: 6, height: 6)
+                            VStack(spacing: 7) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: tab.icon)
+                                        .font(.caption2.bold())
+                                    Text(tab.shortTitle)
+                                        .font(.caption2.bold())
+                                        .tracking(0.9)
+                                    if filled {
+                                        Circle()
+                                            .fill(BrumTheme.primary)
+                                            .frame(width: 5, height: 5)
+                                    }
                                 }
+                                .foregroundStyle(selected ? BrumTheme.text : BrumTheme.muted)
+
+                                Rectangle()
+                                    .fill(selected ? BrumTheme.primary : Color.clear)
+                                    .frame(height: 2)
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .foregroundStyle(selected ? Color.black : BrumTheme.text)
-                            .background(selected ? BrumTheme.primary : BrumTheme.surface, in: Capsule())
-                            .overlay(Capsule().stroke(selected ? Color.clear : BrumTheme.line, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("companion-note-tab-\(tab.rawValue)")
                     }
                 }
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(BrumTheme.line).frame(height: 1)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(CompanionNoteStamp.allCases) { stamp in
+                    Button {
+                        let next = CompanionNoteStamp.append(stamp, to: activeTab.value(in: draft))
+                        activeTab.setValue(next, in: &draft)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: stamp.icon)
+                                .font(.caption2.bold())
+                                .foregroundStyle(BrumTheme.primary)
+                            Text(stamp.label)
+                                .font(.caption2.bold())
+                                .foregroundStyle(BrumTheme.text)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(BrumTheme.surface, in: Capsule())
+                        .overlay(Capsule().stroke(BrumTheme.line, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("companion-note-stamp-\(stamp.rawValue)")
+                }
+                Spacer(minLength: 0)
             }
 
             BrumCard {
@@ -638,7 +1046,7 @@ struct CompanionNotesForm: View {
                                 .allowsHitTesting(false)
                         }
                         TextEditor(text: currentTextBinding)
-                            .frame(minHeight: 132)
+                            .frame(minHeight: 148)
                             .padding(4)
                             .scrollContentBackground(.hidden)
                             .foregroundStyle(BrumTheme.text)

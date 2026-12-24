@@ -3,8 +3,10 @@ package com.brumclassics.mobile;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -138,6 +140,32 @@ public final class MobileUiRules {
     /** Returns true only when both the user preference and system animators are enabled. */
     public static boolean shouldAnimate(boolean smoothAnimationsPref, boolean systemAnimatorsEnabled) {
         return smoothAnimationsPref && systemAnimatorsEnabled;
+    }
+
+    /** Appends a quick tactical stamp token to Companion notes, clamping at 6000 chars. */
+    public static String appendCompanionNoteStamp(String current, String stampToken) {
+        return appendCompanionNoteStamp(current, stampToken, LocalTime.now());
+    }
+
+    static String appendCompanionNoteStamp(String current, String stampToken, LocalTime now) {
+        String base = current == null ? "" : current;
+        if (base.length() >= 6000) {
+            return base.substring(0, 6000);
+        }
+        String prefix;
+        if ("checklist".equals(stampToken)) {
+            prefix = "[ ] ";
+        } else if ("checkpoint".equals(stampToken)) {
+            prefix = "• ";
+        } else if ("timestamp".equals(stampToken)) {
+            LocalTime t = now == null ? LocalTime.NOON : now;
+            prefix = "[" + t.format(DateTimeFormatter.ofPattern("HH:mm")) + "] ";
+        } else {
+            return base;
+        }
+        String separator = (base.isEmpty() || base.endsWith("\n")) ? "" : "\n";
+        String combined = base + separator + prefix;
+        return combined.length() > 6000 ? combined.substring(0, 6000) : combined;
     }
 
     private static <T> String safeTitle(Function<T, String> titleFn, T item) {

@@ -248,6 +248,8 @@ public final class MainActivity extends Activity {
     private org.json.JSONObject sessionStatus = new org.json.JSONObject();
     private org.json.JSONObject companion = new org.json.JSONObject();
     private int companionNoteTab = 0;
+    private int companionWorkspaceTab = 0;
+    private boolean companionTelemetryExpanded = false;
     private CompanionSwitchDialog companionSwitchDialog;
     private CompanionTrackpadDialog companionTrackpadDialog;
     private org.json.JSONObject performance = new org.json.JSONObject();
@@ -914,14 +916,18 @@ public final class MainActivity extends Activity {
         performanceValues.clear();
         performancePanel = null;
         ScrollView scroll = scroll(); LinearLayout page = page(); scroll.addView(page);
+        android.graphics.drawable.GradientDrawable halo = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(30, 157, 255, 59), BG});
+        scroll.setBackground(halo);
         page.addView(brandHeader("BRUMCOMPANION"));
         if (!companion.optBoolean("active", false)) addTuchoEntry(page);
-        page.addView(text("Sua segunda tela.", 28, TEXT, true), margins(-1, 24, -1, 6));
-        page.addView(text("Painel de sessão, anotações e capturas em tempo real.", 11, MUTED, false));
+        page.addView(text("Sua segunda tela.", 28, TEXT, true), margins(-1, 22, -1, 5));
+        page.addView(text("Estúdio de sessão, caderno tático e capturas ao vivo.", 11, MUTED, false));
         if (!bridgeClient.isConfigured()) {
             LinearLayout offline = column();
             offline.setPadding(dp(16), dp(16), dp(16), dp(16));
-            offline.setBackground(background(SURFACE, 12, LINE, 1));
+            offline.setBackground(background(SURFACE, 14, LINE, 1));
             offline.addView(eyebrow("AGUARDANDO PAREAMENTO"));
             offline.addView(text("Conecte este celular em PERFIL para identificar o jogo ativo.", 13, TEXT, true), margins(-1, 6, -1, 0));
             offline.addView(text("As anotações já armazenadas continuam disponíveis na Biblioteca.", 10, MUTED, false), margins(-1, 6, -1, 0));
@@ -931,37 +937,39 @@ public final class MainActivity extends Activity {
 
         boolean isOnline = "connected".equals(syncState);
         int pendingCount = bridgeClient.pendingCompanionNotes();
-        LinearLayout statusPill = row();
-        statusPill.setGravity(Gravity.CENTER_VERTICAL);
-        statusPill.setPadding(dp(12), dp(8), dp(12), dp(8));
-        statusPill.setBackground(background(SURFACE, 20, isOnline ? Color.argb(90, 157, 255, 59) : LINE, 1));
-        TextView dot = text("●", 10, isOnline ? ACCENT : MUTED, true);
-        statusPill.addView(dot);
-        TextView liveStatus = text(isOnline ? "PC CONECTADO · REDE LOCAL" : syncDetail.toUpperCase(Locale.ROOT), 9, isOnline ? TEXT : MUTED, true);
-        liveStatus.setLetterSpacing(.08f);
-        statusPill.addView(liveStatus, new LinearLayout.LayoutParams(0, -2, 1));
-        ((LinearLayout.LayoutParams) liveStatus.getLayoutParams()).setMargins(dp(8), 0, 0, 0);
-        if (pendingCount > 0) {
-            TextView pendBadge = text(pendingCount + " PEND.", 8, BG, true);
-            pendBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
-            pendBadge.setBackground(background(ACCENT, 10, Color.TRANSPARENT, 0));
-            statusPill.addView(pendBadge);
-        } else if (isOnline) {
-            TextView tlsBadge = text("LAN TLS", 8, ACCENT, true);
-            statusPill.addView(tlsBadge);
-        }
-        page.addView(statusPill, margins(-1, 16, -1, 14));
-
         String activeGameId = companion.optString("gameId", "");
         Game activeGame = null;
         for (Game candidate : games) if (candidate.id.equals(activeGameId)) { activeGame = candidate; break; }
         boolean hasActiveSession = companion.optBoolean("active", false) && activeGame != null;
 
+        // Palco integrado da sessao: pílula de ponte + hero/ocioso + Fita de Pulso Ao Vivo (FPS · CPU · GPU · TEMP) + toggle HUD
+        LinearLayout stageCard = column();
+        stageCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        stageCard.setBackground(background(SURFACE, 16, (isOnline && hasActiveSession) ? Color.argb(95, 157, 255, 59) : LINE, 1));
+
+        LinearLayout statusRow = row();
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusRow.addView(text("●", 10, isOnline ? ACCENT : MUTED, true));
+        TextView liveStatus = text(isOnline ? "PC CONECTADO · REDE LOCAL" : syncDetail.toUpperCase(Locale.ROOT), 9, isOnline ? TEXT : MUTED, true);
+        liveStatus.setLetterSpacing(.08f);
+        statusRow.addView(liveStatus, new LinearLayout.LayoutParams(0, -2, 1f));
+        ((LinearLayout.LayoutParams) liveStatus.getLayoutParams()).setMargins(dp(7), 0, 0, 0);
+        if (pendingCount > 0) {
+            TextView pendBadge = text(pendingCount + " PEND.", 8, BG, true);
+            pendBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+            pendBadge.setBackground(background(ACCENT, 10, Color.TRANSPARENT, 0));
+            statusRow.addView(pendBadge);
+        } else if (isOnline) {
+            TextView tlsBadge = text("LAN TLS", 8, ACCENT, true);
+            tlsBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+            tlsBadge.setBackground(background(Color.argb(30, 157, 255, 59), 10, Color.TRANSPARENT, 0));
+            statusRow.addView(tlsBadge);
+        }
+        stageCard.addView(statusRow, margins(-1, 0, -1, 14));
+
         if (hasActiveSession) {
             LinearLayout hero = row();
             hero.setGravity(Gravity.CENTER_VERTICAL);
-            hero.setPadding(dp(14), dp(14), dp(14), dp(14));
-            hero.setBackground(background(SURFACE, 12, isOnline ? Color.argb(95, 157, 255, 59) : LINE, 1));
             hero.addView(cover(activeGame, 76, 106), new LinearLayout.LayoutParams(dp(76), dp(106)));
             LinearLayout heroCopy = column();
             TextView liveBadge = text(isOnline ? "● AO VIVO NO PC" : "ÚLTIMA SESSÃO · CACHE", 8, isOnline ? ACCENT : MUTED, true);
@@ -981,19 +989,102 @@ public final class MainActivity extends Activity {
                 heroCopy.addView(text(unlocked + "/" + total + " conquistas (" + pct + "%)", 8, ACCENT, true));
             }
             hero.addView(heroCopy, weightedMargins(14, 0, 0, 0));
-            page.addView(hero, margins(-1, 0, -1, 14));
+            stageCard.addView(hero, margins(-1, 0, -1, 14));
         } else {
-            LinearLayout idle = column();
-            idle.setPadding(dp(16), dp(16), dp(16), dp(16));
-            idle.setBackground(background(SURFACE, 12, LINE, 1));
-            idle.addView(eyebrow(isOnline ? "AGUARDANDO SESSÃO NO PC" : "SEM SESSÃO ATIVA"));
-            idle.addView(text("Pronto para acompanhar sua partida", 16, TEXT, true), margins(-1, 6, -1, 0));
-            idle.addView(text("Inicie um jogo no computador ou escolha um título pelo botão Trocar Jogo. Suas anotações salvas continuam disponíveis abaixo.", 10, MUTED, false), margins(-1, 6, -1, 0));
-            page.addView(idle, margins(-1, 0, -1, 14));
+            LinearLayout idleCopy = column();
+            idleCopy.addView(eyebrow(isOnline ? "AGUARDANDO SESSÃO NO PC" : "SEM SESSÃO ATIVA"));
+            idleCopy.addView(text("Pronto para acompanhar sua partida", 16, TEXT, true), margins(-1, 5, -1, 0));
+            idleCopy.addView(text("Inicie um jogo no PC ou escolha pelo Trocar Jogo.", 10, MUTED, false), margins(-1, 4, -1, 0));
+            Button pickBtn = button("ESCOLHER JOGO NO PC");
+            pickBtn.setTextSize(8);
+            pickBtn.setTextColor(BG);
+            pickBtn.setBackground(background(ACCENT, 14, Color.TRANSPARENT, 0));
+            pickBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+            pickBtn.setOnClickListener(v -> openCompanionLibrary());
+            idleCopy.addView(pickBtn, margins(-2, 10, -1, 0, 32));
+            stageCard.addView(idleCopy, margins(-1, 0, -1, 14));
         }
 
-        page.addView(sectionHeading("AÇÕES DE SOFÁ", "", null), margins(-1, 2, -1, 8));
-        Button capture = primaryButton("CAPTURAR MOMENTO");
+        // Fita de Pulso Ao Vivo (FPS · CPU · GPU · TEMP) + botão HUD
+        LinearLayout pulseRow = row();
+        pulseRow.setGravity(Gravity.CENTER_VERTICAL);
+        pulseRow.addView(pulseCell("pulseFps", "FPS", true), weightedMargins(0, 0, 5, 0));
+        pulseRow.addView(pulseCell("pulseCpu", "CPU", false), weightedMargins(0, 0, 5, 0));
+        pulseRow.addView(pulseCell("pulseGpu", "GPU", false), weightedMargins(0, 0, 5, 0));
+        pulseRow.addView(pulseCell("pulseTemp", "TEMP", false), weightedMargins(0, 0, 6, 0));
+        Button hudBtn = button(companionTelemetryExpanded ? "HUD ▲" : "HUD ▼");
+        hudBtn.setTextSize(8);
+        hudBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        hudBtn.setTextColor(companionTelemetryExpanded ? BG : ACCENT);
+        hudBtn.setBackground(background(companionTelemetryExpanded ? ACCENT : RAISED, 14, companionTelemetryExpanded ? Color.TRANSPARENT : Color.argb(90, 157, 255, 59), 1));
+        pulseRow.addView(hudBtn, new LinearLayout.LayoutParams(-2, dp(38)));
+        stageCard.addView(pulseRow);
+        page.addView(stageCard, margins(-1, 16, -1, 16));
+
+        // Contagem previa para barra de modos editorial (CONTROLE / CADERNO / MOMENTS)
+        final List<Moment> allMoments = momentRepository.all();
+        final List<Game> recentNoteGames = new ArrayList<>();
+        for (Game g : games) {
+            if (recentNoteGames.size() >= 4) break;
+            if (bridgeClient.hasCompanionNotes(g)) recentNoteGames.add(g);
+        }
+
+        // Barra de modos editorial com sublinhado lime 2dp (estilo titlebar Desktop)
+        LinearLayout modeBar = column();
+        LinearLayout modeButtonsRow = row();
+        String[] modeNames = {"CONTROLE", "CADERNO", "MOMENTS"};
+        if (companionWorkspaceTab < 0 || companionWorkspaceTab > 2) companionWorkspaceTab = 0;
+        final Button[] modeBtns = new Button[3];
+        final View[] modeBars = new View[3];
+        for (int i = 0; i < 3; i++) {
+            LinearLayout tabCol = column();
+            String label = modeNames[i];
+            if (i == 2 && !allMoments.isEmpty()) label += " (" + allMoments.size() + ")";
+            if (i == 1 && !hasActiveSession && !recentNoteGames.isEmpty()) label += " (" + recentNoteGames.size() + ")";
+            Button mb = button(label);
+            mb.setTextSize(9);
+            mb.setBackgroundColor(Color.TRANSPARENT);
+            mb.setPadding(dp(4), dp(8), dp(4), dp(8));
+            View bar = new View(this);
+            bar.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(2)));
+            tabCol.addView(mb, new LinearLayout.LayoutParams(-1, -2));
+            tabCol.addView(bar);
+            modeBtns[i] = mb;
+            modeBars[i] = bar;
+            modeButtonsRow.addView(tabCol, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        modeBar.addView(modeButtonsRow);
+        View hairline = new View(this);
+        hairline.setBackgroundColor(LINE);
+        modeBar.addView(hairline, new LinearLayout.LayoutParams(-1, dp(1)));
+        page.addView(modeBar, margins(-1, 0, -1, 16));
+
+        // Os 3 workspaces permanecem montados em memoria (alternando visibilidade) para nao descartar rascunhos
+        LinearLayout controlPane = column();
+        LinearLayout notesPane = column();
+        LinearLayout momentsPane = column();
+        page.addView(controlPane);
+        page.addView(notesPane);
+        page.addView(momentsPane);
+
+        Runnable applyWorkspaceTab = () -> {
+            for (int i = 0; i < 3; i++) {
+                boolean active = (i == companionWorkspaceTab);
+                modeBtns[i].setTextColor(active ? TEXT : MUTED);
+                modeBars[i].setBackgroundColor(active ? ACCENT : Color.TRANSPARENT);
+            }
+            controlPane.setVisibility(companionWorkspaceTab == 0 ? View.VISIBLE : View.GONE);
+            notesPane.setVisibility(companionWorkspaceTab == 1 ? View.VISIBLE : View.GONE);
+            momentsPane.setVisibility(companionWorkspaceTab == 2 ? View.VISIBLE : View.GONE);
+        };
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            modeBtns[i].setOnClickListener(v -> { companionWorkspaceTab = idx; applyWorkspaceTab.run(); });
+        }
+
+        // === ABA 0: CONTROLE ===
+        controlPane.addView(sectionHeading("AÇÕES DE SOFÁ", "", null), margins(-1, 0, -1, 8));
+        Button capture = primaryButton("TIRAR PRINT");
         capture.setEnabled(hasActiveSession && isOnline);
         capture.setAlpha(hasActiveSession && isOnline ? 1f : .45f);
         if (hasActiveSession) {
@@ -1002,9 +1093,9 @@ public final class MainActivity extends Activity {
         } else {
             capture.setOnClickListener(v -> Toast.makeText(this, "Inicie um jogo no PC para capturar a tela.", Toast.LENGTH_SHORT).show());
         }
-        page.addView(capture, margins(-1, 0, -1, 8, 48));
+        controlPane.addView(capture, margins(-1, 0, -1, 8, 48));
         if (!hasActiveSession || !isOnline) {
-            page.addView(text(isOnline ? "Inicie um jogo pelo launcher para liberar a captura de tela." : "Conecte este celular ao launcher para capturar a tela do jogo.", 9, MUTED, false), margins(-1, 0, -1, 10));
+            controlPane.addView(text(isOnline ? "Inicie um jogo pelo launcher para liberar a captura de tela." : "Conecte este celular ao launcher para capturar a tela do jogo.", 9, MUTED, false), margins(-1, 0, -1, 10));
         }
 
         LinearLayout quickActions = row();
@@ -1027,32 +1118,85 @@ public final class MainActivity extends Activity {
         } else {
             quickActions.addView(computerLibrary, new LinearLayout.LayoutParams(-1, dp(46)));
         }
-        page.addView(quickActions, margins(-1, 0, -1, 14));
+        controlPane.addView(quickActions, margins(-1, 0, -1, 14));
 
-        // Reserve a container even before the first sample; events only update it,
-        // so a session can begin without rebuilding the user's note editor.
+        // Telemetria completa expandivel sob demanda pelo botao HUD
         performancePanel = column();
-        page.addView(performancePanel, margins(-1, 0, -1, 14));
+        controlPane.addView(performancePanel, margins(-1, 0, -1, 14));
         addPerformancePanel(performancePanel);
+        performancePanel.setVisibility(companionTelemetryExpanded ? View.VISIBLE : View.GONE);
+        hudBtn.setOnClickListener(v -> {
+            companionTelemetryExpanded = !companionTelemetryExpanded;
+            hudBtn.setText(companionTelemetryExpanded ? "HUD ▲" : "HUD ▼");
+            hudBtn.setTextColor(companionTelemetryExpanded ? BG : ACCENT);
+            hudBtn.setBackground(background(companionTelemetryExpanded ? ACCENT : RAISED, 14, companionTelemetryExpanded ? Color.TRANSPARENT : Color.argb(90, 157, 255, 59), 1));
+            if (performancePanel != null) performancePanel.setVisibility(companionTelemetryExpanded ? View.VISIBLE : View.GONE);
+        });
 
-        if (!hasActiveSession) {
-            page.addView(sectionHeading("ANOTAÇÕES RECENTES", "", null), margins(-1, 12, -1, 10));
-            int shown = 0;
-            for (Game game : games) {
-                if (shown >= 4 || !bridgeClient.hasCompanionNotes(game)) continue;
-                org.json.JSONObject gNotes = bridgeClient.companionNotes(game);
-                String preview = firstCompanionNotePreview(gNotes);
-                LinearLayout noteRow = row(); noteRow.setGravity(Gravity.CENTER_VERTICAL); noteRow.setPadding(dp(12), dp(12), dp(12), dp(12)); noteRow.setBackground(background(SURFACE, 12, LINE, 1));
-                noteRow.addView(cover(game, 46, 64), new LinearLayout.LayoutParams(dp(46), dp(64)));
-                LinearLayout copy = column();
-                copy.addView(text(game.title, 12, TEXT, true));
-                if (!preview.isEmpty()) copy.addView(text(preview, 9, MUTED, false), margins(-1, 3, -1, 0));
-                copy.addView(text("OFFLINE · TOCAR PARA EDITAR", 7, ACCENT, true), margins(-1, 4, -1, 0));
-                noteRow.addView(copy, weightedMargins(12, 0, 6, 0));
-                noteRow.setOnClickListener(v -> showDetails(game));
-                page.addView(noteRow, margins(-1, 0, -1, 8)); shown++;
+        // Acesso rapido ao Caderno na aba Controle
+        Game noteCardTarget = hasActiveSession ? activeGame : (recentNoteGames.isEmpty() ? null : recentNoteGames.get(0));
+        if (noteCardTarget != null) {
+            org.json.JSONObject targetNotes = bridgeClient.companionNotes(noteCardTarget);
+            String previewLine = firstCompanionNotePreview(targetNotes);
+            LinearLayout quickNote = row();
+            quickNote.setGravity(Gravity.CENTER_VERTICAL);
+            quickNote.setPadding(dp(12), dp(12), dp(12), dp(12));
+            quickNote.setBackground(background(SURFACE, 14, LINE, 1));
+            LinearLayout qCopy = column();
+            qCopy.addView(eyebrow(hasActiveSession ? "CADERNO DA SESSÃO" : "ÚLTIMA ANOTAÇÃO · " + noteCardTarget.title));
+            qCopy.addView(text(previewLine.isEmpty() ? "Toque para registrar onde parou, objetivos ou dicas." : previewLine, 11, previewLine.isEmpty() ? MUTED : TEXT, false), margins(-1, 4, -1, 0));
+            quickNote.addView(qCopy, weightedMargins(0, 0, 8, 0));
+            quickNote.addView(text("›", 18, MUTED, true));
+            quickNote.setOnClickListener(v -> {
+                if (hasActiveSession) {
+                    companionWorkspaceTab = 1;
+                    applyWorkspaceTab.run();
+                } else {
+                    showDetails(noteCardTarget);
+                }
+            });
+            controlPane.addView(quickNote, margins(-1, 0, -1, 14));
+        }
+
+        controlPane.addView(sectionHeading("BRUMMOMENTS", allMoments.isEmpty() ? "" : allMoments.size() + " CAPTURAS", null), margins(-1, 4, -1, 10));
+        if (!allMoments.isEmpty()) {
+            HorizontalScrollView momentScroll = new HorizontalScrollView(this);
+            momentScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout strip = row();
+            momentScroll.addView(strip);
+            int limit = Math.min(6, allMoments.size());
+            for (int i = 0; i < limit; i++) {
+                strip.addView(buildMomentTile(allMoments.get(i)), margins(172, 0, 10, 0));
             }
-            if (shown == 0) page.addView(text("Nenhuma anotação criada ainda.", 10, MUTED, false));
+            controlPane.addView(momentScroll, margins(-1, 0, -1, 10));
+        }
+        Button galleryCtrl = button(allMoments.isEmpty() ? "ABRIR BRUMMOMENTS (GALERIA OFFLINE)" : "VER GALERIA COMPLETA (" + allMoments.size() + ")");
+        galleryCtrl.setTextSize(9);
+        galleryCtrl.setTextColor(TEXT);
+        galleryCtrl.setBackground(background(SURFACE, 12, LINE, 1));
+        galleryCtrl.setOnClickListener(v -> showMoments());
+        controlPane.addView(galleryCtrl, margins(-1, 0, -1, 0, 48));
+
+        // === ABA 1: CADERNO ===
+        if (!hasActiveSession) {
+            notesPane.addView(sectionHeading("ANOTAÇÕES RECENTES", "", null), margins(-1, 0, -1, 10));
+            if (recentNoteGames.isEmpty()) {
+                notesPane.addView(text("Nenhuma anotação criada ainda. Suas anotações salvas aparecerão aqui offline.", 10, MUTED, false));
+            } else {
+                for (Game game : recentNoteGames) {
+                    org.json.JSONObject gNotes = bridgeClient.companionNotes(game);
+                    String preview = firstCompanionNotePreview(gNotes);
+                    LinearLayout noteRow = row(); noteRow.setGravity(Gravity.CENTER_VERTICAL); noteRow.setPadding(dp(12), dp(12), dp(12), dp(12)); noteRow.setBackground(background(SURFACE, 14, LINE, 1));
+                    noteRow.addView(cover(game, 46, 64), new LinearLayout.LayoutParams(dp(46), dp(64)));
+                    LinearLayout copy = column();
+                    copy.addView(text(game.title, 12, TEXT, true));
+                    if (!preview.isEmpty()) copy.addView(text(preview, 9, MUTED, false), margins(-1, 3, -1, 0));
+                    copy.addView(text("OFFLINE · TOCAR PARA EDITAR", 7, ACCENT, true), margins(-1, 4, -1, 0));
+                    noteRow.addView(copy, weightedMargins(12, 0, 6, 0));
+                    noteRow.setOnClickListener(v -> showDetails(game));
+                    notesPane.addView(noteRow, margins(-1, 0, -1, 8));
+                }
+            }
         } else {
             final Game game = activeGame;
             org.json.JSONObject notes = bridgeClient.companionNotes(game);
@@ -1060,15 +1204,14 @@ public final class MainActivity extends Activity {
             boolean conflict = notes.optBoolean("conflict", false);
             LinearLayout notesHeader = row();
             notesHeader.setGravity(Gravity.CENTER_VERTICAL);
-            TextView secLabel = eyebrow("CADERNO DA SESSÃO");
-            notesHeader.addView(secLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+            notesHeader.addView(eyebrow("CADERNO DA SESSÃO"), new LinearLayout.LayoutParams(0, -2, 1f));
             String noteState = conflict ? "CONFLITO" : pending ? "PENDENTE" : "SINCRONIZADO";
             int badgeTone = conflict ? Color.rgb(255, 184, 77) : pending ? MUTED : ACCENT;
             TextView statePill = text(noteState, 7, badgeTone, true);
             statePill.setPadding(dp(8), dp(3), dp(8), dp(3));
             statePill.setBackground(background(RAISED, 10, Color.TRANSPARENT, 0));
             notesHeader.addView(statePill);
-            page.addView(notesHeader, margins(-1, 8, -1, 10));
+            notesPane.addView(notesHeader, margins(-1, 0, -1, 10));
 
             EditText whereStopped = companionEditor("ONDE PAREI", notes.optString("whereStopped", ""), "Ex.: antes do chefe, na entrada da cidade...");
             EditText objectives = companionEditor("OBJETIVOS", notes.optString("objectives", ""), "Missões, itens e próximos passos...");
@@ -1100,6 +1243,7 @@ public final class MainActivity extends Activity {
             LinearLayout tabRow = row();
             tabBarScroll.addView(tabRow);
             Button[] tabButtons = new Button[4];
+            View[] tabBars = new View[4];
             TextView activeLabel = text(tabLabels[companionNoteTab], 8, ACCENT, true);
             Runnable refreshTabs = () -> {
                 for (int i = 0; i < tabButtons.length; i++) {
@@ -1107,77 +1251,135 @@ public final class MainActivity extends Activity {
                     boolean filled = !editors[i].getText().toString().trim().isEmpty();
                     Button tb = tabButtons[i];
                     tb.setText(filled ? tabLabels[i] + " ●" : tabLabels[i]);
-                    tb.setTextColor(selected ? BG : TEXT);
-                    tb.setBackground(background(selected ? ACCENT : SURFACE, 16, selected ? Color.TRANSPARENT : LINE, 1));
+                    tb.setTextColor(selected ? TEXT : MUTED);
+                    tabBars[i].setBackgroundColor(selected ? ACCENT : Color.TRANSPARENT);
                     editors[i].setVisibility(selected ? View.VISIBLE : View.GONE);
                 }
                 activeLabel.setText(tabLabels[companionNoteTab]);
             };
             for (int i = 0; i < tabLabels.length; i++) {
                 final int idx = i;
+                LinearLayout tCol = column();
                 Button tb = button(tabLabels[i]);
                 tb.setTextSize(8);
-                tb.setPadding(dp(12), dp(7), dp(12), dp(7));
+                tb.setBackgroundColor(Color.TRANSPARENT);
+                tb.setPadding(dp(10), dp(7), dp(10), dp(7));
                 tb.setOnClickListener(v -> { companionNoteTab = idx; refreshTabs.run(); });
+                View tBar = new View(this);
+                tBar.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(2)));
+                tCol.addView(tb);
+                tCol.addView(tBar);
                 tabButtons[i] = tb;
-                tabRow.addView(tb, margins(-2, 0, 8, 0));
+                tabBars[i] = tBar;
+                tabRow.addView(tCol, margins(-2, 0, 10, 0));
             }
-            page.addView(tabBarScroll, margins(-1, 0, -1, 10));
+            notesPane.addView(tabBarScroll, margins(-1, 0, -1, 10));
+
+            // Barra de carimbos rapidos de 1 toque ([ ] Tarefa, • Ponto, Hora)
+            LinearLayout stampRow = row();
+            String[][] stamps = {{"checklist", "[ ] Tarefa"}, {"checkpoint", "• Ponto"}, {"timestamp", "Hora"}};
+            for (String[] sp : stamps) {
+                Button sb = button(sp[1]);
+                sb.setTextSize(8);
+                sb.setTextColor(TEXT);
+                sb.setPadding(dp(10), dp(6), dp(10), dp(6));
+                sb.setBackground(background(SURFACE, 14, LINE, 1));
+                sb.setOnClickListener(v -> {
+                    EditText ed = editors[companionNoteTab];
+                    String next = MobileUiRules.appendCompanionNoteStamp(ed.getText().toString(), sp[0]);
+                    ed.setText(next);
+                    ed.setSelection(next.length());
+                    refreshTabs.run();
+                });
+                stampRow.addView(sb, margins(-2, 0, 8, 0, 32));
+            }
+            notesPane.addView(stampRow, margins(-1, 0, -1, 10));
 
             LinearLayout editorCard = column();
             editorCard.setPadding(dp(12), dp(12), dp(12), dp(12));
-            editorCard.setBackground(background(SURFACE, 12, LINE, 1));
+            editorCard.setBackground(background(SURFACE, 14, LINE, 1));
             editorCard.addView(activeLabel, margins(-1, 0, -1, 8));
             for (EditText ed : editors) editorCard.addView(ed);
             refreshTabs.run();
-            page.addView(editorCard);
+            notesPane.addView(editorCard);
 
             TextView saveState = text("Cada seção aceita até 6.000 caracteres.", 8, MUTED, false);
-            page.addView(saveState, margins(-1, 10, -1, 8));
+            notesPane.addView(saveState, margins(-1, 10, -1, 8));
             Button save = primaryButton("SALVAR NO BRUMCOMPANION");
             save.setOnClickListener(v -> saveCompanionDraft(game, whereStopped, objectives, tips, commands, false, saveState));
-            page.addView(save, new LinearLayout.LayoutParams(-1, dp(50)));
+            notesPane.addView(save, new LinearLayout.LayoutParams(-1, dp(50)));
             if (conflict) {
                 Button resolve = button("RESOLVER CONFLITO"); resolve.setTextSize(8); resolve.setTextColor(Color.rgb(255, 184, 77)); resolve.setBackground(background(SURFACE, 10, Color.rgb(255, 184, 77), 1));
                 resolve.setOnClickListener(v -> showCompanionConflict(game, whereStopped, objectives, tips, commands, saveState));
-                page.addView(resolve, margins(-1, 8, -1, 0, 48));
+                notesPane.addView(resolve, margins(-1, 8, -1, 0, 48));
             }
         }
 
-        List<Moment> allMoments = momentRepository.all();
-        page.addView(sectionHeading("BRUMMOMENTS", allMoments.isEmpty() ? "" : allMoments.size() + " CAPTURAS", null), margins(-1, 22, -1, 10));
-        if (!allMoments.isEmpty()) {
-            HorizontalScrollView momentScroll = new HorizontalScrollView(this);
-            momentScroll.setHorizontalScrollBarEnabled(false);
-            LinearLayout strip = row();
-            momentScroll.addView(strip);
+        // === ABA 2: MOMENTS ===
+        Button captureMoments = primaryButton("TIRAR PRINT");
+        captureMoments.setEnabled(hasActiveSession && isOnline);
+        captureMoments.setAlpha(hasActiveSession && isOnline ? 1f : .45f);
+        if (hasActiveSession) {
+            final Game captureTarget = activeGame;
+            captureMoments.setOnClickListener(v -> captureMoment(captureTarget, captureMoments));
+        } else {
+            captureMoments.setOnClickListener(v -> Toast.makeText(this, "Inicie um jogo no PC para capturar a tela.", Toast.LENGTH_SHORT).show());
+        }
+        momentsPane.addView(captureMoments, margins(-1, 0, -1, 12, 48));
+        if (allMoments.isEmpty()) {
+            momentsPane.addView(text("Sua galeria está vazia. Inicie um jogo no computador para capturar momentos.", 10, MUTED, false), margins(-1, 0, -1, 12));
+        } else {
             int limit = Math.min(6, allMoments.size());
-            for (int i = 0; i < limit; i++) {
-                final Moment m = allMoments.get(i);
-                LinearLayout tile = column();
-                tile.setPadding(dp(8), dp(8), dp(8), dp(10));
-                tile.setBackground(background(SURFACE, 12, LINE, 1));
-                ImageView thumb = new ImageView(this);
-                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                thumb.setImageBitmap(decodeMomentPreview(m.imagePath));
-                tile.addView(thumb, new LinearLayout.LayoutParams(dp(156), dp(88)));
-                TextView mTitle = text(m.gameTitle, 11, TEXT, true); mTitle.setMaxLines(1);
-                tile.addView(mTitle, margins(-1, 7, -1, 2));
-                TextView mSub = text(m.location.isEmpty() ? m.category : m.location, 8, ACCENT, true); mSub.setMaxLines(1);
-                tile.addView(mSub);
-                tile.setOnClickListener(v -> showEditMomentDialog(m));
-                strip.addView(tile, margins(172, 0, 10, 0));
+            for (int i = 0; i < limit; i += 2) {
+                LinearLayout gridRow = row();
+                gridRow.addView(buildMomentTile(allMoments.get(i)), weightedMargins(0, 0, 5, 0));
+                if (i + 1 < limit) {
+                    gridRow.addView(buildMomentTile(allMoments.get(i + 1)), weightedMargins(5, 0, 0, 0));
+                } else {
+                    gridRow.addView(new View(this), weightedMargins(5, 0, 0, 0));
+                }
+                momentsPane.addView(gridRow, margins(-1, 0, -1, 10));
             }
-            page.addView(momentScroll, margins(-1, 0, -1, 10));
         }
-        Button gallery = button(allMoments.isEmpty() ? "ABRIR BRUMMOMENTS (GALERIA OFFLINE)" : "VER GALERIA COMPLETA (" + allMoments.size() + ")");
-        gallery.setTextSize(9);
-        gallery.setTextColor(TEXT);
-        gallery.setBackground(background(SURFACE, 12, LINE, 1));
-        gallery.setOnClickListener(v -> showMoments());
-        page.addView(gallery, margins(-1, 0, -1, 0, 48));
+        Button galleryTabBtn = button(allMoments.isEmpty() ? "ABRIR BRUMMOMENTS (GALERIA OFFLINE)" : "VER GALERIA COMPLETA (" + allMoments.size() + ")");
+        galleryTabBtn.setTextSize(9);
+        galleryTabBtn.setTextColor(TEXT);
+        galleryTabBtn.setBackground(background(SURFACE, 12, LINE, 1));
+        galleryTabBtn.setOnClickListener(v -> showMoments());
+        momentsPane.addView(galleryTabBtn, margins(-1, 2, -1, 0, 48));
 
+        applyWorkspaceTab.run();
+        refreshPerformanceValues();
         page.addView(space(34)); setScreen("companion", scroll);
+    }
+
+    private View pulseCell(String key, String label, boolean highlight) {
+        LinearLayout cell = column();
+        cell.setPadding(dp(8), dp(6), dp(8), dp(6));
+        cell.setBackground(background(RAISED, 9, LINE, 1));
+        TextView lbl = text(label, 7, MUTED, true);
+        lbl.setLetterSpacing(.10f);
+        cell.addView(lbl);
+        TextView val = text("—", 12, highlight ? ACCENT : TEXT, true);
+        performanceValues.put(key, val);
+        cell.addView(val, margins(-1, 1, -1, 0));
+        return cell;
+    }
+
+    private LinearLayout buildMomentTile(Moment m) {
+        LinearLayout tile = column();
+        tile.setPadding(dp(8), dp(8), dp(8), dp(10));
+        tile.setBackground(background(SURFACE, 12, LINE, 1));
+        ImageView thumb = new ImageView(this);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumb.setImageBitmap(decodeMomentPreview(m.imagePath));
+        tile.addView(thumb, new LinearLayout.LayoutParams(-1, dp(88)));
+        TextView mTitle = text(m.gameTitle, 11, TEXT, true); mTitle.setMaxLines(1);
+        tile.addView(mTitle, margins(-1, 7, -1, 2));
+        TextView mSub = text(m.location.isEmpty() ? m.category : m.location, 8, ACCENT, true); mSub.setMaxLines(1);
+        tile.addView(mSub);
+        tile.setOnClickListener(v -> showEditMomentDialog(m));
+        return tile;
     }
 
     private String firstCompanionNotePreview(org.json.JSONObject notes) {
@@ -1235,7 +1437,9 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshPerformanceValues() {
-        if (performancePanel != null) performancePanel.setVisibility(View.VISIBLE);
+        if (performancePanel != null) {
+            performancePanel.setVisibility(companionTelemetryExpanded ? View.VISIBLE : View.GONE);
+        }
         if (performanceValues.isEmpty()) return;
         boolean live = performanceLive.isLive(companion.optString("gameId", ""), SystemClock.elapsedRealtime());
         TextView perfStatus = performanceValues.get("perfStatus");
@@ -1252,6 +1456,10 @@ public final class MainActivity extends Activity {
             }
         }
         if (!live) {
+            setPerformanceValue("pulseFps", "—");
+            setPerformanceValue("pulseCpu", "—");
+            setPerformanceValue("pulseGpu", "—");
+            setPerformanceValue("pulseTemp", "—");
             setPerformanceValue("cpu", "—");
             setPerformanceValue("gpuTemp", "—");
             setPerformanceValue("gpu", "—");
@@ -1270,10 +1478,18 @@ public final class MainActivity extends Activity {
         }
         org.json.JSONObject cpu = performance.optJSONObject("cpu"); org.json.JSONObject gpu = performance.optJSONObject("gpu");
         org.json.JSONObject memory = performance.optJSONObject("memory"); org.json.JSONObject process = performance.optJSONObject("process"); org.json.JSONObject fps = performance.optJSONObject("fps");
-        setPerformanceValue("cpu", availableNumber(cpu, "usagePercent", "%"));
-        setPerformanceValue("gpuTemp", availableNumber(gpu, "temperatureC", " °C"));
-        setPerformanceValue("gpu", availableNumber(gpu, "usagePercent", "%"));
-        setPerformanceValue("fps", fps != null && fps.optBoolean("available", false) && !fps.isNull("value") ? metricNumber(fps.optDouble("value"), "") : "INDISP.");
+        String cpuStr = availableNumber(cpu, "usagePercent", "%");
+        String gpuTempStr = availableNumber(gpu, "temperatureC", " °C");
+        String gpuStr = availableNumber(gpu, "usagePercent", "%");
+        String fpsStr = fps != null && fps.optBoolean("available", false) && !fps.isNull("value") ? metricNumber(fps.optDouble("value"), "") : "INDISP.";
+        setPerformanceValue("pulseFps", "INDISP.".equals(fpsStr) ? "—" : fpsStr);
+        setPerformanceValue("pulseCpu", "INDISP.".equals(cpuStr) ? "—" : cpuStr);
+        setPerformanceValue("pulseGpu", "INDISP.".equals(gpuStr) ? "—" : gpuStr);
+        setPerformanceValue("pulseTemp", availableNumber(gpu, "temperatureC", "°").replace("INDISP.", "—"));
+        setPerformanceValue("cpu", cpuStr);
+        setPerformanceValue("gpuTemp", gpuTempStr);
+        setPerformanceValue("gpu", gpuStr);
+        setPerformanceValue("fps", fpsStr);
         setPerformanceValue("ram", memory != null && memory.optBoolean("available", false) ? bytesPair(memory.optDouble("usedBytes"), memory.optDouble("totalBytes")) : "INDISP.");
         setPerformanceValue("vram", gpu != null && gpu.optBoolean("available", false) && !gpu.isNull("memoryUsedBytes") ? bytesPair(gpu.optDouble("memoryUsedBytes"), gpu.optDouble("memoryTotalBytes")) : "INDISP.");
         setPerformanceValue("gameCpu", availableNumber(process, "cpuPercent", "%"));
@@ -1299,10 +1515,10 @@ public final class MainActivity extends Activity {
         button.setEnabled(false); button.setText("CAPTURANDO...");
         bridgeClient.captureMoment(game, new BridgeClient.MomentCallback() {
             @Override public void onCaptured(byte[] png, org.json.JSONObject metadata) {
-                button.setEnabled(true); button.setText("CAPTURAR MOMENTO"); showMomentMetadataDialog(png, metadata);
+                button.setEnabled(true); button.setText("TIRAR PRINT"); showMomentMetadataDialog(png, metadata);
             }
             @Override public void onError(String error) {
-                button.setEnabled(true); button.setText("CAPTURAR MOMENTO"); Toast.makeText(MainActivity.this, error, Toast.LENGTH_LONG).show();
+                button.setEnabled(true); button.setText("TIRAR PRINT"); Toast.makeText(MainActivity.this, error, Toast.LENGTH_LONG).show();
             }
         });
     }

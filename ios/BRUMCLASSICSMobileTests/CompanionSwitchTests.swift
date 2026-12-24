@@ -83,4 +83,21 @@ final class CompanionSwitchTests: XCTestCase {
         XCTAssertEqual(CompanionSwitchScope.filter(games: games, query: "cast", scope: .all).map(\.id), ["cl1"])
         XCTAssertEqual(CompanionSwitchScope.filter(games: games, query: "cast", scope: .pc), [])
     }
+
+    func testCompanionNoteStampAppendsFormattingAndClampsAtSixThousandChars() {
+        let fixedDate = Date(timeIntervalSince1970: 1_766_300_400) // deterministic HH:MM formatting
+        let checklist = CompanionNoteStamp.append(.checklist, to: "", now: fixedDate)
+        XCTAssertEqual(checklist, "[ ] ")
+
+        let checkpoint = CompanionNoteStamp.append(.checkpoint, to: "Derrotar o chefe", now: fixedDate)
+        XCTAssertEqual(checkpoint, "Derrotar o chefe\n• ")
+
+        let timed = CompanionNoteStamp.append(.timestamp, to: "Entrada norte\n", now: fixedDate)
+        XCTAssertTrue(timed.hasPrefix("Entrada norte\n["))
+        XCTAssertTrue(timed.hasSuffix("] "))
+
+        let maxFilled = String(repeating: "B", count: 6000)
+        XCTAssertEqual(CompanionNoteStamp.append(.checklist, to: maxFilled, now: fixedDate).count, 6000)
+        XCTAssertEqual(CompanionNoteStamp.append(.checklist, to: maxFilled, now: fixedDate), maxFilled)
+    }
 }

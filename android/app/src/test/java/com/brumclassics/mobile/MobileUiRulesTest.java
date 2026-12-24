@@ -128,6 +128,14 @@ public final class MobileUiRulesTest {
         check(!MobileUiRules.shouldAnimate(false, true), "do not animate when pref disabled");
         check(!MobileUiRules.shouldAnimate(false, false), "do not animate when both disabled");
 
+        // 8. appendCompanionNoteStamp formatting & 6000-char clamp
+        checkEquals("[ ] ", MobileUiRules.appendCompanionNoteStamp("", "checklist", java.time.LocalTime.of(21, 5)), "empty checklist stamp");
+        checkEquals("Chefe norte\n• ", MobileUiRules.appendCompanionNoteStamp("Chefe norte", "checkpoint", java.time.LocalTime.of(21, 5)), "newline inserted before checkpoint");
+        checkEquals("Linha 1\n[21:05] ", MobileUiRules.appendCompanionNoteStamp("Linha 1\n", "timestamp", java.time.LocalTime.of(21, 5)), "timestamp formatted HH:mm");
+        StringBuilder maxed = new StringBuilder(6000);
+        for (int i = 0; i < 6000; i++) maxed.append('Z');
+        checkEquals(6000, MobileUiRules.appendCompanionNoteStamp(maxed.toString(), "checklist", java.time.LocalTime.of(21, 5)).length(), "clamp preserves 6000 max length");
+
         System.out.println("MobileUiRulesTest: PASS (" + checks + " checks)");
     }
 
