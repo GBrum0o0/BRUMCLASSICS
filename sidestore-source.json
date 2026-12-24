@@ -21,12 +21,22 @@
       "tintColor": "#10B981",
       "category": "games",
       "screenshotURLs": [],
-      "version": "0.49.0",
-      "versionDate": "2026-12-21T12:41:35Z",
-      "versionDescription": "# BRUMCLASSICS+ iOS 0.49.0 — build 84\n\n- Adicionado o **Tucho**, assistente offline e mascote oficial em pixel art 8 bits do Brum Classics, com acesso direto no Início, busca na biblioteca disponível, atalhos rápidos para Biblioteca, Gaming Mode, BRUMCOMPANION, Perfil e Diagnóstico, além de opções para ocultar, silenciar ou desativar nas Configurações.\n- Preservada integralmente a correção do menu rápido acionado pelo logo durante partidas no Gaming Mode e todo o redesign visual do BRUMCOMPANION.\n\nBuild Apple e testes automatizados (150 unit tests + 6 UI tests aprovados): https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50798999395. Validação estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 núcleos arm64 reutilizam dependências oficiais verificadas sem alteração de receitas.\n",
-      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.0/BRUMCLASSICS-MOVEL-IOS-0.49.0.ipa",
-      "size": 69888675,
+      "version": "0.49.1",
+      "versionDate": "2026-12-24T03:17:22Z",
+      "versionDescription": "# BRUMCLASSICS+ iOS 0.49.1 — build 85\n\n- **Redesign do BRUMCOMPANION (Visual Studio):** fundo ambiente com halo radial lime `#9DFF3B` / capa desfocada do jogo em sessão, estágio de sessão unificado com barra de pulso tabular (`FPS · CPU · GPU · TEMP`) e botão `HUD`, barra editorial de 3 modos (`CONTROLE` / `CADERNO` / `MOMENTS`) com sublinhado `#9DFF3B`, cartão de retomada rápida do caderno e selo rápido de anotações em 1 toque (`[ ] Tarefa`, `• Ponto`, `[HH:MM]`).\n- Preservado integralmente o **Tucho** (`156×392`), o menu rápido `0.48.1` no Gaming Mode e os 18 núcleos oficiais arm64.\n\nBuild Apple e testes automatizados (151 unit tests + 6 UI tests aprovados): https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/51493016075. Validação estrutural da IPA (`IPA-VALIDATION.json`) e SHA-256 conferidos. Os 18 núcleos arm64 reutilizam dependências oficiais verificadas sem alteração de receitas.\n",
+      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.1/BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa",
+      "size": 69951551,
       "versions": [
+        {
+          "version": "0.49.1",
+          "buildVersion": "85",
+          "date": "2026-12-24T03:17:22Z",
+          "localizedDescription": "# BRUMCLASSICS+ iOS 0.49.1 — build 85\n\n- **Redesign do BRUMCOMPANION (Visual Studio):** fundo ambiente com halo radial lime `#9DFF3B` / capa desfocada do jogo em sessão, estágio de sessão unificado com barra de pulso tabular (`FPS · CPU · GPU · TEMP`) e botão `HUD`, barra editorial de 3 modos (`CONTROLE` / `CADERNO` / `MOMENTS`) com sublinhado `#9DFF3B`, cartão de retomada rápida do caderno e selo rápido de anotações em 1 toque (`[ ] Tarefa`, `• Ponto`, `[HH:MM]`).\n- Preservado integralmente o **Tucho** (`156×392`), o menu rápido `0.48.1` no Gaming Mode e os 18 núcleos oficiais arm64.\n\nBuild Apple e testes automatizados (151 unit tests + 6 UI tests aprovados): https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/51493016075. Validação estrutural da IPA (`IPA-VALIDATION.json`) e SHA-256 conferidos. Os 18 núcleos arm64 reutilizam dependências oficiais verificadas sem alteração de receitas.\n",
+          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.1/BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa",
+          "size": 69951551,
+          "sha256": "6eb1c2198a2fac0d8430e7178ee9d239b9506e2bac51623aa64d5c2a92200cb2",
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.49.0",
           "buildVersion": "84",
