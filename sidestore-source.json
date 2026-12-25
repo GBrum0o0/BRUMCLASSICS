@@ -1,264 +1,278 @@
 {
-  "name": "BRUMCLASSICS Oficial (iOS)",
-  "identifier": "com.brumclassics.sidestore.source",
-  "sourceURL": "https://raw.githubusercontent.com/GBrum0o0/BRUMCLASSICS/sidestore-source/sidestore-source.json",
-  "subtitle": "Atualizações oficiais do BRUMCLASSICS Móvel para iPhone via SideStore.",
-  "description": "Fonte oficial do BRUMCLASSICS Móvel para iOS apontando exclusivamente para IPAs verificados nas releases ios-v* no GitHub.",
-  "iconURL": "https://raw.githubusercontent.com/GBrum0o0/BRUMCLASSICS/main/ios/BRUMCLASSICSMobile/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
-  "website": "https://github.com/GBrum0o0/BRUMCLASSICS",
-  "tintColor": "#10B981",
-  "featuredApps": [
-    "com.brumclassics.mobile.ios"
-  ],
-  "apps": [
-    {
-      "name": "BRUMCLASSICS",
-      "bundleIdentifier": "com.brumclassics.mobile.ios",
-      "developerName": "BRUMCLASSICS",
-      "subtitle": "Emulação CLASSICS, Gaming Mode e segunda tela no iPhone.",
-      "localizedDescription": "Cliente iOS oficial do ecossistema BRUMCLASSICS com biblioteca offline sincronizada, Gaming Mode, Gamepad remoto de baixa latência, núcleos integrados Libretro (incluindo PPSSPP sem JIT para iPhone) e RetroAchievements oficial (rcheevos).",
-      "iconURL": "https://raw.githubusercontent.com/GBrum0o0/BRUMCLASSICS/main/ios/BRUMCLASSICSMobile/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
-      "tintColor": "#10B981",
-      "category": "games",
-      "screenshotURLs": [],
-      "version": "0.49.1",
-      "versionDate": "2026-12-24T03:17:22Z",
-      "versionDescription": "# BRUMCLASSICS+ iOS 0.49.1 — build 85\n\n- **Redesign do BRUMCOMPANION (Visual Studio):** fundo ambiente com halo radial lime `#9DFF3B` / capa desfocada do jogo em sessão, estágio de sessão unificado com barra de pulso tabular (`FPS · CPU · GPU · TEMP`) e botão `HUD`, barra editorial de 3 modos (`CONTROLE` / `CADERNO` / `MOMENTS`) com sublinhado `#9DFF3B`, cartão de retomada rápida do caderno e selo rápido de anotações em 1 toque (`[ ] Tarefa`, `• Ponto`, `[HH:MM]`).\n- Preservado integralmente o **Tucho** (`156×392`), o menu rápido `0.48.1` no Gaming Mode e os 18 núcleos oficiais arm64.\n\nBuild Apple e testes automatizados (151 unit tests + 6 UI tests aprovados): https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/51493016075. Validação estrutural da IPA (`IPA-VALIDATION.json`) e SHA-256 conferidos. Os 18 núcleos arm64 reutilizam dependências oficiais verificadas sem alteração de receitas.\n",
-      "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.1/BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa",
-      "size": 69951551,
-      "versions": [
-        {
-          "version": "0.49.1",
-          "buildVersion": "85",
-          "date": "2026-12-24T03:17:22Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.49.1 — build 85\n\n- **Redesign do BRUMCOMPANION (Visual Studio):** fundo ambiente com halo radial lime `#9DFF3B` / capa desfocada do jogo em sessão, estágio de sessão unificado com barra de pulso tabular (`FPS · CPU · GPU · TEMP`) e botão `HUD`, barra editorial de 3 modos (`CONTROLE` / `CADERNO` / `MOMENTS`) com sublinhado `#9DFF3B`, cartão de retomada rápida do caderno e selo rápido de anotações em 1 toque (`[ ] Tarefa`, `• Ponto`, `[HH:MM]`).\n- Preservado integralmente o **Tucho** (`156×392`), o menu rápido `0.48.1` no Gaming Mode e os 18 núcleos oficiais arm64.\n\nBuild Apple e testes automatizados (151 unit tests + 6 UI tests aprovados): https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/51493016075. Validação estrutural da IPA (`IPA-VALIDATION.json`) e SHA-256 conferidos. Os 18 núcleos arm64 reutilizam dependências oficiais verificadas sem alteração de receitas.\n",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.1/BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa",
-          "size": 69951551,
-          "sha256": "6eb1c2198a2fac0d8430e7178ee9d239b9506e2bac51623aa64d5c2a92200cb2",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.49.0",
-          "buildVersion": "84",
-          "date": "2026-12-21T12:41:35Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.49.0 — build 84\n\n- Adicionado o **Tucho**, assistente offline e mascote oficial em pixel art 8 bits do Brum Classics, com acesso direto no Início, busca na biblioteca disponível, atalhos rápidos para Biblioteca, Gaming Mode, BRUMCOMPANION, Perfil e Diagnóstico, além de opções para ocultar, silenciar ou desativar nas Configurações.\n- Preservada integralmente a correção do menu rápido acionado pelo logo durante partidas no Gaming Mode e todo o redesign visual do BRUMCOMPANION.\n\nBuild Apple e testes automatizados (150 unit tests + 6 UI tests aprovados): https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50798999395. Validação estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 núcleos arm64 reutilizam dependências oficiais verificadas sem alteração de receitas.\n",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.0/BRUMCLASSICS-MOVEL-IOS-0.49.0.ipa",
-          "size": 69888675,
-          "sha256": "2b2f06abc47c4f7fbdc783db7138f1236cebba4b66f257f589a2e2e553f45d73",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.48.2",
-          "buildVersion": "83",
-          "date": "2026-12-21T10:21:17Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.48.2 — build 83\n\n- Redesign completo do BRUMCOMPANION como segunda tela de console: pílula de status da ponte, hero cinematográfico com capa e progresso de conquistas, ações rápidas de sofá e telemetria compacta.\n- Caderno tático de anotações em abas (Onde parei, Objetivos, Dicas, Comandos) com indicador de preenchimento, chips de prévia, faixa de BRUMMOMENTS e filtros PC/Classics no Trocar Jogo.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50775934088. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.2/BRUMCLASSICS-MOVEL-IOS-0.48.2.ipa",
-          "size": 69820177,
-          "sha256": "724356ccaea0316a3937fee1f25aa253446584cd1a793e6b178e89c07834dff3",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.48.1",
-          "buildVersion": "82",
-          "date": "2026-12-20T22:07:27Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.48.1 — build 82\n\n- Corrige o fechamento inesperado do jogo ao tocar na logo do BRUM CLASSICS durante uma partida no Gaming Mode para abrir as configurações rápidas.\n- Evita sondar serializeSize() sem pausa ou contexto GL ativo ao abrir o menu rápido, corrige apresentação hospedada pelo .fullScreenCover do SwiftUI e blinda save states / persistSaveRAM.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50684470697. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.1/BRUMCLASSICS-MOVEL-IOS-0.48.1.ipa",
-          "size": 69667860,
-          "sha256": "d2fd4baab51e3567072c058766587507be2d1a4afe7f683d5494158087fa2a0a",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.48.0",
-          "buildVersion": "81",
-          "date": "2026-12-20T20:25:42Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.48.0 — build 81\n\n- **Companion (A5/A6):** selecao e troca bidirecional de jogos instalados do PC e suporte condicional ao mini trackpad e teclado remoto pareado via TLS.\n- **Comunicacao PC <-> iPhone (B1/B2):** timeout de 20 s, guarda de cache vazio, ETag persistido, HTTP 423 para perfil bloqueado, cards comuns sem nome interno de backend e notificacoes ocultas preservadas.\n- **Brum Cloud (D3/D4):** conferencia MD5/SHA-256 nos downloads do Drive, botao Liberar espaco local preservando saves/catalogo, acao Jogar no computador (Companion) em consoles incompativeis, fila offline exclusiva para .srm e pull automatico seguro em LAN.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50671046871. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.0/BRUMCLASSICS-MOVEL-IOS-0.48.0.ipa",
-          "size": 69667546,
-          "sha256": "8a9df9cfdf0cd826a8ce978cd97149472191cb9dc769ac93fe3160bab105e0f7",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.47.0",
-          "buildVersion": "80",
-          "date": "2026-12-10T17:40:10Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.47.0 — build 80\n\n- **Pokédex Universal Gen 1–7:** integração ao núcleo compartilhado C++17 com catálogo regional completo de 809 espécies, atualização contínua durante a sessão e contadores regionais consistentes.\n- **RetroAchievements endurecido:** serialização de eventos no runtime, isolamento contra respostas atrasadas de sessão anterior e sincronização automática.\n- **Navegação e rotação:** atalhos diretos para MYbrumCONTROL na seção Controles e Estatísticas no Perfil, proteção contra colisão modal de QR/capas, preservação de sessão durante rotação de tela e marca unificada **BRUMCLASSICS+**.\n- **Paridade gráfica Dolphin / 3DS:** opções gráficas alinhadas ao catálogo compartilhado com suporte à escala interna e filtros configuráveis.\n\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/48549104942. Validação estrutural da IPA e SHA256 conferidos. Execução em iPhone físico, fidelidade sonora e jogabilidade por ROM continuam dependentes de teste no aparelho. Instalação pessoal exige assinatura pelo usuário.\n\nOs 18 núcleos são dependências reutilizadas da IPA oficial 0.46.0, após conferir receitas, pins, patches, SHA256, arquitetura e exports. O aplicativo 0.47.0 foi recompilado e seus testes executados. A proveniência por arquivo acompanha esta publicação.\n",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.47.0/BRUMCLASSICS-MOVEL-IOS-0.47.0.ipa",
-          "size": 69453171,
-          "sha256": "e1f1e523b3e3897687a3c3f2f06346fb548878aa3894ab378ed70da62261e94a",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.42.0",
-          "buildVersion": "75",
-          "date": "2026-12-01T03:44:35Z",
-          "localizedDescription": "BRUM CLASSICS MÓVEL iOS 0.42.0 — build 75\n\n- Save Sync local retoma saves já vinculados ao abrir o app, voltar ao primeiro plano e reconectar ao PC, sem exigir reabrir cada ROM.\n- PSP: recupera a fila a partir dos vínculos canônicos salvos por computador; erros de rede, ausência de save e conflitos não são marcados como entrega concluída.\n- Conexão distingue indisponibilidade de rede de falhas da cópia offline e impede aplicar uma resposta antiga após trocar de PC.\n- PSP: encerramento cooperativo da fila de renderização e descarte nativo fora da interface após quiescência, mantendo contexto gráfico válido até o fim do núcleo.\n- PSP: preserva o orçamento de emulação/PCM quando callbacks de tela atrasam, em vez de descartar quadros que produzem áudio.\n\nUse com Launcher PC 2.1.50. O vínculo inicial continua necessário; saves divergentes pedem escolha manual. O app precisa estar aberto/ativo e conectado à rede do PC. Google Drive permanece fora desta atualização.\n\nValidação automatizada e compilação Apple registradas na entrega. Saída do PSP, fidelidade sonora e recuperar a partida em Continue no iPhone físico ainda exigem confirmação no aparelho; não foram simuladas como aprovadas.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.42.0/BRUMCLASSICS-MOVEL-IOS-0.42.0.ipa",
-          "size": 16336179,
-          "sha256": "39fda62b0f1d3d2834eae87d4af8024d3040e8d07e0b584fe6398771a3d6a2c5",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.41.0",
-          "buildVersion": "74",
-          "date": "2026-11-30T15:57:30Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.41.0 — Conexão e Save Sync PSP\n\n- O indicador fica **vermelho quando desconectado**, **amarelo durante atividade de sincronização** e **verde conectado**. Pendências, conflitos e falhas anteriores de save permanecem no detalhe da sincronização, sem simular queda de conexão.\n- As mensagens automáticas identificam o jogo a que se referem. A primeira consulta PSP permite 30 segundos para a identificação completa da ROM no PC, mantendo o cancelamento protegido da operação automática.\n- **Atualize o Launcher PC para 2.1.49**: ele corrige a comparação de ROMs PSP grandes com o iPhone e a localização da pasta SAVEDATA usada pelo núcleo PC. Não é preciso criar um novo save para corrigir a identificação.\n\nO vínculo inicial da pasta continua necessário uma vez; depois o Save Sync opera ao abrir, encerrar e reconectar, com o app aberto e emuladores fechados. Versões divergentes exigem escolha manual. Não permite transferir saves entre ROMs realmente diferentes.\n\nA transferência e a recuperação em **Continue** entre aparelhos físicos ainda aguardam validação. Preserva a correção de caminhos internos do iOS da versão 0.40.0.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.41.0/BRUMCLASSICS-MOVEL-IOS-0.41.0.ipa",
-          "size": 16289832,
-          "sha256": "b6f88a20e6a5a89abbb2db4dcbf2ea60f0d52c07fb486f7cff5f8872084e1cdd",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.40.0",
-          "buildVersion": "73",
-          "date": "2026-11-30T10:55:33Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.40.0 — Save Sync PSP automático\n\n- Corrige a checagem dos caminhos internos do iOS que podia bloquear o início do PSP com **“Links não são permitidos no Save Sync PSP”**. Preserva o bloqueio de links dentro dos saves e do histórico.\n- Sincroniza a pasta PSP vinculada antes de iniciar e depois de encerrar o jogo. Pendências offline são tentadas ao reconectar ou retornar ao app.\n- Configure a pasta uma única vez em **Save Sync PSP · Configurar** e mantenha **Auto Save Sync** ativado. Requer PC 2.1.48 ou posterior e aplicativo móvel aberto.\n- Compara as revisões dos dois aparelhos e a última revisão comum confirmada. Alterações simultâneas ou desaparecimento de um save antes sincronizado exigem escolha manual; não há substituição forçada automática nem propagação de exclusão.\n- Backups, recuperação de interrupções e transferência manual para resolver conflitos continuam disponíveis. Emuladores ficam fechados durante a transferência.\n- Pendências são separadas por computador e jogo. A preparação aguarda o término da transferência, inclusive após cancelamento, antes de liberar a emulação.\n\nMantém o limite de uma pasta por associação, 512 arquivos e 64 MiB. Não habilita novos formatos de outros consoles. A validação de salvar pelo menu e recuperar em **Continue** entre aparelhos físicos ainda está pendente; não certifica todos os jogos PSP.\n\nA IPA precisa da assinatura pessoal pelo método habitual de instalação.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.40.0/BRUMCLASSICS-MOVEL-IOS-0.40.0.ipa",
-          "size": 16289853,
-          "sha256": "1d8804fa7c8d21f95d7ae5146e00703877d0d7322908be20d55479b31ffe4a17",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.39.0",
-          "buildVersion": "72",
-          "date": "2026-11-29T23:56:30Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.39.0 — Save Sync manual PSP\n\n- No detalhe do jogo PSP no Gaming Mode, associe explicitamente uma pasta de saves ao jogo, perfil e PC e escolha enviar ou receber.\n- Uma pasta por operação, com jogos fechados; backup verificado, recuperação de interrupções e confirmação adicional em conflitos. Sincronização automática PSP permanece desativada.\n- Requer Brum Classics PC 2.1.48 ou posterior. Não converte formatos nem habilita saves de outros consoles.\n- Preserva descobertas pendentes da Pokédex e verifica o resultado da sincronização.\n\nOs testes de protocolo e arquivos usam dados sintéticos. Salvar pelo menu e recuperar em Continue em um PSP emulado no aparelho físico ainda aguarda validação. Esta versão não certifica compatibilidade universal de jogos PSP.\n\nInstalação pessoal: assine a IPA com seu método habitual; preserve o identificador do aplicativo e faça backup antes de migrar entre métodos de assinatura.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.39.0/BRUMCLASSICS-MOVEL-IOS-0.39.0.ipa",
-          "size": 16252028,
-          "sha256": "1f8292005864b555868f045556ba0a81da731838cce88ddff15077db3aae53ae",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.33.0",
-          "buildVersion": "66",
-          "date": "2026-11-27T04:32:25Z",
-          "localizedDescription": "# BRUMCLASSICS+ iOS 0.33.0 — Nomenclatura Oficial, Catálogo Pokédex Enriquecido e Adaptador Platinum\n\n- **Nomenclatura oficial BRUMCLASSICS+ e MURB Engine:**\n  - Atualiza nome de exibição, telas, mensagens de rede local, documentação e metadados do SideStore para **BRUMCLASSICS+** e **MURB Engine**, mantendo `com.brumclassics.mobile.ios`, biblioteca, saves e atualizações preservados.\n- **Catálogo da Pokédex Universal (`1.1.0`):**\n  - Enriquece todas as 809 espécies com tipos, altura, peso e habilidades, mantendo silhueta e redação estrita enquanto não descobertas.\n- **Núcleo compartilhado `brum-core` (`PokemonPlatinumAdapter`):**\n  - Integra o adaptador nativo somente leitura para Gen 4 **Pokémon Platinum (`CPUE`)** na base compartilhada C++17 e nos workflows iOS.\n\nAtualize via SideStore ou baixando o `.ipa` desta release preservando saves, biblioteca e configurações.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.33.0/BRUMCLASSICS-MOVEL-IOS-0.33.0.ipa",
-          "size": 15872335,
-          "sha256": "793b534f5dcbe97379fe39405953660c794116d49c2bc68d729e1a15299f8052",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.32.0",
-          "buildVersion": "65",
-          "date": "2026-11-27T02:16:02Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.32.0 — Correção PPSSPP, Google Drive e Menu Logo In-Game\n\n- **Google Drive no Gaming Mode (`ClassicDriveCloudService` + `ROMFolderLibrary` + `ClassicsEverywhere`):**\n  - Corrige o parser HTML do Google Drive para pastas reais (`flip-entry-title` aninhado dentro de `<a>`, entidades HTML, suporte a `resourcekey`, arquivos diretos e detecção de `ServiceLogin`/aviso de download grande).\n  - Jogos baixados pelo Drive agora aparecem imediatamente na biblioteca com o botão **Jogar** pronto para iniciar o núcleo compatível (incluindo detecção ISO-9660 para PSP).\n- **Correções no PSP (PPSSPP) no iOS (`ppsspp-ios-libretro.patch` + `GraphicsResolutionPack` + `BrumLibretroEngine`):**\n  - Carregamento síncrono do executável PSP na `Load_PSP_ISO` / `Load_PSP_ELF_PBP` no iOS, evitando estourar a stack reduzida (512 KB) de threads secundárias no iOS.\n  - Suporte explícito ao VAO global do OpenGL ES 3.0 no `GLQueueRunner` e fallback seguro para `g_defaultFBO` em blits/readbacks, além de reforço contínuo de `IR_JIT` sem JIT executável.\n  - Multiplicador padrão seguro para PSP no iOS (`1x` em perfis baixo/médio e `2x` em alto) com logs de vendor/renderer GL e diagnóstico rápido em caso de ausência de vídeo/áudio.\n- **Novo Menu Rápido Translúcido na Logo (`BrumLibretroEngine`):**\n  - Remove a barra superior fixa durante o jogo e centraliza todos os atalhos na **logo BRUMCLASSICS translúcida** no centro superior: controles na tela, alternância stick/D-Pad, ajuste de opacidade e tamanho (persistidos), estados rápidos (slots), dimensão de tela, filtros/shaders ao vivo, avanço rápido `5×`, diagnóstico e saída do jogo.\n\nAtualize via SideStore ou baixando o `.ipa` desta release preservando saves, biblioteca e configurações.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.32.0/BRUMCLASSICS-MOVEL-IOS-0.32.0.ipa",
-          "size": 15855195,
-          "sha256": "8659943627dbd464f6c82406800e9d8039baec158544e6be2369092998c26d4a",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.31.0",
-          "buildVersion": "64",
-          "date": "2026-11-26T23:10:41Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.31.0 — Shaders de Resolução Eficientes\n\n- **Novos shaders de nitidez e upscaling no motor nativo iOS (`BrumLibretroEngine` + `brum_resolution_shaders.hpp`):**\n  - **Nitidez adaptativa (`cas_sharpen`):** realce local de bordas e texturas com proteção contra halos em cores `XRGB8888`, `RGB565`, `0RGB1555` e leitura OpenGL ES (`BrumHardwareFrameBuffer`).\n  - **Edge Upscale 2x (`edge_upscale_2x`):** dobramento inteiro EPX/Scale2x para jogos 2D até 640×480 (fallback CAS em resoluções superiores).\n  - **Sharp Bilinear (`sharp_bilinear`):** pré-escala 2x + filtro linear `kCAFilterLinear` aplicado também em layouts de duas telas (DS/3DS) para reduzir tremor de rolagem mantendo bordas nítidas.\n- **Configurações gráficas:** seletores atualizados no pacote de resolução para sistemas 2D, portáteis e 3D mantendo retorno seguro para o padrão original.\n\nAtualize via SideStore ou baixando o `.ipa` desta release preservando saves, biblioteca e configurações.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.31.0/BRUMCLASSICS-MOVEL-IOS-0.31.0.ipa",
-          "size": 15812386,
-          "sha256": "a5940cac8a396537621bf99e4c3f169450f69ec29fe379e82df8c8724681d343",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.30.0",
-          "buildVersion": "63",
-          "date": "2026-11-25T02:57:09Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.30.0 — Correções PSP Nativo, Toque DS/3DS e Modo Gamepad\n\n- **PSP nativo no iOS (`PPSSPP`):** muda a emulação CPU para `IR jit` (`CPUCore::IR_JIT` via interpretador IR seguro, sem precisar de JIT executável no iOS) com `ppsspp_auto_frameskip = enabled`, acelerando a inicialização e eliminando telas pretas longas.\n- **Toque no Nintendo DS e Nintendo 3DS:** retém toques rápidos por 4 quadros em execuções nativas (`BrumLibretroEngine`), desativa `citra_enable_mouse_touchscreen` e garante que o WebSocket remoto envie eventos `touching: true` antes de um `touching: false` subsequente.\n- **Modo Gamepad (Wii, PSP e Wii U):** amplia o timeout do comando `/v1/remote` para 45 segundos e evita repetição em hosts alternativos quando um lançamento está demorando no computador.\n\nAtualize via SideStore ou baixando o `.ipa` desta release preservando saves e biblioteca.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.30.0/BRUMCLASSICS-MOVEL-IOS-0.30.0.ipa",
-          "size": 15647478,
-          "sha256": "959d26e841e35fd80ac6bb63c1b2ea2edf76b903d7f1e36891a83e9987fbe20a",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.29.0",
-          "buildVersion": "62",
-          "date": "2026-11-24T22:39:10Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.29.0 — Correções PSP Nativo e Toque DS/3DS\n\n- **PSP nativo no iOS (`PPSSPP`):** garante vinculação do FBO de saída na thread GL (`ThreadFrame` / `CreateDrawContext` / `ContextReset`), atualização de `SetTargetSize` em `GotBackbuffer`, correção de `glInvalidateFramebuffer` com `GL_STENCIL_ATTACHMENT`, preservação completa de estado GLES3 no readback de frame e padrões explícitos de renderização buffered.\n- **Toque no DS e 3DS (nativo e controle remoto):** evita sobreposição de `SELECT`/`START` na área de toque em modo dual-screen, mapeia o toque exclusivamente na imagem ativa da tela inferior (ignorando bordas) e libera o ponteiro automaticamente ao desconectar, pausar ou rotacionar a tela.\n\nSideStore e atualização pelo fluxo existente preservados. Atualize mantendo os dados; não é necessário desinstalar.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.29.0/BRUMCLASSICS-MOVEL-IOS-0.29.0.ipa",
-          "size": 15646343,
-          "sha256": "c15df612a78260d492ab3388c485ccbacc580af45ed493c5dc802d1f9fceecf4",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.28.0",
-          "buildVersion": "61",
-          "date": "2026-11-24T09:06:20Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.28.0 — PSP iOS, Pesquisa/Filtros no Gaming Mode e MYbrumCONTROL\n\n- **PSP no iOS (`PPSSPP`):** corrige mapeamento de memória mascarada (`MASKED_PSP_MEMORY`), alinhamento de página de 16 KB no Darwin (`arm64`), tamanho inicial da superfície OpenGL ES (`1024`), detecção de arquivos `.cso`/extensões multi-console e inicialização assíncrona de identidade em imagens de disco.\n- **Pesquisa e Filtro por Console no Gaming Mode:** barra de pesquisa instantânea (ignorando maiúsculas/acentos) com botão de limpar, chips dinâmicos com **Todos os consoles** e categoria explícita **Não identificado**, preservando variantes (`GB`/`GBC`/`GBA`, `DS`/`3DS`, `PS1`/`PS2`/`PSP`) e ocultando títulos exclusivos de PC/Steam.\n- **MYbrumCONTROL (Rede Local Only):** nova aba dedicada no Gaming Mode para conectar o iPhone como controle virtual a **outro PC** rodando Brum Classics via QR Code (`murb://`), código `MBC-...` ou entrada manual na LAN, isolado do PC principal, saves, biblioteca e credenciais.\n- **Cache de identidade de ROMs:** cache `(size, mtimeMs)` para inicialização mais rápida de jogos repetidos sem alterar saves ou configurações existentes.\n\nSideStore e atualização pelo fluxo existente preservados. Atualize mantendo os dados; não é necessário desinstalar.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.28.0/BRUMCLASSICS-MOVEL-IOS-0.28.0.ipa",
-          "size": 15644817,
-          "sha256": "742ef6b14397506906be61c5e3ba44cd223820162747b839afdb256c6b0d5a7b",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.27.0",
-          "buildVersion": "60",
-          "date": "2026-11-24T00:02:36Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.27.0 — Pokédex G1–G7 e Gamepad Rápido\n\nA Pokédex Universal do Gaming Mode expande o catálogo oficial da 1ª à 7ª geração (`#001–#809`), com filtro por geração, abertura interativa no formato de dispositivo portátil, imagens correspondentes à espécie e variante shiny sob demanda (com prioridade para o visor e botão **Tentar novamente**), e silhuetas em preto preservando formato e transparência antes da captura.\n\n- **Reconexão rápida sem novo QR Code:** quando um jogo compatível estiver em execução no computador pareado (`M.U.R.B Engine`), o Gaming Mode e a folha do Gamepad M.U.R.B oferecem conexão em 1 toque diretamente à sessão ativa, sem necessidade de ler outro QR Code.\n- A primeira consulta de cada imagem requer internet; imagens carregadas ficam em cache local. Não são distribuídos PNGs das espécies neste pacote (origem `PokeAPI/sprites`, sem autoria BRUM às imagens Pokémon).\n- Popups da Pokédex continuam separados das conquistas oficiais do RetroAchievements.\n- Preserva Save Sync, saves, controles, coleções e núcleos existentes. A detecção automática de captura continua piloto em Pokémon FireRed (`BPRE`).\n\nSideStore e atualização pelo fluxo existente preservados. Atualize mantendo os dados; não é necessário desinstalar.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.27.0/BRUMCLASSICS-MOVEL-IOS-0.27.0.ipa",
-          "size": 15543076,
-          "sha256": "67b49d74ba519162a3198aa0ec682a8f87f35be4683da2775da5d077009c6b8a",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.26.0",
-          "buildVersion": "59",
-          "date": "2026-11-23T02:55:10Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.26.0 — Extensão 001\n\nA Pokédex Universal passa a integrar o Gaming Mode, na aba **EXTENSÕES**, ao lado da Biblioteca. O botão abre o dispositivo e permite consultar a coleção normal e a coleção de shinies, com busca, backup verificado e sincronização manual com o PC pareado.\n\n- Espécies não descobertas continuam como `???`, com silhueta e número visível.\n- O piloto de detecção é Pokémon FireRed de GBA, código BPRE. O catálogo de 802 registros prepara outras gerações; não representa 802 jogos ou espécies capturáveis já validados.\n- Ilustrações são estilizadas; não são um pacote de 802 sprites oficiais dos jogos.\n- Corrige preservação de timestamps entre plataformas, importação parcial, separação por perfil e tratamento de leituras incompletas do detector.\n- Preserva SideStore, backup de migração, Save Sync e os núcleos da versão anterior.\n\nAs notificações da Pokédex são registros locais da extensão, separados das conquistas oficiais do RetroAchievements. Testes automatizados e builds não comprovam uma captura jogada em aparelho físico; essa validação permanece identificada separadamente no relatório.\n\nAtualize pelo SideStore usando a fonte oficial, ou assine a IPA pelo Sideloadly. Preserve os dados e não desinstale o aplicativo para atualizar.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.26.0/BRUMCLASSICS-MOVEL-IOS-0.26.0.ipa",
-          "size": 15497788,
-          "sha256": "ef4ef9b2a92ffd66b2f34c18995ea57bde38d6744973649a92f49b41099a99d5",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.25.0",
-          "buildVersion": "58",
-          "date": "2026-11-22T12:02:47Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.25.0 — Atualizações pelo iPhone com SideStore\n\n- **Fonte oficial SideStore:** disponibiliza `sidestore-source.json` na branch `sidestore-source` apontando exclusivamente para as releases oficiais `ios-v*` verificadas no GitHub (nunca `/releases/latest` de PC/Android), com versão, build (`58`), `minimumOsVersion` (`16.0`), tamanho em bytes e `SHA-256` validados após publicação do `.ipa`.\n- **Integração no Perfil do iPhone:** adiciona o botão **Verificar atualização**, consulta prioritária à fonte SideStore (com fallback seguro para `ios-update.json`), detecção do esquema `sidestore://` e encaminhamento para adicionar a fonte ou enviar o `.ipa` ao SideStore mantendo o download para Sideloadly.\n- **Backup de migração com integridade verificada:** permite exportar e restaurar saves integrados (`IntegratedEmulator/Saves`) e vínculos JSON (`ClassicsEverywhere`) com conferência `SHA-256` e cópia preventiva antes de trocar do Sideloadly para o SideStore.\n\n**Validação:** geração e validação da fonte SideStore (`test_sidestore_source.py`), parser Swift + deep links e backup/restauração verificados (`SnapshotTests`), validação do pacote (`validate_ipa.py`) e simulador/compilação no workflow passam em CI; instalação no SideStore real, renovação com StosVPN e atualização sem PC aguardam validação em iPhone físico.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.25.0/BRUMCLASSICS-MOVEL-IOS-0.25.0.ipa",
-          "size": 15095169,
-          "sha256": "cc8aed1af1a70c262e428d6797e8c37c75acb28ee05e053f8c68b506bcb184af",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.24.0",
-          "buildVersion": "57",
-          "date": "2026-11-22T09:23:06Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.24.0 — Correção de Crash no PSP e RetroAchievements Real (`rcheevos`)\n\n- **PSP (`.iso`):** corrige falhas reais de abertura no iPhone com inspeção e hashing em streaming POSIX (`open`/`read` de 1 MB) sem OOM/Jetsam, guardas pré-1º frame para `serialize*`, inicialização de resolução ao relançar no mesmo processo, proteção estrita contra `PROT_EXEC` sem JIT, pilha de 2 MB na `EmuThread` e sondagem ASLR ampliada.\n- **RetroAchievements Real (`rcheevos` v12.5.0, MIT):** integra o avaliador oficial em modo **Softcore**, autenticação por token protegida no Keychain (sem salvar senha), leitura de memória quadro a quadro e exibição exclusiva após confirmação oficial HTTP `200` `\"Success\": true` em `r=awardachievement`.\n- **Popup BRUM CLASSICS:** aplica o molde horizontal oficial (`#090d0e`, borda `#35413f`, barra lateral `#9dff3b`, ícone vetorial de cartucho e pílula `+N PTS`) na sessão integrada e no Gamepad remoto, com deduplicação por `eventId`.\n- **Nintendo 3DS (`Azahar`):** preservado no build experimental por software sem JIT e explicitamente marcado como sem suporte RetroAchievements (`console_id = 0`) até suporte oficial certificado.\n\n**Validação:** contratos compartilhados C++ (`tests.cpp` e `ra_tests.cpp`), validação de pacote/licenças (`validate_ipa.py` + `rcheevos-LICENSE.txt`) e estrutura do projeto iOS passam localmente e no workflow; gameplay físico de 5+ min em iPhone real e desbloqueio oficial em conta de usuário aguardam validação em aparelho.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.24.0/BRUMCLASSICS-MOVEL-IOS-0.24.0.ipa",
-          "size": 15024172,
-          "sha256": "487b84b8de05d599fc3e68e2754e123837d0bf063b0870613d4f6f50b7852015",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.23.0",
-          "buildVersion": "56",
-          "date": "2026-11-21T20:12:35Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.23.0 — Correções do Gaming Mode e PSP\n\n- Corrige a detecção de jogos PSP em `.iso` e `.pbp` (inclusive fora de subpasta `PSP` ou em pasta raiz `PSP`/`PlayStation Portable`) para não aparecerem como indisponíveis quando presentes e acessíveis no iPhone.\n- Remove nomes técnicos de núcleos e emuladores da interface do Gaming Mode.\n- Exibe indicadores diretos abaixo dos jogos: `Disponível` (verde) para arquivos acessíveis no aparelho e `No computador` (cinza) para jogos Classics sincronizados do PC.\n- Filtra o Gaming Mode para exibir exclusivamente jogos Classics, ocultando títulos de PC, Steam, Windows e executáveis sem alterar a biblioteca original.\n\n**Validação:** compilação, testes automatizados no simulador e verificação do IPA são executados no build. Teste físico em iPhone com jogos PSP, áudio, controles e saves locais em `PSP/SAVEDATA` ainda exige validação no aparelho; desempenho de PSP permanece limitado pelo modo interpretador sem JIT.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.23.0/BRUMCLASSICS-MOVEL-IOS-0.23.0.ipa",
-          "size": 14838205,
-          "sha256": "1ce0b71cd85094f91e8f9abb2917acdb93fecc2d71e6dfac0e80f32f4a429d21",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.22.0",
-          "buildVersion": "55",
-          "date": "2026-11-21T12:17:12Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.22.0 — PSP\n\n- Inclui o núcleo PPSSPP e seus arquivos de apoio na IPA normal, para abrir jogos de PSP pelo Gaming Mode.\n- Reconhece jogos ISO, CSO e PBP na categoria PSP e utiliza os controles da sessão integrada.\n- Configura o interpretador para instalação pelo Sideloadly sem exigir JIT.\n- Preserva as correções de direcional, filtro Classics e Save Sync das versões anteriores.\n\n**Validação:** compilação, contratos e conteúdo da IPA são verificados pelo fluxo de build. Gameplay físico de PSP, áudio, controle e recuperação de save ainda exigem teste no iPhone. Desempenho varia por jogo/aparelho; não há promessa de 60 FPS. Desbloqueios RetroAchievements nativos continuam em desenvolvimento.\n\nInstale a IPA com o Sideloadly. Jogos, BIOS e contas não acompanham o arquivo.\n\nCódigo-fonte correspondente e receitas: o commit deste build no repositório público. O núcleo PPSSPP mantém sua licença GPL-2.0-or-later; o aplicativo móvel é GPL-3.0-or-later. Consulte as licenças incluídas e [orientações de PSP](../../docs/PSP-MOBILE.md).",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.22.0/BRUMCLASSICS-MOVEL-IOS-0.22.0.ipa",
-          "size": 14832402,
-          "sha256": "8b27be53e169349e4392e3b5935416d55e855e5544dd002d37497a45e55c4850",
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.21.0",
-          "buildVersion": "54",
-          "date": "2026-11-20T21:12:50Z",
-          "localizedDescription": "# BRUMCLASSICS MÓVEL iOS 0.21.0\n\nO direcional virtual tolera pequenos desvios do dedo sem ativar diagonais involuntárias. Diagonais intencionais continuam disponíveis, com estabilidade durante movimentos contínuos e liberação ao terminar ou cancelar o toque.\n\nGaming Mode mostra somente ROMs locais e jogos Classics. O filtro cobre favoritos, vínculos antigos e mudanças de categoria após sincronização. A biblioteca geral do computador permanece intacta.\n\nMantém o Save Sync e as integrações da versão 0.20.0. Instale sobre o aplicativo existente, com a mesma identidade de assinatura, para preservar seus dados. O IPA é distribuído sem assinatura para instalação pessoal.\n\nNovos desbloqueios RetroAchievements durante a emulação nativa continuam em desenvolvimento. A consulta do progresso da conta não substitui o avaliador do runtime. Os testes automatizados não certificam toque e jogabilidade no aparelho físico.",
-          "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.21.0/BRUMCLASSICS-MOVEL-IOS-0.21.0.ipa",
-          "size": 4969272,
-          "sha256": "ef06c628a3c3c689a4c0b060d711f345a79352d64fd081f93f2443d584c2cac0",
-          "minOSVersion": "16.0"
-        }
-      ]
-    }
-  ],
-  "news": []
+    "name":  "BRUMCLASSICS Oficial (iOS)",
+    "identifier":  "com.brumclassics.sidestore.source",
+    "sourceURL":  "https://raw.githubusercontent.com/GBrum0o0/BRUMCLASSICS/sidestore-source/sidestore-source.json",
+    "subtitle":  "Atualizações oficiais do BRUMCLASSICS Móvel para iPhone via SideStore.",
+    "description":  "Fonte oficial do BRUMCLASSICS Móvel para iOS apontando exclusivamente para IPAs verificados nas releases ios-v* no GitHub.",
+    "iconURL":  "https://raw.githubusercontent.com/GBrum0o0/BRUMCLASSICS/main/ios/BRUMCLASSICSMobile/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+    "website":  "https://github.com/GBrum0o0/BRUMCLASSICS",
+    "tintColor":  "#10B981",
+    "featuredApps":  [
+                         "com.brumclassics.mobile.ios"
+                     ],
+    "apps":  [
+                 {
+                     "name":  "BRUMCLASSICS",
+                     "bundleIdentifier":  "com.brumclassics.mobile.ios",
+                     "developerName":  "BRUMCLASSICS",
+                     "subtitle":  "Emulação CLASSICS, Gaming Mode e segunda tela no iPhone.",
+                     "localizedDescription":  "Cliente iOS oficial do ecossistema BRUMCLASSICS com biblioteca offline sincronizada, Gaming Mode, Gamepad remoto de baixa latência, núcleos integrados Libretro (incluindo PPSSPP sem JIT para iPhone) e RetroAchievements oficial (rcheevos).",
+                     "iconURL":  "https://raw.githubusercontent.com/GBrum0o0/BRUMCLASSICS/main/ios/BRUMCLASSICSMobile/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+                     "tintColor":  "#10B981",
+                     "category":  "games",
+                     "screenshotURLs":  [
+
+                                        ],
+                     "version":  "0.49.2",
+                     "versionDate":  "2026-12-25T16:24:17Z",
+                     "versionDescription":  "# BRUMCLASSICS+ iOS 0.49.2 — build 86\n\n- **Motion, Pacing \u0026 Feedback Tatil (`AppHaptics`):** refinamento das transicoes entre abas/telas, feedback visual por pressionamento (`BrumPressButtonStyle`, `BrumCardButtonStyle`, `BCardView`), selo numerico suave (`JourneyCard`, `StatsView`), indicador deslizante no `GamingTabBar` e suporte integral a `accessibilityReduceMotion`.\n- **Desempenho e Emulacao (`BrumLibretroEngine.mm`, `BrumAchievementOverlay.swift`):** limpeza do overlay e contadores ao encerrar sessao, transicao suave de controles virtuais sem conflito entre analogico e direcional e preservacao do tempo de quadro e menu rapido `0.48.1`.\n- **Compilacao, testes e IPA:** 151 unit tests + testes UI aprovados no simulador iOS (`https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/51810702385`), `IPA-VALIDATION.json` (`ok: true`, `18` nucleos arm64) e SHA-256 conferidos.\n",
+                     "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.2/BRUMCLASSICS-MOVEL-IOS-0.49.2.ipa",
+                     "size":  70094971,
+                     "versions":  [
+                                      {
+                                          "version":  "0.49.2",
+                                          "buildVersion":  "86",
+                                          "date":  "2026-12-25T16:24:17Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.49.2 — build 86\n\n- **Motion, Pacing \u0026 Feedback Tatil (`AppHaptics`):** refinamento das transicoes entre abas/telas, feedback visual por pressionamento (`BrumPressButtonStyle`, `BrumCardButtonStyle`, `BCardView`), selo numerico suave (`JourneyCard`, `StatsView`), indicador deslizante no `GamingTabBar` e suporte integral a `accessibilityReduceMotion`.\n- **Desempenho e Emulacao (`BrumLibretroEngine.mm`, `BrumAchievementOverlay.swift`):** limpeza do overlay e contadores ao encerrar sessao, transicao suave de controles virtuais sem conflito entre analogico e direcional e preservacao do tempo de quadro e menu rapido `0.48.1`.\n- **Compilacao, testes e IPA:** 151 unit tests + testes UI aprovados no simulador iOS (`https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/51810702385`), `IPA-VALIDATION.json` (`ok: true`, `18` nucleos arm64) e SHA-256 conferidos.\n",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.2/BRUMCLASSICS-MOVEL-IOS-0.49.2.ipa",
+                                          "size":  70094971,
+                                          "sha256":  "2cb4074c934bcb95fe7e212609fb02eb4ae7d613b7eeb727c566db5b4848742f",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.49.1",
+                                          "buildVersion":  "85",
+                                          "date":  "2026-12-24T03:17:22Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.49.1 — build 85\n\n- **Redesign do BRUMCOMPANION (Visual Studio):** fundo ambiente com halo radial lime `#9DFF3B` / capa desfocada do jogo em sessão, estágio de sessão unificado com barra de pulso tabular (`FPS · CPU · GPU · TEMP`) e botão `HUD`, barra editorial de 3 modos (`CONTROLE` / `CADERNO` / `MOMENTS`) com sublinhado `#9DFF3B`, cartão de retomada rápida do caderno e selo rápido de anotações em 1 toque (`[ ] Tarefa`, `• Ponto`, `[HH:MM]`).\n- Preservado integralmente o **Tucho** (`156×392`), o menu rápido `0.48.1` no Gaming Mode e os 18 núcleos oficiais arm64.\n\nBuild Apple e testes automatizados (151 unit tests + 6 UI tests aprovados): https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/51493016075. Validação estrutural da IPA (`IPA-VALIDATION.json`) e SHA-256 conferidos. Os 18 núcleos arm64 reutilizam dependências oficiais verificadas sem alteração de receitas.\n",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.1/BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa",
+                                          "size":  69951551,
+                                          "sha256":  "6eb1c2198a2fac0d8430e7178ee9d239b9506e2bac51623aa64d5c2a92200cb2",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.49.0",
+                                          "buildVersion":  "84",
+                                          "date":  "2026-12-21T12:41:35Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.49.0 — build 84\n\n- Adicionado o **Tucho**, assistente offline e mascote oficial em pixel art 8 bits do Brum Classics, com acesso direto no Início, busca na biblioteca disponível, atalhos rápidos para Biblioteca, Gaming Mode, BRUMCOMPANION, Perfil e Diagnóstico, além de opções para ocultar, silenciar ou desativar nas Configurações.\n- Preservada integralmente a correção do menu rápido acionado pelo logo durante partidas no Gaming Mode e todo o redesign visual do BRUMCOMPANION.\n\nBuild Apple e testes automatizados (150 unit tests + 6 UI tests aprovados): https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50798999395. Validação estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 núcleos arm64 reutilizam dependências oficiais verificadas sem alteração de receitas.\n",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.0/BRUMCLASSICS-MOVEL-IOS-0.49.0.ipa",
+                                          "size":  69888675,
+                                          "sha256":  "2b2f06abc47c4f7fbdc783db7138f1236cebba4b66f257f589a2e2e553f45d73",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.48.2",
+                                          "buildVersion":  "83",
+                                          "date":  "2026-12-21T10:21:17Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.48.2 — build 83\n\n- Redesign completo do BRUMCOMPANION como segunda tela de console: pílula de status da ponte, hero cinematográfico com capa e progresso de conquistas, ações rápidas de sofá e telemetria compacta.\n- Caderno tático de anotações em abas (Onde parei, Objetivos, Dicas, Comandos) com indicador de preenchimento, chips de prévia, faixa de BRUMMOMENTS e filtros PC/Classics no Trocar Jogo.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50775934088. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.2/BRUMCLASSICS-MOVEL-IOS-0.48.2.ipa",
+                                          "size":  69820177,
+                                          "sha256":  "724356ccaea0316a3937fee1f25aa253446584cd1a793e6b178e89c07834dff3",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.48.1",
+                                          "buildVersion":  "82",
+                                          "date":  "2026-12-20T22:07:27Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.48.1 — build 82\n\n- Corrige o fechamento inesperado do jogo ao tocar na logo do BRUM CLASSICS durante uma partida no Gaming Mode para abrir as configurações rápidas.\n- Evita sondar serializeSize() sem pausa ou contexto GL ativo ao abrir o menu rápido, corrige apresentação hospedada pelo .fullScreenCover do SwiftUI e blinda save states / persistSaveRAM.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50684470697. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.1/BRUMCLASSICS-MOVEL-IOS-0.48.1.ipa",
+                                          "size":  69667860,
+                                          "sha256":  "d2fd4baab51e3567072c058766587507be2d1a4afe7f683d5494158087fa2a0a",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.48.0",
+                                          "buildVersion":  "81",
+                                          "date":  "2026-12-20T20:25:42Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.48.0 — build 81\n\n- **Companion (A5/A6):** selecao e troca bidirecional de jogos instalados do PC e suporte condicional ao mini trackpad e teclado remoto pareado via TLS.\n- **Comunicacao PC \u003c-\u003e iPhone (B1/B2):** timeout de 20 s, guarda de cache vazio, ETag persistido, HTTP 423 para perfil bloqueado, cards comuns sem nome interno de backend e notificacoes ocultas preservadas.\n- **Brum Cloud (D3/D4):** conferencia MD5/SHA-256 nos downloads do Drive, botao Liberar espaco local preservando saves/catalogo, acao Jogar no computador (Companion) em consoles incompativeis, fila offline exclusiva para .srm e pull automatico seguro em LAN.\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/50671046871. Validacao estrutural da IPA (IPA-VALIDATION.json) e SHA-256 conferidos. Os 18 nucleos arm64 reutilizam dependencias oficiais verificadas sem alteracao de receitas.\n",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.48.0/BRUMCLASSICS-MOVEL-IOS-0.48.0.ipa",
+                                          "size":  69667546,
+                                          "sha256":  "8a9df9cfdf0cd826a8ce978cd97149472191cb9dc769ac93fe3160bab105e0f7",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.47.0",
+                                          "buildVersion":  "80",
+                                          "date":  "2026-12-10T17:40:10Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.47.0 — build 80\n\n- **Pokédex Universal Gen 1–7:** integração ao núcleo compartilhado C++17 com catálogo regional completo de 809 espécies, atualização contínua durante a sessão e contadores regionais consistentes.\n- **RetroAchievements endurecido:** serialização de eventos no runtime, isolamento contra respostas atrasadas de sessão anterior e sincronização automática.\n- **Navegação e rotação:** atalhos diretos para MYbrumCONTROL na seção Controles e Estatísticas no Perfil, proteção contra colisão modal de QR/capas, preservação de sessão durante rotação de tela e marca unificada **BRUMCLASSICS+**.\n- **Paridade gráfica Dolphin / 3DS:** opções gráficas alinhadas ao catálogo compartilhado com suporte à escala interna e filtros configuráveis.\n\n\nBuild Apple e testes automatizados: https://github.com/GBrum0o0/BRUMCLASSICS/actions/runs/48549104942. Validação estrutural da IPA e SHA256 conferidos. Execução em iPhone físico, fidelidade sonora e jogabilidade por ROM continuam dependentes de teste no aparelho. Instalação pessoal exige assinatura pelo usuário.\n\nOs 18 núcleos são dependências reutilizadas da IPA oficial 0.46.0, após conferir receitas, pins, patches, SHA256, arquitetura e exports. O aplicativo 0.47.0 foi recompilado e seus testes executados. A proveniência por arquivo acompanha esta publicação.\n",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.47.0/BRUMCLASSICS-MOVEL-IOS-0.47.0.ipa",
+                                          "size":  69453171,
+                                          "sha256":  "e1f1e523b3e3897687a3c3f2f06346fb548878aa3894ab378ed70da62261e94a",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.42.0",
+                                          "buildVersion":  "75",
+                                          "date":  "2026-12-01T03:44:35Z",
+                                          "localizedDescription":  "BRUM CLASSICS MÓVEL iOS 0.42.0 — build 75\n\n- Save Sync local retoma saves já vinculados ao abrir o app, voltar ao primeiro plano e reconectar ao PC, sem exigir reabrir cada ROM.\n- PSP: recupera a fila a partir dos vínculos canônicos salvos por computador; erros de rede, ausência de save e conflitos não são marcados como entrega concluída.\n- Conexão distingue indisponibilidade de rede de falhas da cópia offline e impede aplicar uma resposta antiga após trocar de PC.\n- PSP: encerramento cooperativo da fila de renderização e descarte nativo fora da interface após quiescência, mantendo contexto gráfico válido até o fim do núcleo.\n- PSP: preserva o orçamento de emulação/PCM quando callbacks de tela atrasam, em vez de descartar quadros que produzem áudio.\n\nUse com Launcher PC 2.1.50. O vínculo inicial continua necessário; saves divergentes pedem escolha manual. O app precisa estar aberto/ativo e conectado à rede do PC. Google Drive permanece fora desta atualização.\n\nValidação automatizada e compilação Apple registradas na entrega. Saída do PSP, fidelidade sonora e recuperar a partida em Continue no iPhone físico ainda exigem confirmação no aparelho; não foram simuladas como aprovadas.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.42.0/BRUMCLASSICS-MOVEL-IOS-0.42.0.ipa",
+                                          "size":  16336179,
+                                          "sha256":  "39fda62b0f1d3d2834eae87d4af8024d3040e8d07e0b584fe6398771a3d6a2c5",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.41.0",
+                                          "buildVersion":  "74",
+                                          "date":  "2026-11-30T15:57:30Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.41.0 — Conexão e Save Sync PSP\n\n- O indicador fica **vermelho quando desconectado**, **amarelo durante atividade de sincronização** e **verde conectado**. Pendências, conflitos e falhas anteriores de save permanecem no detalhe da sincronização, sem simular queda de conexão.\n- As mensagens automáticas identificam o jogo a que se referem. A primeira consulta PSP permite 30 segundos para a identificação completa da ROM no PC, mantendo o cancelamento protegido da operação automática.\n- **Atualize o Launcher PC para 2.1.49**: ele corrige a comparação de ROMs PSP grandes com o iPhone e a localização da pasta SAVEDATA usada pelo núcleo PC. Não é preciso criar um novo save para corrigir a identificação.\n\nO vínculo inicial da pasta continua necessário uma vez; depois o Save Sync opera ao abrir, encerrar e reconectar, com o app aberto e emuladores fechados. Versões divergentes exigem escolha manual. Não permite transferir saves entre ROMs realmente diferentes.\n\nA transferência e a recuperação em **Continue** entre aparelhos físicos ainda aguardam validação. Preserva a correção de caminhos internos do iOS da versão 0.40.0.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.41.0/BRUMCLASSICS-MOVEL-IOS-0.41.0.ipa",
+                                          "size":  16289832,
+                                          "sha256":  "b6f88a20e6a5a89abbb2db4dcbf2ea60f0d52c07fb486f7cff5f8872084e1cdd",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.40.0",
+                                          "buildVersion":  "73",
+                                          "date":  "2026-11-30T10:55:33Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.40.0 — Save Sync PSP automático\n\n- Corrige a checagem dos caminhos internos do iOS que podia bloquear o início do PSP com **“Links não são permitidos no Save Sync PSP”**. Preserva o bloqueio de links dentro dos saves e do histórico.\n- Sincroniza a pasta PSP vinculada antes de iniciar e depois de encerrar o jogo. Pendências offline são tentadas ao reconectar ou retornar ao app.\n- Configure a pasta uma única vez em **Save Sync PSP · Configurar** e mantenha **Auto Save Sync** ativado. Requer PC 2.1.48 ou posterior e aplicativo móvel aberto.\n- Compara as revisões dos dois aparelhos e a última revisão comum confirmada. Alterações simultâneas ou desaparecimento de um save antes sincronizado exigem escolha manual; não há substituição forçada automática nem propagação de exclusão.\n- Backups, recuperação de interrupções e transferência manual para resolver conflitos continuam disponíveis. Emuladores ficam fechados durante a transferência.\n- Pendências são separadas por computador e jogo. A preparação aguarda o término da transferência, inclusive após cancelamento, antes de liberar a emulação.\n\nMantém o limite de uma pasta por associação, 512 arquivos e 64 MiB. Não habilita novos formatos de outros consoles. A validação de salvar pelo menu e recuperar em **Continue** entre aparelhos físicos ainda está pendente; não certifica todos os jogos PSP.\n\nA IPA precisa da assinatura pessoal pelo método habitual de instalação.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.40.0/BRUMCLASSICS-MOVEL-IOS-0.40.0.ipa",
+                                          "size":  16289853,
+                                          "sha256":  "1d8804fa7c8d21f95d7ae5146e00703877d0d7322908be20d55479b31ffe4a17",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.39.0",
+                                          "buildVersion":  "72",
+                                          "date":  "2026-11-29T23:56:30Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.39.0 — Save Sync manual PSP\n\n- No detalhe do jogo PSP no Gaming Mode, associe explicitamente uma pasta de saves ao jogo, perfil e PC e escolha enviar ou receber.\n- Uma pasta por operação, com jogos fechados; backup verificado, recuperação de interrupções e confirmação adicional em conflitos. Sincronização automática PSP permanece desativada.\n- Requer Brum Classics PC 2.1.48 ou posterior. Não converte formatos nem habilita saves de outros consoles.\n- Preserva descobertas pendentes da Pokédex e verifica o resultado da sincronização.\n\nOs testes de protocolo e arquivos usam dados sintéticos. Salvar pelo menu e recuperar em Continue em um PSP emulado no aparelho físico ainda aguarda validação. Esta versão não certifica compatibilidade universal de jogos PSP.\n\nInstalação pessoal: assine a IPA com seu método habitual; preserve o identificador do aplicativo e faça backup antes de migrar entre métodos de assinatura.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.39.0/BRUMCLASSICS-MOVEL-IOS-0.39.0.ipa",
+                                          "size":  16252028,
+                                          "sha256":  "1f8292005864b555868f045556ba0a81da731838cce88ddff15077db3aae53ae",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.33.0",
+                                          "buildVersion":  "66",
+                                          "date":  "2026-11-27T04:32:25Z",
+                                          "localizedDescription":  "# BRUMCLASSICS+ iOS 0.33.0 — Nomenclatura Oficial, Catálogo Pokédex Enriquecido e Adaptador Platinum\n\n- **Nomenclatura oficial BRUMCLASSICS+ e MURB Engine:**\n  - Atualiza nome de exibição, telas, mensagens de rede local, documentação e metadados do SideStore para **BRUMCLASSICS+** e **MURB Engine**, mantendo `com.brumclassics.mobile.ios`, biblioteca, saves e atualizações preservados.\n- **Catálogo da Pokédex Universal (`1.1.0`):**\n  - Enriquece todas as 809 espécies com tipos, altura, peso e habilidades, mantendo silhueta e redação estrita enquanto não descobertas.\n- **Núcleo compartilhado `brum-core` (`PokemonPlatinumAdapter`):**\n  - Integra o adaptador nativo somente leitura para Gen 4 **Pokémon Platinum (`CPUE`)** na base compartilhada C++17 e nos workflows iOS.\n\nAtualize via SideStore ou baixando o `.ipa` desta release preservando saves, biblioteca e configurações.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.33.0/BRUMCLASSICS-MOVEL-IOS-0.33.0.ipa",
+                                          "size":  15872335,
+                                          "sha256":  "793b534f5dcbe97379fe39405953660c794116d49c2bc68d729e1a15299f8052",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.32.0",
+                                          "buildVersion":  "65",
+                                          "date":  "2026-11-27T02:16:02Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.32.0 — Correção PPSSPP, Google Drive e Menu Logo In-Game\n\n- **Google Drive no Gaming Mode (`ClassicDriveCloudService` + `ROMFolderLibrary` + `ClassicsEverywhere`):**\n  - Corrige o parser HTML do Google Drive para pastas reais (`flip-entry-title` aninhado dentro de `\u003ca\u003e`, entidades HTML, suporte a `resourcekey`, arquivos diretos e detecção de `ServiceLogin`/aviso de download grande).\n  - Jogos baixados pelo Drive agora aparecem imediatamente na biblioteca com o botão **Jogar** pronto para iniciar o núcleo compatível (incluindo detecção ISO-9660 para PSP).\n- **Correções no PSP (PPSSPP) no iOS (`ppsspp-ios-libretro.patch` + `GraphicsResolutionPack` + `BrumLibretroEngine`):**\n  - Carregamento síncrono do executável PSP na `Load_PSP_ISO` / `Load_PSP_ELF_PBP` no iOS, evitando estourar a stack reduzida (512 KB) de threads secundárias no iOS.\n  - Suporte explícito ao VAO global do OpenGL ES 3.0 no `GLQueueRunner` e fallback seguro para `g_defaultFBO` em blits/readbacks, além de reforço contínuo de `IR_JIT` sem JIT executável.\n  - Multiplicador padrão seguro para PSP no iOS (`1x` em perfis baixo/médio e `2x` em alto) com logs de vendor/renderer GL e diagnóstico rápido em caso de ausência de vídeo/áudio.\n- **Novo Menu Rápido Translúcido na Logo (`BrumLibretroEngine`):**\n  - Remove a barra superior fixa durante o jogo e centraliza todos os atalhos na **logo BRUMCLASSICS translúcida** no centro superior: controles na tela, alternância stick/D-Pad, ajuste de opacidade e tamanho (persistidos), estados rápidos (slots), dimensão de tela, filtros/shaders ao vivo, avanço rápido `5×`, diagnóstico e saída do jogo.\n\nAtualize via SideStore ou baixando o `.ipa` desta release preservando saves, biblioteca e configurações.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.32.0/BRUMCLASSICS-MOVEL-IOS-0.32.0.ipa",
+                                          "size":  15855195,
+                                          "sha256":  "8659943627dbd464f6c82406800e9d8039baec158544e6be2369092998c26d4a",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.31.0",
+                                          "buildVersion":  "64",
+                                          "date":  "2026-11-26T23:10:41Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.31.0 — Shaders de Resolução Eficientes\n\n- **Novos shaders de nitidez e upscaling no motor nativo iOS (`BrumLibretroEngine` + `brum_resolution_shaders.hpp`):**\n  - **Nitidez adaptativa (`cas_sharpen`):** realce local de bordas e texturas com proteção contra halos em cores `XRGB8888`, `RGB565`, `0RGB1555` e leitura OpenGL ES (`BrumHardwareFrameBuffer`).\n  - **Edge Upscale 2x (`edge_upscale_2x`):** dobramento inteiro EPX/Scale2x para jogos 2D até 640×480 (fallback CAS em resoluções superiores).\n  - **Sharp Bilinear (`sharp_bilinear`):** pré-escala 2x + filtro linear `kCAFilterLinear` aplicado também em layouts de duas telas (DS/3DS) para reduzir tremor de rolagem mantendo bordas nítidas.\n- **Configurações gráficas:** seletores atualizados no pacote de resolução para sistemas 2D, portáteis e 3D mantendo retorno seguro para o padrão original.\n\nAtualize via SideStore ou baixando o `.ipa` desta release preservando saves, biblioteca e configurações.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.31.0/BRUMCLASSICS-MOVEL-IOS-0.31.0.ipa",
+                                          "size":  15812386,
+                                          "sha256":  "a5940cac8a396537621bf99e4c3f169450f69ec29fe379e82df8c8724681d343",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.30.0",
+                                          "buildVersion":  "63",
+                                          "date":  "2026-11-25T02:57:09Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.30.0 — Correções PSP Nativo, Toque DS/3DS e Modo Gamepad\n\n- **PSP nativo no iOS (`PPSSPP`):** muda a emulação CPU para `IR jit` (`CPUCore::IR_JIT` via interpretador IR seguro, sem precisar de JIT executável no iOS) com `ppsspp_auto_frameskip = enabled`, acelerando a inicialização e eliminando telas pretas longas.\n- **Toque no Nintendo DS e Nintendo 3DS:** retém toques rápidos por 4 quadros em execuções nativas (`BrumLibretroEngine`), desativa `citra_enable_mouse_touchscreen` e garante que o WebSocket remoto envie eventos `touching: true` antes de um `touching: false` subsequente.\n- **Modo Gamepad (Wii, PSP e Wii U):** amplia o timeout do comando `/v1/remote` para 45 segundos e evita repetição em hosts alternativos quando um lançamento está demorando no computador.\n\nAtualize via SideStore ou baixando o `.ipa` desta release preservando saves e biblioteca.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.30.0/BRUMCLASSICS-MOVEL-IOS-0.30.0.ipa",
+                                          "size":  15647478,
+                                          "sha256":  "959d26e841e35fd80ac6bb63c1b2ea2edf76b903d7f1e36891a83e9987fbe20a",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.29.0",
+                                          "buildVersion":  "62",
+                                          "date":  "2026-11-24T22:39:10Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.29.0 — Correções PSP Nativo e Toque DS/3DS\n\n- **PSP nativo no iOS (`PPSSPP`):** garante vinculação do FBO de saída na thread GL (`ThreadFrame` / `CreateDrawContext` / `ContextReset`), atualização de `SetTargetSize` em `GotBackbuffer`, correção de `glInvalidateFramebuffer` com `GL_STENCIL_ATTACHMENT`, preservação completa de estado GLES3 no readback de frame e padrões explícitos de renderização buffered.\n- **Toque no DS e 3DS (nativo e controle remoto):** evita sobreposição de `SELECT`/`START` na área de toque em modo dual-screen, mapeia o toque exclusivamente na imagem ativa da tela inferior (ignorando bordas) e libera o ponteiro automaticamente ao desconectar, pausar ou rotacionar a tela.\n\nSideStore e atualização pelo fluxo existente preservados. Atualize mantendo os dados; não é necessário desinstalar.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.29.0/BRUMCLASSICS-MOVEL-IOS-0.29.0.ipa",
+                                          "size":  15646343,
+                                          "sha256":  "c15df612a78260d492ab3388c485ccbacc580af45ed493c5dc802d1f9fceecf4",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.28.0",
+                                          "buildVersion":  "61",
+                                          "date":  "2026-11-24T09:06:20Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.28.0 — PSP iOS, Pesquisa/Filtros no Gaming Mode e MYbrumCONTROL\n\n- **PSP no iOS (`PPSSPP`):** corrige mapeamento de memória mascarada (`MASKED_PSP_MEMORY`), alinhamento de página de 16 KB no Darwin (`arm64`), tamanho inicial da superfície OpenGL ES (`1024`), detecção de arquivos `.cso`/extensões multi-console e inicialização assíncrona de identidade em imagens de disco.\n- **Pesquisa e Filtro por Console no Gaming Mode:** barra de pesquisa instantânea (ignorando maiúsculas/acentos) com botão de limpar, chips dinâmicos com **Todos os consoles** e categoria explícita **Não identificado**, preservando variantes (`GB`/`GBC`/`GBA`, `DS`/`3DS`, `PS1`/`PS2`/`PSP`) e ocultando títulos exclusivos de PC/Steam.\n- **MYbrumCONTROL (Rede Local Only):** nova aba dedicada no Gaming Mode para conectar o iPhone como controle virtual a **outro PC** rodando Brum Classics via QR Code (`murb://`), código `MBC-...` ou entrada manual na LAN, isolado do PC principal, saves, biblioteca e credenciais.\n- **Cache de identidade de ROMs:** cache `(size, mtimeMs)` para inicialização mais rápida de jogos repetidos sem alterar saves ou configurações existentes.\n\nSideStore e atualização pelo fluxo existente preservados. Atualize mantendo os dados; não é necessário desinstalar.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.28.0/BRUMCLASSICS-MOVEL-IOS-0.28.0.ipa",
+                                          "size":  15644817,
+                                          "sha256":  "742ef6b14397506906be61c5e3ba44cd223820162747b839afdb256c6b0d5a7b",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.27.0",
+                                          "buildVersion":  "60",
+                                          "date":  "2026-11-24T00:02:36Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.27.0 — Pokédex G1–G7 e Gamepad Rápido\n\nA Pokédex Universal do Gaming Mode expande o catálogo oficial da 1ª à 7ª geração (`#001–#809`), com filtro por geração, abertura interativa no formato de dispositivo portátil, imagens correspondentes à espécie e variante shiny sob demanda (com prioridade para o visor e botão **Tentar novamente**), e silhuetas em preto preservando formato e transparência antes da captura.\n\n- **Reconexão rápida sem novo QR Code:** quando um jogo compatível estiver em execução no computador pareado (`M.U.R.B Engine`), o Gaming Mode e a folha do Gamepad M.U.R.B oferecem conexão em 1 toque diretamente à sessão ativa, sem necessidade de ler outro QR Code.\n- A primeira consulta de cada imagem requer internet; imagens carregadas ficam em cache local. Não são distribuídos PNGs das espécies neste pacote (origem `PokeAPI/sprites`, sem autoria BRUM às imagens Pokémon).\n- Popups da Pokédex continuam separados das conquistas oficiais do RetroAchievements.\n- Preserva Save Sync, saves, controles, coleções e núcleos existentes. A detecção automática de captura continua piloto em Pokémon FireRed (`BPRE`).\n\nSideStore e atualização pelo fluxo existente preservados. Atualize mantendo os dados; não é necessário desinstalar.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.27.0/BRUMCLASSICS-MOVEL-IOS-0.27.0.ipa",
+                                          "size":  15543076,
+                                          "sha256":  "67b49d74ba519162a3198aa0ec682a8f87f35be4683da2775da5d077009c6b8a",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.26.0",
+                                          "buildVersion":  "59",
+                                          "date":  "2026-11-23T02:55:10Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.26.0 — Extensão 001\n\nA Pokédex Universal passa a integrar o Gaming Mode, na aba **EXTENSÕES**, ao lado da Biblioteca. O botão abre o dispositivo e permite consultar a coleção normal e a coleção de shinies, com busca, backup verificado e sincronização manual com o PC pareado.\n\n- Espécies não descobertas continuam como `???`, com silhueta e número visível.\n- O piloto de detecção é Pokémon FireRed de GBA, código BPRE. O catálogo de 802 registros prepara outras gerações; não representa 802 jogos ou espécies capturáveis já validados.\n- Ilustrações são estilizadas; não são um pacote de 802 sprites oficiais dos jogos.\n- Corrige preservação de timestamps entre plataformas, importação parcial, separação por perfil e tratamento de leituras incompletas do detector.\n- Preserva SideStore, backup de migração, Save Sync e os núcleos da versão anterior.\n\nAs notificações da Pokédex são registros locais da extensão, separados das conquistas oficiais do RetroAchievements. Testes automatizados e builds não comprovam uma captura jogada em aparelho físico; essa validação permanece identificada separadamente no relatório.\n\nAtualize pelo SideStore usando a fonte oficial, ou assine a IPA pelo Sideloadly. Preserve os dados e não desinstale o aplicativo para atualizar.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.26.0/BRUMCLASSICS-MOVEL-IOS-0.26.0.ipa",
+                                          "size":  15497788,
+                                          "sha256":  "ef4ef9b2a92ffd66b2f34c18995ea57bde38d6744973649a92f49b41099a99d5",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.25.0",
+                                          "buildVersion":  "58",
+                                          "date":  "2026-11-22T12:02:47Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.25.0 — Atualizações pelo iPhone com SideStore\n\n- **Fonte oficial SideStore:** disponibiliza `sidestore-source.json` na branch `sidestore-source` apontando exclusivamente para as releases oficiais `ios-v*` verificadas no GitHub (nunca `/releases/latest` de PC/Android), com versão, build (`58`), `minimumOsVersion` (`16.0`), tamanho em bytes e `SHA-256` validados após publicação do `.ipa`.\n- **Integração no Perfil do iPhone:** adiciona o botão **Verificar atualização**, consulta prioritária à fonte SideStore (com fallback seguro para `ios-update.json`), detecção do esquema `sidestore://` e encaminhamento para adicionar a fonte ou enviar o `.ipa` ao SideStore mantendo o download para Sideloadly.\n- **Backup de migração com integridade verificada:** permite exportar e restaurar saves integrados (`IntegratedEmulator/Saves`) e vínculos JSON (`ClassicsEverywhere`) com conferência `SHA-256` e cópia preventiva antes de trocar do Sideloadly para o SideStore.\n\n**Validação:** geração e validação da fonte SideStore (`test_sidestore_source.py`), parser Swift + deep links e backup/restauração verificados (`SnapshotTests`), validação do pacote (`validate_ipa.py`) e simulador/compilação no workflow passam em CI; instalação no SideStore real, renovação com StosVPN e atualização sem PC aguardam validação em iPhone físico.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.25.0/BRUMCLASSICS-MOVEL-IOS-0.25.0.ipa",
+                                          "size":  15095169,
+                                          "sha256":  "cc8aed1af1a70c262e428d6797e8c37c75acb28ee05e053f8c68b506bcb184af",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.24.0",
+                                          "buildVersion":  "57",
+                                          "date":  "2026-11-22T09:23:06Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.24.0 — Correção de Crash no PSP e RetroAchievements Real (`rcheevos`)\n\n- **PSP (`.iso`):** corrige falhas reais de abertura no iPhone com inspeção e hashing em streaming POSIX (`open`/`read` de 1 MB) sem OOM/Jetsam, guardas pré-1º frame para `serialize*`, inicialização de resolução ao relançar no mesmo processo, proteção estrita contra `PROT_EXEC` sem JIT, pilha de 2 MB na `EmuThread` e sondagem ASLR ampliada.\n- **RetroAchievements Real (`rcheevos` v12.5.0, MIT):** integra o avaliador oficial em modo **Softcore**, autenticação por token protegida no Keychain (sem salvar senha), leitura de memória quadro a quadro e exibição exclusiva após confirmação oficial HTTP `200` `\"Success\": true` em `r=awardachievement`.\n- **Popup BRUM CLASSICS:** aplica o molde horizontal oficial (`#090d0e`, borda `#35413f`, barra lateral `#9dff3b`, ícone vetorial de cartucho e pílula `+N PTS`) na sessão integrada e no Gamepad remoto, com deduplicação por `eventId`.\n- **Nintendo 3DS (`Azahar`):** preservado no build experimental por software sem JIT e explicitamente marcado como sem suporte RetroAchievements (`console_id = 0`) até suporte oficial certificado.\n\n**Validação:** contratos compartilhados C++ (`tests.cpp` e `ra_tests.cpp`), validação de pacote/licenças (`validate_ipa.py` + `rcheevos-LICENSE.txt`) e estrutura do projeto iOS passam localmente e no workflow; gameplay físico de 5+ min em iPhone real e desbloqueio oficial em conta de usuário aguardam validação em aparelho.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.24.0/BRUMCLASSICS-MOVEL-IOS-0.24.0.ipa",
+                                          "size":  15024172,
+                                          "sha256":  "487b84b8de05d599fc3e68e2754e123837d0bf063b0870613d4f6f50b7852015",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.23.0",
+                                          "buildVersion":  "56",
+                                          "date":  "2026-11-21T20:12:35Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.23.0 — Correções do Gaming Mode e PSP\n\n- Corrige a detecção de jogos PSP em `.iso` e `.pbp` (inclusive fora de subpasta `PSP` ou em pasta raiz `PSP`/`PlayStation Portable`) para não aparecerem como indisponíveis quando presentes e acessíveis no iPhone.\n- Remove nomes técnicos de núcleos e emuladores da interface do Gaming Mode.\n- Exibe indicadores diretos abaixo dos jogos: `Disponível` (verde) para arquivos acessíveis no aparelho e `No computador` (cinza) para jogos Classics sincronizados do PC.\n- Filtra o Gaming Mode para exibir exclusivamente jogos Classics, ocultando títulos de PC, Steam, Windows e executáveis sem alterar a biblioteca original.\n\n**Validação:** compilação, testes automatizados no simulador e verificação do IPA são executados no build. Teste físico em iPhone com jogos PSP, áudio, controles e saves locais em `PSP/SAVEDATA` ainda exige validação no aparelho; desempenho de PSP permanece limitado pelo modo interpretador sem JIT.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.23.0/BRUMCLASSICS-MOVEL-IOS-0.23.0.ipa",
+                                          "size":  14838205,
+                                          "sha256":  "1ce0b71cd85094f91e8f9abb2917acdb93fecc2d71e6dfac0e80f32f4a429d21",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.22.0",
+                                          "buildVersion":  "55",
+                                          "date":  "2026-11-21T12:17:12Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.22.0 — PSP\n\n- Inclui o núcleo PPSSPP e seus arquivos de apoio na IPA normal, para abrir jogos de PSP pelo Gaming Mode.\n- Reconhece jogos ISO, CSO e PBP na categoria PSP e utiliza os controles da sessão integrada.\n- Configura o interpretador para instalação pelo Sideloadly sem exigir JIT.\n- Preserva as correções de direcional, filtro Classics e Save Sync das versões anteriores.\n\n**Validação:** compilação, contratos e conteúdo da IPA são verificados pelo fluxo de build. Gameplay físico de PSP, áudio, controle e recuperação de save ainda exigem teste no iPhone. Desempenho varia por jogo/aparelho; não há promessa de 60 FPS. Desbloqueios RetroAchievements nativos continuam em desenvolvimento.\n\nInstale a IPA com o Sideloadly. Jogos, BIOS e contas não acompanham o arquivo.\n\nCódigo-fonte correspondente e receitas: o commit deste build no repositório público. O núcleo PPSSPP mantém sua licença GPL-2.0-or-later; o aplicativo móvel é GPL-3.0-or-later. Consulte as licenças incluídas e [orientações de PSP](../../docs/PSP-MOBILE.md).",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.22.0/BRUMCLASSICS-MOVEL-IOS-0.22.0.ipa",
+                                          "size":  14832402,
+                                          "sha256":  "8b27be53e169349e4392e3b5935416d55e855e5544dd002d37497a45e55c4850",
+                                          "minOSVersion":  "16.0"
+                                      },
+                                      {
+                                          "version":  "0.21.0",
+                                          "buildVersion":  "54",
+                                          "date":  "2026-11-20T21:12:50Z",
+                                          "localizedDescription":  "# BRUMCLASSICS MÓVEL iOS 0.21.0\n\nO direcional virtual tolera pequenos desvios do dedo sem ativar diagonais involuntárias. Diagonais intencionais continuam disponíveis, com estabilidade durante movimentos contínuos e liberação ao terminar ou cancelar o toque.\n\nGaming Mode mostra somente ROMs locais e jogos Classics. O filtro cobre favoritos, vínculos antigos e mudanças de categoria após sincronização. A biblioteca geral do computador permanece intacta.\n\nMantém o Save Sync e as integrações da versão 0.20.0. Instale sobre o aplicativo existente, com a mesma identidade de assinatura, para preservar seus dados. O IPA é distribuído sem assinatura para instalação pessoal.\n\nNovos desbloqueios RetroAchievements durante a emulação nativa continuam em desenvolvimento. A consulta do progresso da conta não substitui o avaliador do runtime. Os testes automatizados não certificam toque e jogabilidade no aparelho físico.",
+                                          "downloadURL":  "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.21.0/BRUMCLASSICS-MOVEL-IOS-0.21.0.ipa",
+                                          "size":  4969272,
+                                          "sha256":  "ef06c628a3c3c689a4c0b060d711f345a79352d64fd081f93f2443d584c2cac0",
+                                          "minOSVersion":  "16.0"
+                                      }
+                                  ]
+                 }
+             ],
+    "news":  [
+
+             ]
 }
