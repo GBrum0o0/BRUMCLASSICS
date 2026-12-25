@@ -12,6 +12,7 @@ import android.util.LruCache;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.ImageView;
+import com.brumclassics.mobile.ui.UiMotion;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -70,6 +71,8 @@ public final class PokedexSpriteRenderer {
         String address = spriteUrl(dex, mode);
         String request = address + ":" + mode;
         target.setTag(request);
+        target.animate().cancel();
+        target.setAlpha(1f);
         target.setImageDrawable(null);
         if (mode == MODE_SILHOUETTE) target.setColorFilter(Color.BLACK, PorterDuff.Mode.SRC_IN);
         else target.clearColorFilter();
@@ -79,6 +82,8 @@ public final class PokedexSpriteRenderer {
         }
         Bitmap cached = CACHE.get(address);
         if (cached != null) {
+            target.animate().cancel();
+            target.setAlpha(1f);
             target.setImageBitmap(cached);
             if (listener != null) listener.onStateChanged(false, true);
             return;
@@ -144,6 +149,8 @@ public final class PokedexSpriteRenderer {
         String address = spriteUrl(dex, mode);
         Bitmap cached = CACHE.get(address);
         if (cached != null) {
+            target.animate().cancel();
+            target.setAlpha(1f);
             target.setImageBitmap(cached);
             if (listener != null) listener.onStateChanged(false, true);
             return;
@@ -247,6 +254,7 @@ public final class PokedexSpriteRenderer {
                     if (view == null || !subscriber.request.equals(view.getTag())) continue;
                     if (result != null) {
                         view.setImageBitmap(result);
+                        UiMotion.fadeInImage(view, 1f, 160L, () -> UiMotion.areAnimationsEnabled(view.getContext()));
                         if (subscriber.listener != null) subscriber.listener.onStateChanged(false, true);
                     } else {
                         unavailable(view, subscriber.listener);

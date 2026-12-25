@@ -45,6 +45,8 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.window.OnBackInvokedDispatcher;
 import android.view.animation.DecelerateInterpolator;
+import android.transition.AutoTransition;
+import android.transition.TransitionManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -106,6 +108,7 @@ import com.brumclassics.mobile.sync.MobileSyncState;
 import com.brumclassics.mobile.ui.CompanionSwitchDialog;
 import com.brumclassics.mobile.ui.CompanionTrackpadDialog;
 import com.brumclassics.mobile.ui.QrScannerActivity;
+import com.brumclassics.mobile.ui.UiMotion;
 import com.brumclassics.mobile.update.MobileUpdateManager;
 
 import java.util.ArrayDeque;
@@ -169,9 +172,12 @@ public final class MainActivity extends Activity {
         new java.util.concurrent.ArrayBlockingQueue<>(32),
         new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
     private final android.util.LruCache<String, Bitmap> gamingBadgeCache = new android.util.LruCache<>(64);
+    private final android.util.LruCache<String, Bitmap> momentThumbCache = new android.util.LruCache<>(16);
     private final List<Button> navButtons = new ArrayList<>();
     private FrameLayout content;
     private LinearLayout bottomNavigation;
+    private FrameLayout bottomNavContainer;
+    private View navIndicator;
     private GameRepository repository;
     private MomentRepository momentRepository;
     private ClassicsRepository classicsRepository;
@@ -187,6 +193,7 @@ public final class MainActivity extends Activity {
     private String gamingSection = "recent";
     private boolean pokedexDeviceOpen = false;
     private boolean animatePokedexOpen = false;
+    private boolean animatePokedexClose = false;
     private String pokedexActiveTab = "pokemon";
     private String pokedexScope = "all";
     private int pokedexSelectedDex = 1;
@@ -216,6 +223,7 @@ public final class MainActivity extends Activity {
     private String currentGameId = "";
     private String gamingGameId = "";
     private String bCardGameId = "";
+    private boolean bCardSendingOrLaunched = false;
     private String bCardCategory = "modern";
     private String currentClassicId = "";
     private String classicsReturnScreen = "home";
@@ -233,6 +241,22 @@ public final class MainActivity extends Activity {
     private MobileUpdateManager updateManager;
     private final Runnable startupUpdateCheck = () -> {
         if (!isFinishing() && !isDestroyed()) updateManager.check(false);
+    };
+    private final Runnable syncClassicsIfDueRunnable = this::syncAllClassicsIfDue;
+    private Runnable activeLibrarySearchRunnable;
+    private Runnable activeGamingSearchRunnable;
+    private Runnable activePokedexSearchRunnable;
+    private boolean isTouchDown;
+    private long lastTouchAtMs;
+    private boolean pendingDeferredRefresh;
+    private final Runnable deferredRefreshRunnable = () -> {
+        if (isFinishing() || isDestroyed() || !pendingDeferredRefresh) return;
+        if (isUserTypingOrScrolling()) {
+            scheduleDeferredRefresh();
+            return;
+        }
+        pendingDeferredRefresh = false;
+        refreshCurrentScreen();
     };
     private MobileUpdateManager.UpdateInfo mobileUpdate;
     private String mobileUpdateState = "idle";
@@ -261,7 +285,8 @@ public final class MainActivity extends Activity {
     private LinearLayout performancePanel;
     private final Runnable performanceExpiry = new Runnable() {
         @Override public void run() {
-            if ("companion".equals(currentScreen)) refreshPerformanceValues();
+            if (!"companion".equals(currentScreen) || isFinishing() || isDestroyed()) return;
+            refreshPerformanceValues();
             handler.postDelayed(this, 1000);
         }
     };
@@ -308,7 +333,7 @@ public final class MainActivity extends Activity {
                         || SnapshotResilienceRules.PROFILE_LOCKED_STATUS.equals(state)) {
                     performanceLive.disconnect();
                     activeRemoteGamepadSession = null;
-                    if ("gaming".equals(currentScreen)) showGamingMode();
+                    if ("gaming".equals(currentScreen)) requestBackgroundRefresh();
                 } else if ("connected".equals(state)) {
                     handler.removeCallbacks(pspAutoRetry); handler.postDelayed(pspAutoRetry, 700);
                     handler.removeCallbacks(nativeAutoRetry); handler.postDelayed(nativeAutoRetry, 700);
@@ -318,14 +343,14 @@ public final class MainActivity extends Activity {
                         @Override public void onResult(org.json.JSONObject result) {
                             if (isFinishing() || isDestroyed()) return;
                             activeRemoteGamepadSession = (result != null && result.optBoolean("active", false)) ? result : null;
-                            if ("gaming".equals(currentScreen)) showGamingMode();
+                            if ("gaming".equals(currentScreen)) requestBackgroundRefresh();
                         }
                         @Override public void onError(String safeMessage) {}
                     });
                 }
                 if ("companion".equals(currentScreen)) refreshPerformanceValues();
-                if ("profile".equals(currentScreen)) showProfile();
-                if ("settings".equals(currentScreen)) showSettings();
+                if ("profile".equals(currentScreen)) requestBackgroundRefresh();
+                if ("settings".equals(currentScreen)) requestBackgroundRefresh();
             }
             @Override public void onSnapshot(String rawJson) {
                 if (isFinishing() || isDestroyed()) return;
@@ -358,7 +383,7 @@ public final class MainActivity extends Activity {
                             if (!nextProfileName.isEmpty()) syncedProfileName = nextProfileName;
                             games = nextGames;
                             tuchoAssistant.react(TuchoState.Event.SYNCED);
-                            refreshCurrentScreen();
+                            requestBackgroundRefresh();
                             bridgeClient.prefetchArtwork(games);
                             updateManager.check(false);
                             syncPokedexWithLauncher(false);
@@ -414,7 +439,7 @@ public final class MainActivity extends Activity {
                         achievementOverlay.enqueue(popup);
                     }
                     if ("gaming".equals(currentScreen) && "extensions".equals(gamingSection)) {
-                        showGamingMode();
+                        requestBackgroundRefresh();
                     }
                 } else if ("pokedex_synced".equals(type)) {
                     syncPokedexWithLauncher(false);
@@ -422,11 +447,11 @@ public final class MainActivity extends Activity {
                     handleLanSaveSyncedEvent(payload);
                 } else if ("remote_gamepad_session".equals(type)) {
                     activeRemoteGamepadSession = (payload != null && payload.optBoolean("active", false)) ? payload : null;
-                    if ("gaming".equals(currentScreen)) showGamingMode();
+                    if ("gaming".equals(currentScreen)) requestBackgroundRefresh();
                 } else if ("remote_input_state".equals(type)) {
                     boolean enabled = payload != null && payload.optBoolean("enabled", false);
                     if (companionTrackpadDialog != null) companionTrackpadDialog.onRemoteInputStateChanged(enabled);
-                    if ("companion".equals(currentScreen)) showCompanion();
+                    if ("companion".equals(currentScreen) && companionWorkspaceTab != 1) requestBackgroundRefresh();
                 } else if ("install_changed".equals(type)) {
                     org.json.JSONObject update = payload == null ? null : payload.optJSONObject("update");
                     if (update != null) {
@@ -439,15 +464,15 @@ public final class MainActivity extends Activity {
                         }
                     }
                     syncDetail = update == null ? "Download atualizado" : "Download · " + Math.round(update.optDouble("percent", 0)) + "% · " + update.optString("state", "em andamento");
-                    if ("companion".equals(currentScreen)) showCompanion();
+                    if ("companion".equals(currentScreen) && companionWorkspaceTab != 1) requestBackgroundRefresh();
                 } else if ("session_completed".equals(type)) {
                     org.json.JSONObject session = payload == null ? null : payload.optJSONObject("session");
                     if (session != null) tuchoAssistant.react(TuchoState.Event.SESSION_FINISHED);
                     syncDetail = session == null ? "Sessão concluída" : "Sessão concluída · " + session.optString("gameTitle", "jogo");
-                    if ("companion".equals(currentScreen)) showCompanion();
+                    if ("companion".equals(currentScreen) && companionWorkspaceTab != 1) requestBackgroundRefresh();
                 } else if ("companion_changed".equals(type)) {
                     syncDetail = "Identificando jogo ativo...";
-                    if ("companion".equals(currentScreen)) showCompanion();
+                    if ("companion".equals(currentScreen) && companionWorkspaceTab != 1) requestBackgroundRefresh();
                 } else if ("performance_changed".equals(type)) {
                     org.json.JSONObject next = payload.optJSONObject("performance");
                     if (next != null) performance = next;
@@ -469,7 +494,7 @@ public final class MainActivity extends Activity {
             @Override public void onStatus(String state, String detail, int percent) {
                 handler.post(() -> {
                     mobileUpdateState = state; mobileUpdateDetail = detail; mobileUpdatePercent = percent;
-                    if ("profile".equals(currentScreen)) showProfile();
+                    if ("profile".equals(currentScreen)) requestBackgroundRefresh();
                 });
             }
             @Override public void onAvailable(MobileUpdateManager.UpdateInfo update) {
@@ -482,19 +507,19 @@ public final class MainActivity extends Activity {
                         getSharedPreferences("brum_mobile_updates", MODE_PRIVATE).edit().putString("announced_version", update.version).apply();
                         Toast.makeText(MainActivity.this, "BRUMCLASSICS+ " + update.version + " disponível em Perfil.", Toast.LENGTH_LONG).show();
                     }
-                    if ("profile".equals(currentScreen)) showProfile();
+                    if ("profile".equals(currentScreen)) requestBackgroundRefresh();
                 });
             }
             @Override public void onCurrent() {
                 handler.post(() -> {
                     mobileUpdate = null; mobileUpdateState = "current"; mobileUpdateDetail = "Você já possui a versão móvel mais recente."; mobileUpdatePercent = 0;
-                    if ("profile".equals(currentScreen)) showProfile();
+                    if ("profile".equals(currentScreen)) requestBackgroundRefresh();
                 });
             }
             @Override public void onError(String safeMessage) {
                 handler.post(() -> {
                     mobileUpdateState = "error"; mobileUpdateDetail = safeMessage; mobileUpdatePercent = 0;
-                    if ("profile".equals(currentScreen)) showProfile();
+                    if ("profile".equals(currentScreen)) requestBackgroundRefresh();
                     Toast.makeText(MainActivity.this, safeMessage, Toast.LENGTH_LONG).show();
                 });
             }
@@ -632,6 +657,7 @@ public final class MainActivity extends Activity {
                 if (parsed != null) {
                     murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, parsed.host, parsed.port, parsed.token, parsed.system, parsed.pcName);
                     startActivity(MurbRemoteGamepadActivity.intent(this, parsed.host, parsed.port, parsed.token, parsed.system, parsed.pcName, 1, ""));
+                    UiMotion.applyStartTransition(this);
                 } else {
                     Toast.makeText(this, "O QR Code lido não contém um link murb:// ou código MBC-... válido.", Toast.LENGTH_LONG).show();
                     showMurbRemoteDialog();
@@ -707,6 +733,11 @@ public final class MainActivity extends Activity {
         pspAutoForeground = false;
         handler.removeCallbacks(pspAutoRetry);
         handler.removeCallbacks(nativeAutoRetry);
+        handler.removeCallbacks(syncClassicsIfDueRunnable);
+        handler.removeCallbacks(deferredRefreshRunnable);
+        if (activeLibrarySearchRunnable != null) handler.removeCallbacks(activeLibrarySearchRunnable);
+        if (activeGamingSearchRunnable != null) handler.removeCallbacks(activeGamingSearchRunnable);
+        if (activePokedexSearchRunnable != null) handler.removeCallbacks(activePokedexSearchRunnable);
         if (achievementOverlay != null) achievementOverlay.destroy();
         handler.removeCallbacks(performanceExpiry);
         if (companionSwitchDialog != null) companionSwitchDialog.close();
@@ -720,6 +751,40 @@ public final class MainActivity extends Activity {
         driveDownloadExecutor.shutdownNow();
         badgeExecutor.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev != null) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) isTouchDown = true;
+            else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) isTouchDown = false;
+            lastTouchAtMs = SystemClock.uptimeMillis();
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private boolean isUserTypingOrScrolling() {
+        if (isTouchDown || (SystemClock.uptimeMillis() - lastTouchAtMs) < 450L) return true;
+        View focused = getCurrentFocus();
+        return focused instanceof EditText && focused.hasFocus();
+    }
+
+    private void scheduleDeferredRefresh() {
+        pendingDeferredRefresh = true;
+        handler.removeCallbacks(deferredRefreshRunnable);
+        handler.postDelayed(deferredRefreshRunnable, 500L);
+    }
+
+    private void requestBackgroundRefresh() {
+        if (isUserTypingOrScrolling()) {
+            scheduleDeferredRefresh();
+            return;
+        }
+        if ("companion".equals(currentScreen) && companionWorkspaceTab == 1) {
+            refreshPerformanceValues();
+            return;
+        }
+        refreshCurrentScreen();
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -755,13 +820,16 @@ public final class MainActivity extends Activity {
         getSystemService(InputManager.class).registerInputDeviceListener(gamingInputListener, handler);
         updateGamingControllers();
         handler.removeCallbacks(performanceExpiry);
-        handler.post(performanceExpiry);
+        if ("companion".equals(currentScreen)) {
+            handler.post(performanceExpiry);
+        }
         if ("gaming".equals(currentScreen) && classicsRepository != null && classicsRepository.romFolderConfigured()) {
             verifiedGamingClassics = null;
             verifyGamingLocalAvailability();
         }
         if (updateManager != null) updateManager.resumeInstallIfReady();
-        handler.postDelayed(this::syncAllClassicsIfDue, 700);
+        handler.removeCallbacks(syncClassicsIfDueRunnable);
+        handler.postDelayed(syncClassicsIfDueRunnable, 700);
         if (classicsRepository != null) modelExecutor.execute(() -> {
             try {
                 ClassicsRepository.SessionResult result = classicsRepository.finishReturnedSession();
@@ -781,12 +849,19 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        isTouchDown = false;
         if (companionSwitchDialog != null) companionSwitchDialog.pause();
         if (companionTrackpadDialog != null) companionTrackpadDialog.pause();
         tuchoAssistant.setForeground(false);
         pspAutoForeground = false;
         handler.removeCallbacks(pspAutoRetry);
         handler.removeCallbacks(nativeAutoRetry);
+        handler.removeCallbacks(syncClassicsIfDueRunnable);
+        handler.removeCallbacks(startupUpdateCheck);
+        handler.removeCallbacks(deferredRefreshRunnable);
+        if (activeLibrarySearchRunnable != null) handler.removeCallbacks(activeLibrarySearchRunnable);
+        if (activeGamingSearchRunnable != null) handler.removeCallbacks(activeGamingSearchRunnable);
+        if (activePokedexSearchRunnable != null) handler.removeCallbacks(activePokedexSearchRunnable);
         getSystemService(InputManager.class).unregisterInputDeviceListener(gamingInputListener);
         handler.removeCallbacks(performanceExpiry);
         if (launchingClassic && classicsRepository != null) classicsRepository.markSessionBackgrounded();
@@ -835,6 +910,7 @@ public final class MainActivity extends Activity {
         else if ("mybrumcontrol".equals(currentScreen)) return;
         else if ("notifications".equals(currentScreen)) showNotifications();
         else if ("bcard".equals(currentScreen)) {
+            if (bCardSendingOrLaunched) return;
             for (Game game : games) if (game.id.equals(bCardGameId)) { showBCard(game); return; }
             showBCardLibrary();
         }
@@ -854,6 +930,7 @@ public final class MainActivity extends Activity {
         content.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         shell.addView(content);
 
+        bottomNavContainer = new FrameLayout(this);
         bottomNavigation = row();
         bottomNavigation.setGravity(Gravity.CENTER);
         bottomNavigation.setPadding(dp(8), dp(7), dp(8), dp(7));
@@ -863,7 +940,15 @@ public final class MainActivity extends Activity {
         bottomNavigation.addView(gamingNavButton());
         bottomNavigation.addView(navButton("CONQUISTAS", "achievements"));
         bottomNavigation.addView(navButton("COMPANION", "companion"));
-        shell.addView(bottomNavigation, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
+        bottomNavContainer.addView(bottomNavigation, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
+
+        navIndicator = new View(this);
+        navIndicator.setBackground(background(ACCENT, 2, Color.TRANSPARENT, 0));
+        navIndicator.setAlpha(0f);
+        FrameLayout.LayoutParams indicatorLp = new FrameLayout.LayoutParams(dp(28), dp(3), Gravity.TOP | Gravity.START);
+        bottomNavContainer.addView(navIndicator, indicatorLp);
+
+        shell.addView(bottomNavContainer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
         shell.setOnApplyWindowInsetsListener((view, insets) -> {
             int top;
             int bottom;
@@ -883,11 +968,16 @@ public final class MainActivity extends Activity {
             }
             view.setPadding(left, top, right, 0);
             bottomNavigation.setPadding(dp(8), dp(7), dp(8), dp(7) + bottom);
-            ViewGroup.LayoutParams params = bottomNavigation.getLayoutParams();
+            ViewGroup.LayoutParams navParams = bottomNavigation.getLayoutParams();
             int wantedHeight = dp(72) + bottom;
-            if (params.height != wantedHeight) {
-                params.height = wantedHeight;
-                bottomNavigation.setLayoutParams(params);
+            if (navParams.height != wantedHeight) {
+                navParams.height = wantedHeight;
+                bottomNavigation.setLayoutParams(navParams);
+            }
+            ViewGroup.LayoutParams wrapParams = bottomNavContainer.getLayoutParams();
+            if (wrapParams.height != wantedHeight) {
+                wrapParams.height = wantedHeight;
+                bottomNavContainer.setLayoutParams(wrapParams);
             }
             return insets;
         });
@@ -899,7 +989,7 @@ public final class MainActivity extends Activity {
         button.setTextSize(8);
         button.setLetterSpacing(.11f);
         button.setTextColor(MUTED);
-        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setBackground(interactiveBackground(Color.TRANSPARENT, 6, Color.TRANSPARENT, 0, Color.argb(48, 157, 255, 59)));
         button.setPadding(dp(4), 0, dp(4), 0);
         button.setOnClickListener(v -> navigate(screen));
         navButtons.add(button);
@@ -917,7 +1007,7 @@ public final class MainActivity extends Activity {
         button.setTextColor(BG);
         button.setGravity(Gravity.CENTER);
         button.setPadding(dp(4), 0, dp(4), 0);
-        button.setBackground(background(ACCENT, 32, Color.TRANSPARENT, 0));
+        button.setBackground(interactiveBackground(ACCENT, 32, Color.TRANSPARENT, 0, Color.argb(65, 9, 10, 12)));
         button.setContentDescription("Abrir Gaming Mode");
         button.setOnClickListener(v -> openGamingMode());
         button.setTag("gaming");
@@ -1057,7 +1147,7 @@ public final class MainActivity extends Activity {
             Button pickBtn = button("ESCOLHER JOGO NO PC");
             pickBtn.setTextSize(8);
             pickBtn.setTextColor(BG);
-            pickBtn.setBackground(background(ACCENT, 14, Color.TRANSPARENT, 0));
+            pickBtn.setBackground(interactiveBackground(ACCENT, 14, Color.TRANSPARENT, 0, Color.argb(65, 9, 10, 12)));
             pickBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
             pickBtn.setOnClickListener(v -> openCompanionLibrary());
             idleCopy.addView(pickBtn, margins(-2, 10, -1, 0, 32));
@@ -1075,7 +1165,7 @@ public final class MainActivity extends Activity {
         hudBtn.setTextSize(8);
         hudBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
         hudBtn.setTextColor(companionTelemetryExpanded ? BG : ACCENT);
-        hudBtn.setBackground(background(companionTelemetryExpanded ? ACCENT : RAISED, 14, companionTelemetryExpanded ? Color.TRANSPARENT : Color.argb(90, 157, 255, 59), 1));
+        hudBtn.setBackground(interactiveBackground(companionTelemetryExpanded ? ACCENT : RAISED, 14, companionTelemetryExpanded ? Color.TRANSPARENT : Color.argb(90, 157, 255, 59), 1, Color.argb(48, 157, 255, 59)));
         pulseRow.addView(hudBtn, new LinearLayout.LayoutParams(-2, dp(38)));
         stageCard.addView(pulseRow);
         page.addView(stageCard, margins(-1, 16, -1, 16));
@@ -1102,7 +1192,8 @@ public final class MainActivity extends Activity {
             if (i == 1 && !hasActiveSession && !recentNoteGames.isEmpty()) label += " (" + recentNoteGames.size() + ")";
             Button mb = button(label);
             mb.setTextSize(9);
-            mb.setBackgroundColor(Color.TRANSPARENT);
+            mb.setBackground(interactiveBackground(Color.TRANSPARENT, 6, Color.TRANSPARENT, 0, Color.argb(48, 157, 255, 59)));
+            attachFocusHighlight(mb);
             mb.setPadding(dp(4), dp(8), dp(4), dp(8));
             View bar = new View(this);
             bar.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(2)));
@@ -1126,7 +1217,12 @@ public final class MainActivity extends Activity {
         page.addView(notesPane);
         page.addView(momentsPane);
 
+        final boolean[] workspaceInitialized = {false};
         Runnable applyWorkspaceTab = () -> {
+            if (workspaceInitialized[0] && page.isAttachedToWindow() && animationsEnabled()) {
+                TransitionManager.beginDelayedTransition(page, new AutoTransition().setDuration(160L));
+            }
+            workspaceInitialized[0] = true;
             for (int i = 0; i < 3; i++) {
                 boolean active = (i == companionWorkspaceTab);
                 modeBtns[i].setTextColor(active ? TEXT : MUTED);
@@ -1161,7 +1257,7 @@ public final class MainActivity extends Activity {
         Button computerLibrary = button("TROCAR JOGO");
         computerLibrary.setTextSize(9);
         computerLibrary.setTextColor(TEXT);
-        computerLibrary.setBackground(background(SURFACE, 10, LINE, 1));
+        computerLibrary.setBackground(interactiveBackground(SURFACE, 10, LINE, 1, Color.argb(48, 157, 255, 59)));
         computerLibrary.setOnClickListener(v -> openCompanionLibrary());
         boolean hasTrackpad = bridgeClient.isRemoteTrackpadSupported();
         if (hasTrackpad) {
@@ -1170,7 +1266,7 @@ public final class MainActivity extends Activity {
             Button trackpadButton = button(bridgeClient.isRemoteInputEnabled() ? "TRACKPAD · ATIVO" : "TRACKPAD (OPT-IN)");
             trackpadButton.setTextSize(9);
             trackpadButton.setTextColor(bridgeClient.isRemoteInputEnabled() ? ACCENT : TEXT);
-            trackpadButton.setBackground(background(SURFACE, 10, bridgeClient.isRemoteInputEnabled() ? Color.argb(95, 157, 255, 59) : LINE, 1));
+            trackpadButton.setBackground(interactiveBackground(SURFACE, 10, bridgeClient.isRemoteInputEnabled() ? Color.argb(95, 157, 255, 59) : LINE, 1, Color.argb(48, 157, 255, 59)));
             trackpadButton.setOnClickListener(v -> openCompanionTrackpad());
             quickActions.addView(trackpadButton, new LinearLayout.LayoutParams(0, dp(46), 1f));
             ((LinearLayout.LayoutParams) trackpadButton.getLayoutParams()).setMargins(dp(5), 0, 0, 0);
@@ -1185,10 +1281,13 @@ public final class MainActivity extends Activity {
         addPerformancePanel(performancePanel);
         performancePanel.setVisibility(companionTelemetryExpanded ? View.VISIBLE : View.GONE);
         hudBtn.setOnClickListener(v -> {
+            if (controlPane.isAttachedToWindow() && animationsEnabled()) {
+                TransitionManager.beginDelayedTransition(controlPane, new AutoTransition().setDuration(180L));
+            }
             companionTelemetryExpanded = !companionTelemetryExpanded;
             hudBtn.setText(companionTelemetryExpanded ? "HUD ▲" : "HUD ▼");
             hudBtn.setTextColor(companionTelemetryExpanded ? BG : ACCENT);
-            hudBtn.setBackground(background(companionTelemetryExpanded ? ACCENT : RAISED, 14, companionTelemetryExpanded ? Color.TRANSPARENT : Color.argb(90, 157, 255, 59), 1));
+            hudBtn.setBackground(interactiveBackground(companionTelemetryExpanded ? ACCENT : RAISED, 14, companionTelemetryExpanded ? Color.TRANSPARENT : Color.argb(90, 157, 255, 59), 1, Color.argb(48, 157, 255, 59)));
             if (performancePanel != null) performancePanel.setVisibility(companionTelemetryExpanded ? View.VISIBLE : View.GONE);
         });
 
@@ -1200,7 +1299,9 @@ public final class MainActivity extends Activity {
             LinearLayout quickNote = row();
             quickNote.setGravity(Gravity.CENTER_VERTICAL);
             quickNote.setPadding(dp(12), dp(12), dp(12), dp(12));
-            quickNote.setBackground(background(SURFACE, 14, LINE, 1));
+            quickNote.setBackground(interactiveBackground(SURFACE, 14, LINE, 1, Color.argb(48, 157, 255, 59)));
+            attachPressScale(quickNote);
+            attachFocusHighlight(quickNote);
             LinearLayout qCopy = column();
             qCopy.addView(eyebrow(hasActiveSession ? "CADERNO DA SESSÃO" : "ÚLTIMA ANOTAÇÃO · " + noteCardTarget.title));
             qCopy.addView(text(previewLine.isEmpty() ? "Toque para registrar onde parou, objetivos ou dicas." : previewLine, 11, previewLine.isEmpty() ? MUTED : TEXT, false), margins(-1, 4, -1, 0));
@@ -1232,7 +1333,7 @@ public final class MainActivity extends Activity {
         Button galleryCtrl = button(allMoments.isEmpty() ? "ABRIR BRUMMOMENTS (GALERIA OFFLINE)" : "VER GALERIA COMPLETA (" + allMoments.size() + ")");
         galleryCtrl.setTextSize(9);
         galleryCtrl.setTextColor(TEXT);
-        galleryCtrl.setBackground(background(SURFACE, 12, LINE, 1));
+        galleryCtrl.setBackground(interactiveBackground(SURFACE, 12, LINE, 1, Color.argb(48, 157, 255, 59)));
         galleryCtrl.setOnClickListener(v -> showMoments());
         controlPane.addView(galleryCtrl, margins(-1, 0, -1, 0, 48));
 
@@ -1245,7 +1346,7 @@ public final class MainActivity extends Activity {
                 for (Game game : recentNoteGames) {
                     org.json.JSONObject gNotes = bridgeClient.companionNotes(game);
                     String preview = firstCompanionNotePreview(gNotes);
-                    LinearLayout noteRow = row(); noteRow.setGravity(Gravity.CENTER_VERTICAL); noteRow.setPadding(dp(12), dp(12), dp(12), dp(12)); noteRow.setBackground(background(SURFACE, 14, LINE, 1));
+                    LinearLayout noteRow = row(); noteRow.setGravity(Gravity.CENTER_VERTICAL); noteRow.setPadding(dp(12), dp(12), dp(12), dp(12)); noteRow.setBackground(interactiveBackground(SURFACE, 14, LINE, 1, Color.argb(48, 157, 255, 59))); attachPressScale(noteRow); attachFocusHighlight(noteRow);
                     noteRow.addView(cover(game, 46, 64), new LinearLayout.LayoutParams(dp(46), dp(64)));
                     LinearLayout copy = column();
                     copy.addView(text(game.title, 12, TEXT, true));
@@ -1304,7 +1405,15 @@ public final class MainActivity extends Activity {
             Button[] tabButtons = new Button[4];
             View[] tabBars = new View[4];
             TextView activeLabel = text(tabLabels[companionNoteTab], 8, ACCENT, true);
+            LinearLayout editorCard = column();
+            editorCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+            editorCard.setBackground(background(SURFACE, 14, LINE, 1));
+            final boolean[] noteTabsInitialized = {false};
             Runnable refreshTabs = () -> {
+                if (noteTabsInitialized[0] && editorCard.isAttachedToWindow() && animationsEnabled()) {
+                    TransitionManager.beginDelayedTransition(editorCard, new AutoTransition().setDuration(140L));
+                }
+                noteTabsInitialized[0] = true;
                 for (int i = 0; i < tabButtons.length; i++) {
                     boolean selected = (i == companionNoteTab);
                     boolean filled = !editors[i].getText().toString().trim().isEmpty();
@@ -1321,7 +1430,8 @@ public final class MainActivity extends Activity {
                 LinearLayout tCol = column();
                 Button tb = button(tabLabels[i]);
                 tb.setTextSize(8);
-                tb.setBackgroundColor(Color.TRANSPARENT);
+                tb.setBackground(interactiveBackground(Color.TRANSPARENT, 6, Color.TRANSPARENT, 0, Color.argb(48, 157, 255, 59)));
+                attachFocusHighlight(tb);
                 tb.setPadding(dp(10), dp(7), dp(10), dp(7));
                 tb.setOnClickListener(v -> { companionNoteTab = idx; refreshTabs.run(); });
                 View tBar = new View(this);
@@ -1342,7 +1452,7 @@ public final class MainActivity extends Activity {
                 sb.setTextSize(8);
                 sb.setTextColor(TEXT);
                 sb.setPadding(dp(10), dp(6), dp(10), dp(6));
-                sb.setBackground(background(SURFACE, 14, LINE, 1));
+                sb.setBackground(interactiveBackground(SURFACE, 14, LINE, 1, Color.argb(48, 157, 255, 59)));
                 sb.setOnClickListener(v -> {
                     EditText ed = editors[companionNoteTab];
                     String next = MobileUiRules.appendCompanionNoteStamp(ed.getText().toString(), sp[0]);
@@ -1354,9 +1464,6 @@ public final class MainActivity extends Activity {
             }
             notesPane.addView(stampRow, margins(-1, 0, -1, 10));
 
-            LinearLayout editorCard = column();
-            editorCard.setPadding(dp(12), dp(12), dp(12), dp(12));
-            editorCard.setBackground(background(SURFACE, 14, LINE, 1));
             editorCard.addView(activeLabel, margins(-1, 0, -1, 8));
             for (EditText ed : editors) editorCard.addView(ed);
             refreshTabs.run();
@@ -1403,7 +1510,7 @@ public final class MainActivity extends Activity {
         Button galleryTabBtn = button(allMoments.isEmpty() ? "ABRIR BRUMMOMENTS (GALERIA OFFLINE)" : "VER GALERIA COMPLETA (" + allMoments.size() + ")");
         galleryTabBtn.setTextSize(9);
         galleryTabBtn.setTextColor(TEXT);
-        galleryTabBtn.setBackground(background(SURFACE, 12, LINE, 1));
+        galleryTabBtn.setBackground(interactiveBackground(SURFACE, 12, LINE, 1, Color.argb(48, 157, 255, 59)));
         galleryTabBtn.setOnClickListener(v -> showMoments());
         momentsPane.addView(galleryTabBtn, margins(-1, 2, -1, 0, 48));
 
@@ -1428,10 +1535,13 @@ public final class MainActivity extends Activity {
     private LinearLayout buildMomentTile(Moment m) {
         LinearLayout tile = column();
         tile.setPadding(dp(8), dp(8), dp(8), dp(10));
-        tile.setBackground(background(SURFACE, 12, LINE, 1));
+        tile.setBackground(interactiveBackground(SURFACE, 12, LINE, 1, Color.argb(48, 157, 255, 59)));
+        attachPressScale(tile);
+        attachFocusHighlight(tile);
         ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        thumb.setImageBitmap(decodeMomentPreview(m.imagePath));
+        thumb.setBackgroundColor(RAISED);
+        loadMomentPreviewAsync(thumb, m.imagePath);
         tile.addView(thumb, new LinearLayout.LayoutParams(-1, dp(88)));
         TextView mTitle = text(m.gameTitle, 11, TEXT, true); mTitle.setMaxLines(1);
         tile.addView(mTitle, margins(-1, 7, -1, 2));
@@ -1590,12 +1700,15 @@ public final class MainActivity extends Activity {
         form.addView(location, margins(-1, 0, -1, 8, 48)); form.addView(note, margins(-1, 0, -1, 8)); form.addView(category, margins(-1, 0, -1, 0, 48));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("SALVAR BRUMMOMENT").setView(form)
             .setNegativeButton("DESCARTAR", null).setPositiveButton("SALVAR", null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            try {
-                momentRepository.save(png, metadata, location.getText().toString(), note.getText().toString(), category.getText().toString());
-                dialog.dismiss(); Toast.makeText(this, "Momento salvo na galeria offline.", Toast.LENGTH_LONG).show(); showMoments();
-            } catch (Exception error) { note.setError("Não foi possível salvar este momento."); }
-        }));
+        dialog.setOnShowListener(ignored -> {
+            UiMotion.styleDialog(dialog, this);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                try {
+                    momentRepository.save(png, metadata, location.getText().toString(), note.getText().toString(), category.getText().toString());
+                    dialog.dismiss(); Toast.makeText(this, "Momento salvo na galeria offline.", Toast.LENGTH_LONG).show(); showMoments();
+                } catch (Exception error) { note.setError("Não foi possível salvar este momento."); }
+            });
+        });
         dialog.show();
     }
 
@@ -1680,22 +1793,22 @@ public final class MainActivity extends Activity {
         }
         for (Moment moment : moments) {
             LinearLayout card = column(); card.setPadding(dp(12), dp(12), dp(12), dp(14)); card.setBackground(background(SURFACE, 12, LINE, 1));
-            ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP); image.setImageBitmap(decodeMomentPreview(moment.imagePath));
+            ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP); image.setBackgroundColor(RAISED); loadMomentPreviewAsync(image, moment.imagePath);
             card.addView(image, new LinearLayout.LayoutParams(-1, dp(205)));
             card.addView(eyebrow(moment.category.toUpperCase(Locale.ROOT) + (moment.favorite ? " · ★" : "")), margins(-1, 12, -1, 4));
             card.addView(text(moment.gameTitle, 15, TEXT, true));
             if (!moment.location.isEmpty()) card.addView(text("⌖ " + moment.location, 9, ACCENT, true), margins(-1, 6, -1, 0));
             if (!moment.note.isEmpty()) card.addView(text(moment.note, 10, MUTED, false), margins(-1, 7, -1, 0));
             LinearLayout actions = row();
-            Button favorite = button(moment.favorite ? "★ FAVORITO" : "☆ FAVORITAR"); favorite.setTextSize(7); favorite.setTextColor(ACCENT); favorite.setBackgroundColor(Color.TRANSPARENT);
+            Button favorite = button(moment.favorite ? "★ FAVORITO" : "☆ FAVORITAR"); favorite.setTextSize(7); favorite.setTextColor(ACCENT); favorite.setBackground(interactiveBackground(Color.TRANSPARENT, 6, Color.TRANSPARENT, 0, Color.argb(48, 157, 255, 59)));
             favorite.setOnClickListener(v -> { try { momentRepository.update(moment.id, moment.location, moment.note, moment.category, !moment.favorite); showMoments(); } catch (Exception ignored) { } });
             actions.addView(favorite, new LinearLayout.LayoutParams(0, dp(40), 1));
-            Button edit = button("EDITAR"); edit.setTextSize(7); edit.setTextColor(TEXT); edit.setBackgroundColor(Color.TRANSPARENT);
+            Button edit = button("EDITAR"); edit.setTextSize(7); edit.setTextColor(TEXT); edit.setBackground(interactiveBackground(Color.TRANSPARENT, 6, Color.TRANSPARENT, 0, Color.argb(48, 157, 255, 59)));
             edit.setOnClickListener(v -> showEditMomentDialog(moment));
             actions.addView(edit, new LinearLayout.LayoutParams(0, dp(40), 1));
-            Button remove = button("EXCLUIR"); remove.setTextSize(7); remove.setTextColor(MUTED); remove.setBackgroundColor(Color.TRANSPARENT);
-            remove.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Excluir este momento?").setMessage("A imagem será removida somente da galeria do celular.")
-                .setNegativeButton("CANCELAR", null).setPositiveButton("EXCLUIR", (d, w) -> { try { momentRepository.remove(moment.id); showMoments(); } catch (Exception ignored) { } }).show());
+            Button remove = button("EXCLUIR"); remove.setTextSize(7); remove.setTextColor(MUTED); remove.setBackground(interactiveBackground(Color.TRANSPARENT, 6, Color.TRANSPARENT, 0, Color.argb(48, 157, 255, 59)));
+            remove.setOnClickListener(v -> showDarkDialog(new AlertDialog.Builder(this).setTitle("Excluir este momento?").setMessage("A imagem será removida somente da galeria do celular.")
+                .setNegativeButton("CANCELAR", null).setPositiveButton("EXCLUIR", (d, w) -> { try { momentRepository.remove(moment.id); showMoments(); } catch (Exception ignored) { } }).create()));
             actions.addView(remove, new LinearLayout.LayoutParams(0, dp(40), 1)); card.addView(actions, margins(-1, 5, -1, 0));
             page.addView(card, margins(-1, 8, -1, 0));
         }
@@ -1718,23 +1831,51 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("CANCELAR", null)
                 .setPositiveButton("SALVAR", null)
                 .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            try {
-                momentRepository.update(
-                        moment.id,
-                        location.getText().toString(),
-                        note.getText().toString(),
-                        category.getText().toString(),
-                        moment.favorite
-                );
-                dialog.dismiss();
-                Toast.makeText(this, "Momento atualizado.", Toast.LENGTH_SHORT).show();
-                showMoments();
-            } catch (Exception error) {
-                note.setError("Não foi possível atualizar este momento.");
-            }
-        }));
+        dialog.setOnShowListener(ignored -> {
+            UiMotion.styleDialog(dialog, this);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                try {
+                    momentRepository.update(
+                            moment.id,
+                            location.getText().toString(),
+                            note.getText().toString(),
+                            category.getText().toString(),
+                            moment.favorite
+                    );
+                    dialog.dismiss();
+                    Toast.makeText(this, "Momento atualizado.", Toast.LENGTH_SHORT).show();
+                    showMoments();
+                } catch (Exception error) {
+                    note.setError("Não foi possível atualizar este momento.");
+                }
+            });
+        });
         dialog.show();
+    }
+
+    private void loadMomentPreviewAsync(ImageView target, String path) {
+        if (target == null || path == null || path.isEmpty()) return;
+        target.setTag(path);
+        Bitmap cached = momentThumbCache.get(path);
+        if (cached != null && !cached.isRecycled()) {
+            target.animate().cancel();
+            target.setAlpha(1f);
+            target.setImageBitmap(cached);
+            return;
+        }
+        target.setImageBitmap(null);
+        badgeExecutor.execute(() -> {
+            Bitmap bmp = null;
+            try { bmp = decodeMomentPreview(path); } catch (Throwable ignored) {}
+            if (bmp == null) return;
+            momentThumbCache.put(path, bmp);
+            final Bitmap finalBmp = bmp;
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed() || !path.equals(target.getTag())) return;
+                target.setImageBitmap(finalBmp);
+                UiMotion.fadeInImage(target, 1f, 160L, this::animationsEnabled);
+            });
+        });
     }
 
     private android.graphics.Bitmap decodeMomentPreview(String path) {
@@ -1789,11 +1930,11 @@ public final class MainActivity extends Activity {
     }
 
     private void showCompanionConflict(Game game, EditText whereStopped, EditText objectives, EditText tips, EditText commands, TextView state) {
-        new AlertDialog.Builder(this).setTitle("Anotações alteradas nos dois dispositivos")
+        showDarkDialog(new AlertDialog.Builder(this).setTitle("Anotações alteradas nos dois dispositivos")
             .setMessage(bridgeClient.companionConflictSummary(game.id) + "\n\nEscolha qual versão deseja manter.")
             .setPositiveButton("MANTER CELULAR", (dialog, which) -> saveCompanionDraft(game, whereStopped, objectives, tips, commands, true, state))
             .setNegativeButton("USAR LAUNCHER", (dialog, which) -> { bridgeClient.discardCompanionDraft(game.id); state.setText("Recarregando anotações do launcher..."); })
-            .setNeutralButton("CANCELAR", null).show();
+            .setNeutralButton("CANCELAR", null).create());
     }
 
     private void showEditNotesDialog(Game game) {
@@ -1807,14 +1948,17 @@ public final class MainActivity extends Activity {
         form.addView(companionField("DICAS", tips), margins(-1, 7, -1, 0)); form.addView(companionField("COMANDOS", commands), margins(-1, 7, -1, 0));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("ANOTAÇÕES · " + game.title).setView(form)
             .setNegativeButton("CANCELAR", null).setPositiveButton("SALVAR", null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            TextView state = text("Salvando...", 8, MUTED, false); form.addView(state);
-            bridgeClient.saveCompanionNotes(game, companionNotePayload(whereStopped, objectives, tips, commands), false, (result, message) -> {
-                Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-                if ("conflict".equals(result)) showCompanionConflict(game, whereStopped, objectives, tips, commands, state);
-                else { dialog.dismiss(); showDetails(game); }
+        dialog.setOnShowListener(ignored -> {
+            UiMotion.styleDialog(dialog, this);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                TextView state = text("Salvando...", 8, MUTED, false); form.addView(state);
+                bridgeClient.saveCompanionNotes(game, companionNotePayload(whereStopped, objectives, tips, commands), false, (result, message) -> {
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                    if ("conflict".equals(result)) showCompanionConflict(game, whereStopped, objectives, tips, commands, state);
+                    else { dialog.dismiss(); showDetails(game); }
+                });
             });
-        }));
+        });
         dialog.show();
     }
 
@@ -1825,39 +1969,132 @@ public final class MainActivity extends Activity {
         );
     }
 
+    private boolean isDetailScreen(String name) {
+        return "details".equals(name)
+                || "gaming-details".equals(name)
+                || "gaming-unified-details".equals(name)
+                || "gaming-drive-details".equals(name)
+                || "gaming-classic-details".equals(name)
+                || "classic-details".equals(name)
+                || "bcard".equals(name);
+    }
+
+    private View findActiveContentChild() {
+        if (content == null) return null;
+        for (int i = content.getChildCount() - 1; i >= 0; i--) {
+            View child = content.getChildAt(i);
+            if (!"exiting".equals(child.getTag())) return child;
+        }
+        return null;
+    }
+
     private void setScreen(String name, View view) {
+        boolean sameScreen = name.equals(currentScreen);
         currentScreen = name;
         boolean gamingScreen = name.startsWith("gaming");
         if (!gamingScreen) gamingControllerButton = null;
-        if (bottomNavigation != null) bottomNavigation.setVisibility(gamingScreen ? View.GONE : View.VISIBLE);
+        if (bottomNavContainer != null) bottomNavContainer.setVisibility(gamingScreen ? View.GONE : View.VISIBLE);
+        else if (bottomNavigation != null) bottomNavigation.setVisibility(gamingScreen ? View.GONE : View.VISIBLE);
         if (!gamingScreen && gamingOrientationLocked) {
             gamingOrientationLocked = false;
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         }
-        content.removeAllViews();
-        content.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (animationsEnabled()) {
-            view.setAlpha(0f);
-            view.setTranslationY(dp(9));
-            view.animate().alpha(1f).translationY(0).setDuration(220).setInterpolator(new DecelerateInterpolator()).start();
+
+        if ("companion".equals(name)) {
+            handler.removeCallbacks(performanceExpiry);
+            handler.postDelayed(performanceExpiry, 1000L);
         } else {
-            view.setAlpha(1f);
-            view.setTranslationY(0f);
+            handler.removeCallbacks(performanceExpiry);
         }
-        for (Button nav : navButtons) {
+
+        View outgoing = findActiveContentChild();
+        int savedScrollY = 0;
+        if (sameScreen && outgoing instanceof ScrollView) {
+            savedScrollY = outgoing.getScrollY();
+        }
+
+        if (sameScreen || !animationsEnabled() || "loading".equals(name) || outgoing == null) {
+            content.removeAllViews();
+            content.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            view.setAlpha(1f);
+            view.setTranslationX(0f);
+            view.setTranslationY(0f);
+            if (sameScreen && savedScrollY > 0 && view instanceof ScrollView) {
+                final int restoreY = savedScrollY;
+                view.post(() -> ((ScrollView) view).scrollTo(0, restoreY));
+            }
+        } else {
+            for (int i = content.getChildCount() - 1; i >= 0; i--) {
+                View child = content.getChildAt(i);
+                if ("exiting".equals(child.getTag())) {
+                    child.animate().cancel();
+                    content.removeViewAt(i);
+                }
+            }
+            outgoing.setTag("exiting");
+            outgoing.animate().cancel();
+            outgoing.animate()
+                    .alpha(0f)
+                    .setDuration(140L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .withEndAction(() -> content.removeView(outgoing))
+                    .start();
+
+            content.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            view.setAlpha(0f);
+            if (isDetailScreen(name)) {
+                view.setTranslationX(dp(18));
+                view.setTranslationY(0f);
+                view.animate().alpha(1f).translationX(0f).setDuration(200L).setInterpolator(new DecelerateInterpolator()).start();
+            } else {
+                view.setTranslationX(0f);
+                view.setTranslationY(dp(9));
+                view.animate().alpha(1f).translationY(0f).setDuration(200L).setInterpolator(new DecelerateInterpolator()).start();
+            }
+        }
+
+        int activeIndex = -1;
+        for (int i = 0; i < navButtons.size(); i++) {
+            Button nav = navButtons.get(i);
             String tag = String.valueOf(nav.getTag());
             boolean active = name.equals(tag) || ("gaming".equals(tag) && name.startsWith("gaming"));
+            if (active) activeIndex = i;
             if ("gaming".equals(tag)) {
                 nav.setTextColor(BG);
-                nav.setBackground(background(ACCENT, 32, Color.TRANSPARENT, 0));
-                nav.setAlpha(active ? 1f : .82f);
-                nav.setScaleX(active ? 1.08f : 1f);
-                nav.setScaleY(active ? 1.08f : 1f);
+                nav.setBackground(interactiveBackground(ACCENT, 32, Color.TRANSPARENT, 0, Color.argb(65, 9, 10, 12)));
+                float targetScale = active ? 1.08f : 1f;
+                float targetAlpha = active ? 1f : .82f;
+                if (animationsEnabled()) {
+                    nav.animate().scaleX(targetScale).scaleY(targetScale).alpha(targetAlpha).setDuration(160L).start();
+                } else {
+                    nav.setAlpha(targetAlpha);
+                    nav.setScaleX(targetScale);
+                    nav.setScaleY(targetScale);
+                }
             } else {
                 nav.setTextColor(active ? TEXT : MUTED);
-                nav.setBackground(active ? background(Color.argb(13, 157, 255, 59), 3, Color.TRANSPARENT, 0) : null);
+                nav.setBackground(interactiveBackground(active ? Color.argb(13, 157, 255, 59) : Color.TRANSPARENT, 6, Color.TRANSPARENT, 0, Color.argb(48, 157, 255, 59)));
                 nav.setAlpha(1f); nav.setScaleX(1f); nav.setScaleY(1f);
             }
+        }
+        if (navIndicator != null && bottomNavigation != null) {
+            final int targetIdx = activeIndex;
+            bottomNavigation.post(() -> {
+                if (targetIdx < 0 || targetIdx == 2 || targetIdx >= bottomNavigation.getChildCount()) {
+                    if (animationsEnabled()) navIndicator.animate().alpha(0f).setDuration(120L).start();
+                    else navIndicator.setAlpha(0f);
+                    return;
+                }
+                View tabView = bottomNavigation.getChildAt(targetIdx);
+                float targetX = tabView.getLeft() + (tabView.getWidth() - navIndicator.getWidth()) * 0.5f;
+                if (animationsEnabled() && navIndicator.getAlpha() > 0.05f) {
+                    navIndicator.animate().translationX(targetX).alpha(1f).setDuration(180L).setInterpolator(new DecelerateInterpolator()).start();
+                } else {
+                    navIndicator.setTranslationX(targetX);
+                    if (animationsEnabled()) navIndicator.animate().alpha(1f).setDuration(140L).start();
+                    else navIndicator.setAlpha(1f);
+                }
+            });
         }
     }
 
@@ -1929,7 +2166,9 @@ public final class MainActivity extends Activity {
             LinearLayout notificationsAccess = row();
             notificationsAccess.setGravity(Gravity.CENTER_VERTICAL);
             notificationsAccess.setPadding(dp(16), dp(14), dp(14), dp(14));
-            notificationsAccess.setBackground(background(SURFACE, 5, LINE, 1));
+            notificationsAccess.setBackground(interactiveBackground(SURFACE, 5, LINE, 1, Color.argb(48, 157, 255, 59)));
+            attachPressScale(notificationsAccess);
+            attachFocusHighlight(notificationsAccess);
             LinearLayout notificationsCopy = column();
             int unreadNotifications = Math.max(0, notificationSnapshot.optInt("unread", 0));
             notificationsCopy.addView(text("NOTIFICAÇÕES" + (unreadNotifications > 0 ? " · " + unreadNotifications : ""), 15, TEXT, true));
@@ -1945,7 +2184,9 @@ public final class MainActivity extends Activity {
         LinearLayout profileAccess = row();
         profileAccess.setGravity(Gravity.CENTER_VERTICAL);
         profileAccess.setPadding(dp(16), dp(14), dp(14), dp(14));
-        profileAccess.setBackground(background(SURFACE, 5, LINE, 1));
+        profileAccess.setBackground(interactiveBackground(SURFACE, 5, LINE, 1, Color.argb(48, 157, 255, 59)));
+        attachPressScale(profileAccess);
+        attachFocusHighlight(profileAccess);
         LinearLayout profileCopy = column();
         profileCopy.addView(text("PERFIL E CONFIGURAÇÕES", 15, TEXT, true));
         profileCopy.addView(text("Conta local, pareamento, CLASSICS e preferências", 9, MUTED, false), margins(-1, 5, -1, 0));
@@ -1961,7 +2202,9 @@ public final class MainActivity extends Activity {
         if (activeGame != null && "connected".equals(syncState)) {
             LinearLayout active = row(); active.setGravity(Gravity.CENTER_VERTICAL);
             active.setPadding(dp(14), dp(14), dp(14), dp(14));
-            active.setBackground(background(SURFACE, 12, Color.argb(95, 157, 255, 59), 1));
+            active.setBackground(interactiveBackground(SURFACE, 12, Color.argb(95, 157, 255, 59), 1, Color.argb(48, 157, 255, 59)));
+            attachPressScale(active);
+            attachFocusHighlight(active);
             active.addView(cover(activeGame, 54, 76), new LinearLayout.LayoutParams(dp(54), dp(76)));
             LinearLayout copy = column();
             copy.addView(eyebrow("● AO VIVO NO PC · BRUMCOMPANION"));
@@ -1987,7 +2230,9 @@ public final class MainActivity extends Activity {
             LinearLayout hero = row();
             hero.setGravity(Gravity.CENTER_VERTICAL);
             hero.setPadding(dp(14), dp(14), dp(14), dp(14));
-            hero.setBackground(background(SURFACE, 4, LINE, 1));
+            hero.setBackground(interactiveBackground(SURFACE, 4, LINE, 1, Color.argb(48, 157, 255, 59)));
+            attachPressScale(hero);
+            attachFocusHighlight(hero);
             if (linkedPc != null) {
                 hero.addView(cover(linkedPc, 122, 172));
             } else {
@@ -2013,7 +2258,9 @@ public final class MainActivity extends Activity {
             LinearLayout hero = row();
             hero.setGravity(Gravity.CENTER_VERTICAL);
             hero.setPadding(dp(14), dp(14), dp(14), dp(14));
-            hero.setBackground(background(SURFACE, 4, LINE, 1));
+            hero.setBackground(interactiveBackground(SURFACE, 4, LINE, 1, Color.argb(48, 157, 255, 59)));
+            attachPressScale(hero);
+            attachFocusHighlight(hero);
             CoverView heroCover = cover(featured, 122, 172);
             hero.addView(heroCover);
             LinearLayout heroInfo = column();
@@ -2142,8 +2389,10 @@ public final class MainActivity extends Activity {
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         icon.setPadding(dp(7), dp(7), dp(7), dp(7));
         icon.setContentDescription(label);
-        icon.setBackground(background(SURFACE, 9, LINE, 1));
+        icon.setBackground(interactiveBackground(SURFACE, 9, LINE, 1, Color.argb(48, 157, 255, 59)));
         icon.setColorFilter(TEXT);
+        icon.setFocusable(true);
+        attachPressScale(icon);
         icon.setOnClickListener(action);
         return icon;
     }
@@ -2205,7 +2454,7 @@ public final class MainActivity extends Activity {
         }), margins(-1, 0, -1, 0, 44));
         dialog.setOnDismissListener(ignored -> gamingControllerList = null);
         updateGamingControllers();
-        dialog.show();
+        showDarkDialog(dialog);
     }
 
     private void showGamingSettings() {
@@ -2380,7 +2629,7 @@ public final class MainActivity extends Activity {
         panel.addView(continueBtn, margins(-1, 0, -1, 8, 44));
 
         rebuildListHolder[0].run();
-        dialog.show();
+        showDarkDialog(dialog);
     }
 
     private void showGamingGraphicsDialog() {
@@ -2572,7 +2821,7 @@ public final class MainActivity extends Activity {
                     Toast.makeText(this, "Melhoria de resolução salva para as próximas sessões.", Toast.LENGTH_SHORT).show();
                 })
                 .create();
-        dialog.show();
+        showDarkDialog(dialog);
     }
 
     private void launchActiveRemoteSession(org.json.JSONObject sessionPayload) {
@@ -2604,6 +2853,7 @@ public final class MainActivity extends Activity {
             murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, host, port, token, sys, title);
             startActivity(com.brumclassics.mobile.murb.MurbRemoteGamepadActivity.intent(
                     this, host, port, token, sys, title, assignedPlayer, p2Qr));
+            UiMotion.applyStartTransition(this);
         } else {
             showMurbRemoteDialog();
         }
@@ -2645,8 +2895,10 @@ public final class MainActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Gamepad MURB para PC")
                 .setView(scroll).setNegativeButton("Cancelar", null).setPositiveButton("Conectar", null).create();
         dialogRef[0] = dialog;
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String raw = uriOrIp.getText().toString().trim();
+        dialog.setOnShowListener(ignored -> {
+            UiMotion.styleDialog(dialog, this);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String raw = uriOrIp.getText().toString().trim();
             MurbRemoteProtocol.PairingPayload userInput = MurbRemoteProtocol.parseUserInput(raw);
             String host = userInput != null ? userInput.host : raw;
             int port = userInput != null ? userInput.port : 8089;
@@ -2664,7 +2916,9 @@ public final class MainActivity extends Activity {
             murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, host, port, token, sys, pcLabel);
             dialog.dismiss();
             startActivity(MurbRemoteGamepadActivity.intent(this, host, port, token, sys, "", 1, ""));
-        }));
+            UiMotion.applyStartTransition(this);
+            });
+        });
         dialog.show();
     }
 
@@ -2758,8 +3012,10 @@ public final class MainActivity extends Activity {
                 }
             });
         });
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String account = username.getText().toString().trim();
+        dialog.setOnShowListener(ignored -> {
+            UiMotion.styleDialog(dialog, this);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String account = username.getText().toString().trim();
             String apiKey = key.getText().toString().trim();
             if (apiKey.isEmpty() && account.equalsIgnoreCase(classicsRepository.raUsername())) apiKey = storedKey;
             try {
@@ -2770,7 +3026,8 @@ public final class MainActivity extends Activity {
             } catch (Exception error) {
                 key.setError("Preencha usuário e Web API Key para salvar.");
             }
-        }));
+            });
+        });
         dialog.show();
     }
 
@@ -2784,7 +3041,8 @@ public final class MainActivity extends Activity {
         Button button = button(title);
         button.setTextSize(14);
         button.setTextColor(primary ? BG : TEXT);
-        button.setBackground(background(primary ? ACCENT : SURFACE, 8, LINE, 1));
+        int ripple = primary ? Color.argb(65, 9, 10, 12) : Color.argb(48, 157, 255, 59);
+        button.setBackground(interactiveBackground(primary ? ACCENT : SURFACE, 8, LINE, 1, ripple));
         button.setPadding(dp(14), 0, dp(14), 0);
         button.setOnClickListener(action);
         return button;
@@ -2799,8 +3057,23 @@ public final class MainActivity extends Activity {
         artwork.setAlpha(.48f);
         artwork.setScaleType(ImageView.ScaleType.CENTER_CROP);
         hero.addView(artwork, new FrameLayout.LayoutParams(-1, -1));
-        if (computer != null && !computer.artworkPath.isEmpty()) bridgeClient.loadArtwork(computer, artwork::setImageBitmap);
-        else if (local != null) localArtwork.load(local, artwork::setImageBitmap);
+        final boolean[] syncLoad = {true};
+        if (computer != null && !computer.artworkPath.isEmpty()) {
+            bridgeClient.loadArtwork(computer, bmp -> {
+                if (bmp == null || isFinishing() || isDestroyed()) return;
+                artwork.setImageBitmap(bmp);
+                if (syncLoad[0]) artwork.setAlpha(.48f);
+                else UiMotion.fadeInImage(artwork, .48f, 160L, this::animationsEnabled);
+            });
+        } else if (local != null) {
+            localArtwork.load(local, bmp -> {
+                if (bmp == null || isFinishing() || isDestroyed()) return;
+                artwork.setImageBitmap(bmp);
+                if (syncLoad[0]) artwork.setAlpha(.48f);
+                else UiMotion.fadeInImage(artwork, .48f, 160L, this::animationsEnabled);
+            });
+        }
+        syncLoad[0] = false;
         View shade = new View(this);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{BG, Color.argb(203, 9, 10, 12), Color.argb(20, 9, 10, 12)}));
@@ -3105,7 +3378,9 @@ public final class MainActivity extends Activity {
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
                 @Override public void afterTextChanged(Editable s) {
                     gamingSearchQuery = s == null ? "" : s.toString();
-                    renderCatalogHolder[0].run();
+                    if (activeGamingSearchRunnable != null) handler.removeCallbacks(activeGamingSearchRunnable);
+                    activeGamingSearchRunnable = () -> renderCatalogHolder[0].run();
+                    handler.postDelayed(activeGamingSearchRunnable, 130L);
                 }
             });
 
@@ -3244,10 +3519,14 @@ public final class MainActivity extends Activity {
                                       GamingCatalogData data,
                                       GamingModeCatalog.Favorites favorites,
                                       Runnable onStarChanged) {
+        container.setClipChildren(false);
+        container.setClipToPadding(false);
         int cols = gamingGridColumns();
         int rowCount = (items.size() + cols - 1) / cols;
         for (int r = 0; r < rowCount; r++) {
             LinearLayout rowLayout = row();
+            rowLayout.setClipChildren(false);
+            rowLayout.setClipToPadding(false);
             rowLayout.setBaselineAligned(false);
             for (int c = 0; c < cols; c++) {
                 int idx = r * cols + c;
@@ -3268,6 +3547,10 @@ public final class MainActivity extends Activity {
                                         GamingModeCatalog.Favorites favorites,
                                         Runnable onStarChanged) {
         LinearLayout card = column();
+        card.setPadding(dp(4), dp(4), dp(4), dp(6));
+        card.setBackground(interactiveBackground(Color.TRANSPARENT, 8, Color.TRANSPARENT, 0, Color.argb(44, 157, 255, 59)));
+        attachPressScale(card);
+        attachFocusHighlight(card);
         FrameLayout media = new FrameLayout(this);
         Game pcGame = primaryPc(d, data);
         LocalClassic localGame = primaryLocal(d, data);
@@ -3385,8 +3668,11 @@ public final class MainActivity extends Activity {
         Button tab = button(label);
         tab.setTextSize(12);
         tab.setTextColor(selected ? ACCENT : TEXT);
-        tab.setBackground(background(selected ? Color.argb(34, 157, 255, 59) : Color.TRANSPARENT, 8,
-                selected ? Color.argb(110, 157, 255, 59) : Color.TRANSPARENT, 1));
+        tab.setBackground(interactiveBackground(
+                selected ? Color.argb(34, 157, 255, 59) : Color.TRANSPARENT, 8,
+                selected ? Color.argb(110, 157, 255, 59) : Color.TRANSPARENT, 1,
+                Color.argb(48, 157, 255, 59)));
+        attachFocusHighlight(tab);
         tab.setPadding(dp(14), 0, dp(14), 0);
         tab.setOnClickListener(v -> {
             gamingSection = sectionKey;
@@ -3458,6 +3744,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Fechar", null)
                 .create();
         dialog.setOnShowListener(ignored -> {
+            UiMotion.styleDialog(dialog, this);
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
                 android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 if (cm != null) {
@@ -3517,17 +3804,22 @@ public final class MainActivity extends Activity {
 
         LinearLayout actionsRow = row();
         actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+        final Runnable[] closePokedexHolder = new Runnable[1];
         if (enabled) {
             Button toggleDevice = gamingAction(pokedexDeviceOpen ? "FECHAR POKÉDEX" : "ABRIR POKÉDEX", true, v -> {
                 if (!pokedexDeviceOpen) {
                     if (Build.VERSION.SDK_INT >= 30) v.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
                     else v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                     animatePokedexOpen = animationsEnabled();
+                    pokedexDeviceOpen = true;
+                    showGamingMode();
+                } else if (closePokedexHolder[0] != null) {
+                    closePokedexHolder[0].run();
                 } else {
                     animatePokedexOpen = false;
+                    pokedexDeviceOpen = false;
+                    showGamingMode();
                 }
-                pokedexDeviceOpen = !pokedexDeviceOpen;
-                showGamingMode();
             });
             actionsRow.addView(toggleDevice, margins(-2, 0, 8, 0, 44));
         }
@@ -3632,40 +3924,29 @@ public final class MainActivity extends Activity {
             closedShell.setOnClickListener(openAction);
             openCta.setOnClickListener(openAction);
             page.addView(closedShell, margins(-1, 14, -1, 0));
+            if (animatePokedexClose) {
+                animatePokedexClose = false;
+                if (animationsEnabled()) {
+                    closedShell.setCameraDistance(8000f * density);
+                    closedShell.setPivotX(0f);
+                    closedShell.setRotationY(-14f);
+                    closedShell.setAlpha(0f);
+                    closedShell.animate()
+                            .rotationY(0f)
+                            .alpha(1f)
+                            .setDuration(200L)
+                            .setInterpolator(new DecelerateInterpolator())
+                            .start();
+                }
+            }
             return;
         }
 
         // 3. Open Classic Red Kanto Gen-1 Pokédex Split View
-        List<com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry> rawList =
-                "shinies".equals(pokedexActiveTab) ? view.shiniesTab : view.pokemonTab;
-        List<com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry> filteredList = new ArrayList<>();
-        String q = pokedexSearchQuery == null ? "" : pokedexSearchQuery.trim().toLowerCase(Locale.ROOT);
-        String numQ = q.replace("#", "");
-        for (com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry item : rawList) {
-            if (q.isEmpty()) {
-                filteredList.add(item);
-                continue;
-            }
-            if (item.formattedNumber.toLowerCase(Locale.ROOT).contains(numQ)
-                    || String.valueOf(item.nationalDexNumber).equals(numQ)) {
-                filteredList.add(item);
-                continue;
-            }
-            if (item.discovered) {
-                String haystack = (item.name + " " + (item.capture != null ? item.capture.firstCapturedGame + " " + item.capture.captureLocation : "")).toLowerCase(Locale.ROOT);
-                if (haystack.contains(q)) filteredList.add(item);
-            }
-        }
-
+        final List<com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry> filteredList = new ArrayList<>();
         final com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry[] selectedHolder =
                 new com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry[1];
-        for (com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry item : filteredList) {
-            if (item.nationalDexNumber == pokedexSelectedDex) { selectedHolder[0] = item; break; }
-        }
-        if (selectedHolder[0] == null && !filteredList.isEmpty()) {
-            selectedHolder[0] = filteredList.get(0);
-            pokedexSelectedDex = selectedHolder[0].nationalDexNumber;
-        }
+        final com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedView[] currentViewHolder = {view};
 
         boolean splitHorizontal = getResources().getConfiguration().screenWidthDp >= 640;
         LinearLayout splitContainer = column();
@@ -3692,10 +3973,6 @@ public final class MainActivity extends Activity {
         foldTopBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
         foldTopBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
                 Color.rgb(120, 12, 18), Color.rgb(88, 6, 11), Color.rgb(65, 5, 9), dp(14), dp(1)));
-        foldTopBtn.setOnClickListener(v -> {
-            pokedexDeviceOpen = false;
-            showGamingMode();
-        });
         leftStepHead.addView(foldTopBtn);
         leftKantoHalf.addView(leftStepHead);
 
@@ -3800,10 +4077,6 @@ public final class MainActivity extends Activity {
         roundBg.setStroke(dp(2), Color.rgb(9, 13, 22));
         closeRoundBtn.setBackground(roundBg);
         closeRoundBtn.setContentDescription("Fechar Pokédex");
-        closeRoundBtn.setOnClickListener(v -> {
-            pokedexDeviceOpen = false;
-            showGamingMode();
-        });
         lowerControls.addView(closeRoundBtn, margins(36, 0, 10, 0, 36));
 
         LinearLayout miniCluster = column();
@@ -3813,10 +4086,6 @@ public final class MainActivity extends Activity {
         redRegionBtn.setTextColor(Color.WHITE);
         redRegionBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
                 Color.rgb(248, 113, 113), Color.rgb(220, 38, 38), Color.rgb(127, 29, 29), dp(14), dp(1)));
-        redRegionBtn.setOnClickListener(v -> {
-            pokedexScope = com.brumclassics.mobile.extensions.KantoPokedexPresenter.nextScope(pokedexScope, -1);
-            showGamingMode();
-        });
         rbRow.addView(redRegionBtn, weightedMargins(0, 0, 4, 0));
 
         Button blueRegionBtn = button("REG ▶");
@@ -3824,10 +4093,6 @@ public final class MainActivity extends Activity {
         blueRegionBtn.setTextColor(Color.WHITE);
         blueRegionBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
                 Color.rgb(56, 189, 248), Color.rgb(2, 132, 199), Color.rgb(7, 89, 133), dp(14), dp(1)));
-        blueRegionBtn.setOnClickListener(v -> {
-            pokedexScope = com.brumclassics.mobile.extensions.KantoPokedexPresenter.nextScope(pokedexScope, 1);
-            showGamingMode();
-        });
         rbRow.addView(blueRegionBtn, weightedMargins(4, 0, 0, 0));
         miniCluster.addView(rbRow, new LinearLayout.LayoutParams(-1, dp(24)));
 
@@ -3851,7 +4116,6 @@ public final class MainActivity extends Activity {
         previousSpecies.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
                 Color.rgb(51, 65, 85), Color.rgb(15, 23, 42), Color.rgb(9, 13, 22), dp(6), dp(1)));
         previousSpecies.setContentDescription("Espécie anterior");
-        previousSpecies.setEnabled(filteredList.size() > 1);
 
         Button nextSpecies = button("▶");
         nextSpecies.setTextSize(12);
@@ -3859,7 +4123,6 @@ public final class MainActivity extends Activity {
         nextSpecies.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.pillBg(
                 Color.rgb(51, 65, 85), Color.rgb(15, 23, 42), Color.rgb(9, 13, 22), dp(6), dp(1)));
         nextSpecies.setContentDescription("Próxima espécie");
-        nextSpecies.setEnabled(filteredList.size() > 1);
 
         dpadPair.addView(previousSpecies, margins(38, 0, 4, 0, 38));
         dpadPair.addView(nextSpecies, margins(38, 0, 0, 0, 38));
@@ -3868,10 +4131,21 @@ public final class MainActivity extends Activity {
         lowerControls.addView(dpadPair, dpadPairLp);
         leftKantoHalf.addView(lowerControls);
 
+        final int[] lastLcdSpecies = {-1};
+        final boolean[] lastLcdShiny = {false};
         Runnable[] refreshLeftPanel = new Runnable[1];
         refreshLeftPanel[0] = () -> {
             com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry entry = selectedHolder[0];
             miniLcdDex.setText(entry == null ? "#---" : "#" + entry.formattedNumber);
+            int curDex = entry == null ? -2 : entry.nationalDexNumber;
+            boolean curShiny = entry != null && entry.discovered && entry.isShiny;
+            if (lastLcdSpecies[0] != -1 && (lastLcdSpecies[0] != curDex || lastLcdShiny[0] != curShiny) && animationsEnabled()) {
+                specimenLcd.animate().cancel();
+                specimenLcd.setAlpha(0.35f);
+                specimenLcd.animate().alpha(1f).setDuration(150L).setInterpolator(new DecelerateInterpolator()).start();
+            }
+            lastLcdSpecies[0] = curDex;
+            lastLcdShiny[0] = curShiny;
             if (entry == null) {
                 specimenLcd.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoSpecimenLcd(false, false, dp(8), dp(2)));
                 dexBadge.setText("#---");
@@ -4023,146 +4297,115 @@ public final class MainActivity extends Activity {
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
         EditText searchInput = pairingField("Buscar por #025 ou espécie capturada…", pokedexSearchQuery);
         searchRow.addView(searchInput, new LinearLayout.LayoutParams(0, dp(40), 1));
-        Button applySearch = gamingAction("Filtrar", false, v -> {
-            pokedexSearchQuery = searchInput.getText().toString();
-            showGamingMode();
-        });
+        Button applySearch = gamingAction("Filtrar", false, null);
         searchRow.addView(applySearch, margins(-2, 4, 0, 0, 40));
-        if (!pokedexSearchQuery.isEmpty()) {
-            Button clearSearch = gamingAction("Limpar", false, v -> {
-                pokedexSearchQuery = "";
-                showGamingMode();
-            });
-            searchRow.addView(clearSearch, margins(-2, 4, 0, 0, 40));
-        }
+        Button clearSearch = gamingAction("Limpar", false, null);
+        clearSearch.setVisibility(pokedexSearchQuery.isEmpty() ? View.GONE : View.VISIBLE);
+        searchRow.addView(clearSearch, margins(-2, 4, 0, 0, 40));
         rightDarkLcd.addView(searchRow, margins(-1, 0, -1, 7));
 
-        boolean onPokemonTab = !"shinies".equals(pokedexActiveTab);
-        if (filteredList.isEmpty()) {
-            LinearLayout emptyBox = column();
-            emptyBox.setPadding(dp(14), dp(14), dp(14), dp(14));
-            emptyBox.setBackground(background(Color.rgb(15, 26, 30), 8, Color.rgb(31, 49, 56), 1));
-            emptyBox.addView(text(!onPokemonTab ? "Nenhum Pokémon shiny registrado ainda" : "Nenhuma espécie corresponde ao filtro", 13, Color.WHITE, true));
-            emptyBox.addView(text(!onPokemonTab
-                    ? "A aba Shinies exibe exclusivamente Pokémon shiny capturados sem sobrescrever a Pokédex normal."
-                    : "Digite o número oficial da Pokédex Nacional (ex.: 001, 025) ou o nome de um Pokémon já capturado.", 11, Color.rgb(148, 163, 184), false), margins(-1, 5, -1, 0));
-            rightDarkLcd.addView(emptyBox, new LinearLayout.LayoutParams(-1, dp(splitHorizontal ? 310 : 250)));
-        } else {
-            android.widget.ListView listView = new android.widget.ListView(this);
-            listView.setDivider(null);
-            listView.setDividerHeight(dp(5));
-            listView.setNestedScrollingEnabled(true);
-            android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
-                @Override public int getCount() { return filteredList.size(); }
-                @Override public com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry getItem(int pos) { return filteredList.get(pos); }
-                @Override public long getItemId(int pos) { return filteredList.get(pos).nationalDexNumber; }
-                @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
-                    LinearLayout itemRow;
-                    FrameLayout iconBox;
-                    ImageView miniSprite;
-                    TextView numTv, nameTv, subTv, tagTv;
-                    if (convertView instanceof LinearLayout && convertView.getTag() instanceof View[]) {
-                        itemRow = (LinearLayout) convertView;
-                        View[] refs = (View[]) convertView.getTag();
-                        iconBox = (FrameLayout) refs[0];
-                        miniSprite = (ImageView) refs[1];
-                        numTv = (TextView) refs[2];
-                        nameTv = (TextView) refs[3];
-                        subTv = (TextView) refs[4];
-                        tagTv = (TextView) refs[5];
-                    } else {
-                        itemRow = row();
-                        itemRow.setGravity(Gravity.CENTER_VERTICAL);
-                        itemRow.setPadding(dp(8), dp(6), dp(8), dp(6));
+        LinearLayout emptyBox = column();
+        emptyBox.setPadding(dp(14), dp(14), dp(14), dp(14));
+        emptyBox.setBackground(background(Color.rgb(15, 26, 30), 8, Color.rgb(31, 49, 56), 1));
+        TextView emptyBoxTitle = text("", 13, Color.WHITE, true);
+        TextView emptyBoxDesc = text("", 11, Color.rgb(148, 163, 184), false);
+        emptyBox.addView(emptyBoxTitle);
+        emptyBox.addView(emptyBoxDesc, margins(-1, 5, -1, 0));
 
-                        iconBox = new FrameLayout(MainActivity.this);
-                        miniSprite = new ImageView(MainActivity.this);
-                        miniSprite.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                        iconBox.addView(miniSprite, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
-                        itemRow.addView(iconBox, margins(36, 0, 9, 0, 36));
+        android.widget.ListView listView = new android.widget.ListView(this);
+        listView.setDivider(null);
+        listView.setDividerHeight(dp(5));
+        listView.setNestedScrollingEnabled(true);
+        android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
+            @Override public int getCount() { return filteredList.size(); }
+            @Override public com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry getItem(int pos) { return filteredList.get(pos); }
+            @Override public long getItemId(int pos) { return filteredList.get(pos).nationalDexNumber; }
+            @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                LinearLayout itemRow;
+                FrameLayout iconBox;
+                ImageView miniSprite;
+                TextView numTv, nameTv, subTv, tagTv;
+                if (convertView instanceof LinearLayout && convertView.getTag() instanceof View[]) {
+                    itemRow = (LinearLayout) convertView;
+                    View[] refs = (View[]) convertView.getTag();
+                    iconBox = (FrameLayout) refs[0];
+                    miniSprite = (ImageView) refs[1];
+                    numTv = (TextView) refs[2];
+                    nameTv = (TextView) refs[3];
+                    subTv = (TextView) refs[4];
+                    tagTv = (TextView) refs[5];
+                } else {
+                    itemRow = row();
+                    itemRow.setGravity(Gravity.CENTER_VERTICAL);
+                    itemRow.setPadding(dp(8), dp(6), dp(8), dp(6));
 
-                        numTv = text("", 11, MUTED, true);
-                        numTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-                        itemRow.addView(numTv, margins(46, 0, 6, 0));
+                    iconBox = new FrameLayout(MainActivity.this);
+                    miniSprite = new ImageView(MainActivity.this);
+                    miniSprite.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    iconBox.addView(miniSprite, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+                    itemRow.addView(iconBox, margins(36, 0, 9, 0, 36));
 
-                        LinearLayout nameCol = column();
-                        nameTv = text("", 12, Color.WHITE, true);
-                        subTv = text("", 9, MUTED, false);
-                        nameCol.addView(nameTv);
-                        nameCol.addView(subTv);
-                        itemRow.addView(nameCol, new LinearLayout.LayoutParams(0, -2, 1));
+                    numTv = text("", 11, MUTED, true);
+                    numTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    itemRow.addView(numTv, margins(46, 0, 6, 0));
 
-                        tagTv = text("", 10, mintGreen, true);
-                        tagTv.setPadding(dp(6), dp(2), dp(6), dp(2));
-                        itemRow.addView(tagTv);
-                        itemRow.setTag(new View[]{iconBox, miniSprite, numTv, nameTv, subTv, tagTv});
-                    }
+                    LinearLayout nameCol = column();
+                    nameTv = text("", 12, Color.WHITE, true);
+                    subTv = text("", 9, MUTED, false);
+                    nameCol.addView(nameTv);
+                    nameCol.addView(subTv);
+                    itemRow.addView(nameCol, new LinearLayout.LayoutParams(0, -2, 1));
 
-                    com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry entry = getItem(position);
-                    boolean isSel = selectedHolder[0] != null && selectedHolder[0].nationalDexNumber == entry.nationalDexNumber;
-                    int rowAccent = (entry.discovered && entry.isShiny) ? shinyGold : mintGreen;
-                    itemRow.setBackground(background(
-                            isSel ? Color.argb(46, 56, 189, 248) : Color.rgb(15, 26, 30),
-                            7,
-                            isSel ? Color.rgb(56, 189, 248) : Color.rgb(31, 49, 56),
-                            1));
-                    iconBox.setBackground(background(
-                            entry.discovered ? Color.rgb(19, 34, 38) : Color.rgb(143, 170, 145),
-                            6,
-                            Color.rgb(43, 56, 53),
-                            1));
-
-                    int mode = !entry.discovered
-                            ? com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_SILHOUETTE
-                            : (entry.isShiny
-                                ? com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_SHINY
-                                : com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_NORMAL);
-                    com.brumclassics.mobile.extensions.PokedexSpriteRenderer.bind(miniSprite, entry.nationalDexNumber, mode);
-
-                    numTv.setText("#" + entry.formattedNumber);
-                    numTv.setTextColor(entry.discovered ? rowAccent : Color.rgb(158, 174, 184));
-                    nameTv.setText(entry.discovered ? entry.name : "???");
-                    nameTv.setTextColor(entry.discovered ? Color.WHITE : Color.rgb(166, 180, 190));
-                    subTv.setText(entry.discovered && entry.capture != null
-                            ? (entry.capture.firstCapturedGame + " · " + entry.capture.captureLocation)
-                            : "Silhueta · Não capturado");
-                    subTv.setTextColor(Color.rgb(142, 160, 172));
-                    if (entry.discovered) {
-                        tagTv.setVisibility(View.VISIBLE);
-                        tagTv.setText(entry.isShiny ? "✦" : "●");
-                        tagTv.setTextColor(rowAccent);
-                        tagTv.setBackgroundColor(Color.TRANSPARENT);
-                    } else {
-                        tagTv.setVisibility(View.GONE);
-                    }
-                    return itemRow;
+                    tagTv = text("", 10, mintGreen, true);
+                    tagTv.setPadding(dp(6), dp(2), dp(6), dp(2));
+                    itemRow.addView(tagTv);
+                    itemRow.setTag(new View[]{iconBox, miniSprite, numTv, nameTv, subTv, tagTv});
                 }
-            };
-            listView.setAdapter(adapter);
-            listView.setOnItemClickListener((parent, view1, pos, id) -> {
-                com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry chosen = filteredList.get(pos);
-                selectedHolder[0] = chosen;
-                pokedexSelectedDex = chosen.nationalDexNumber;
-                adapter.notifyDataSetChanged();
-                refreshLeftPanel[0].run();
-            });
-            java.util.function.IntConsumer stepNav = (delta) -> {
-                if (filteredList.isEmpty()) return;
-                int idx = 0;
-                for (int i = 0; i < filteredList.size(); i++) {
-                    if (filteredList.get(i).nationalDexNumber == pokedexSelectedDex) { idx = i; break; }
+
+                com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry entry = getItem(position);
+                boolean isSel = selectedHolder[0] != null && selectedHolder[0].nationalDexNumber == entry.nationalDexNumber;
+                int rowAccent = (entry.discovered && entry.isShiny) ? shinyGold : mintGreen;
+                itemRow.setBackground(background(
+                        isSel ? Color.argb(46, 56, 189, 248) : Color.rgb(15, 26, 30),
+                        7,
+                        isSel ? Color.rgb(56, 189, 248) : Color.rgb(31, 49, 56),
+                        1));
+                iconBox.setBackground(background(
+                        entry.discovered ? Color.rgb(19, 34, 38) : Color.rgb(143, 170, 145),
+                        6,
+                        Color.rgb(43, 56, 53),
+                        1));
+
+                int mode = !entry.discovered
+                        ? com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_SILHOUETTE
+                        : (entry.isShiny
+                            ? com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_SHINY
+                            : com.brumclassics.mobile.extensions.PokedexSpriteRenderer.MODE_NORMAL);
+                com.brumclassics.mobile.extensions.PokedexSpriteRenderer.bind(miniSprite, entry.nationalDexNumber, mode);
+
+                numTv.setText("#" + entry.formattedNumber);
+                numTv.setTextColor(entry.discovered ? rowAccent : Color.rgb(158, 174, 184));
+                nameTv.setText(entry.discovered ? entry.name : "???");
+                nameTv.setTextColor(entry.discovered ? Color.WHITE : Color.rgb(166, 180, 190));
+                subTv.setText(entry.discovered && entry.capture != null
+                        ? (entry.capture.firstCapturedGame + " · " + entry.capture.captureLocation)
+                        : "Silhueta · Não capturado");
+                subTv.setTextColor(Color.rgb(142, 160, 172));
+                if (entry.discovered) {
+                    tagTv.setVisibility(View.VISIBLE);
+                    tagTv.setText(entry.isShiny ? "✦" : "●");
+                    tagTv.setTextColor(rowAccent);
+                    tagTv.setBackgroundColor(Color.TRANSPARENT);
+                } else {
+                    tagTv.setVisibility(View.GONE);
                 }
-                int nextPos = (idx + delta + filteredList.size()) % filteredList.size();
-                selectedHolder[0] = filteredList.get(nextPos);
-                pokedexSelectedDex = selectedHolder[0].nationalDexNumber;
-                adapter.notifyDataSetChanged();
-                listView.smoothScrollToPosition(nextPos);
-                refreshLeftPanel[0].run();
-            };
-            previousSpecies.setOnClickListener(ignored -> stepNav.accept(-1));
-            nextSpecies.setOnClickListener(ignored -> stepNav.accept(1));
-            rightDarkLcd.addView(listView, new LinearLayout.LayoutParams(-1, dp(splitHorizontal ? 310 : 250)));
-        }
+                return itemRow;
+            }
+        };
+        listView.setAdapter(adapter);
+        int listHeightPx = dp(splitHorizontal ? 310 : 250);
+        rightDarkLcd.addView(emptyBox, new LinearLayout.LayoutParams(-1, listHeightPx));
+        rightDarkLcd.addView(listView, new LinearLayout.LayoutParams(-1, listHeightPx));
         rightKantoHalf.addView(rightDarkLcd, margins(-1, 0, -1, 10));
 
         // Ivory-White Tactile Pokémon / Shinies Buttons + Twin Dark Vents & Amber Indicator
@@ -4170,20 +4413,138 @@ public final class MainActivity extends Activity {
         ivoryBar.setGravity(Gravity.CENTER_VERTICAL);
         Button pokemonTabBtn = button("POKÉMON");
         pokemonTabBtn.setTextSize(11);
-        pokemonTabBtn.setTextColor(onPokemonTab ? Color.rgb(28, 18, 0) : Color.rgb(15, 23, 42));
-        pokemonTabBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoIvoryButtonBg(onPokemonTab, dp(7), dp(1)));
-        pokemonTabBtn.setOnClickListener(v -> { pokedexActiveTab = "pokemon"; showGamingMode(); });
         ivoryBar.addView(pokemonTabBtn, weightedMargins(0, 0, 5, 0));
 
         Button shiniesTabBtn = button("✦ SHINIES");
         shiniesTabBtn.setTextSize(11);
-        shiniesTabBtn.setTextColor(!onPokemonTab ? Color.rgb(28, 18, 0) : Color.rgb(15, 23, 42));
-        shiniesTabBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoIvoryButtonBg(!onPokemonTab, dp(7), dp(1)));
-        shiniesTabBtn.setOnClickListener(v -> { pokedexActiveTab = "shinies"; showGamingMode(); });
         ivoryBar.addView(shiniesTabBtn, weightedMargins(5, 0, 8, 0));
         for (int idx = 0; idx < ivoryBar.getChildCount(); idx++) {
             ivoryBar.getChildAt(idx).getLayoutParams().height = dp(38);
         }
+
+        Runnable refreshPokedexContent = () -> {
+            com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedView scopedView = pokedexStore.projectView(pokedexScope);
+            currentViewHolder[0] = scopedView;
+            miniLcdRegion.setText(com.brumclassics.mobile.extensions.KantoPokedexPresenter.miniLcdRegionLabel(pokedexScope));
+
+            boolean onPokemonTab = !"shinies".equals(pokedexActiveTab);
+            pokemonTabBtn.setTextColor(onPokemonTab ? Color.rgb(28, 18, 0) : Color.rgb(15, 23, 42));
+            pokemonTabBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoIvoryButtonBg(onPokemonTab, dp(7), dp(1)));
+            shiniesTabBtn.setTextColor(!onPokemonTab ? Color.rgb(28, 18, 0) : Color.rgb(15, 23, 42));
+            shiniesTabBtn.setBackground(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoIvoryButtonBg(!onPokemonTab, dp(7), dp(1)));
+
+            List<com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry> rawList =
+                    onPokemonTab ? scopedView.pokemonTab : scopedView.shiniesTab;
+            filteredList.clear();
+            String q = pokedexSearchQuery == null ? "" : pokedexSearchQuery.trim().toLowerCase(Locale.ROOT);
+            String numQ = q.replace("#", "");
+            clearSearch.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+            for (com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry item : rawList) {
+                if (q.isEmpty()) {
+                    filteredList.add(item);
+                    continue;
+                }
+                if (item.formattedNumber.toLowerCase(Locale.ROOT).contains(numQ)
+                        || String.valueOf(item.nationalDexNumber).equals(numQ)) {
+                    filteredList.add(item);
+                    continue;
+                }
+                if (item.discovered) {
+                    String haystack = (item.name + " " + (item.capture != null ? item.capture.firstCapturedGame + " " + item.capture.captureLocation : "")).toLowerCase(Locale.ROOT);
+                    if (haystack.contains(q)) filteredList.add(item);
+                }
+            }
+
+            selectedHolder[0] = null;
+            for (com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry item : filteredList) {
+                if (item.nationalDexNumber == pokedexSelectedDex) { selectedHolder[0] = item; break; }
+            }
+            if (selectedHolder[0] == null && !filteredList.isEmpty()) {
+                selectedHolder[0] = filteredList.get(0);
+                pokedexSelectedDex = selectedHolder[0].nationalDexNumber;
+            }
+
+            previousSpecies.setEnabled(filteredList.size() > 1);
+            nextSpecies.setEnabled(filteredList.size() > 1);
+            if (filteredList.isEmpty()) {
+                emptyBoxTitle.setText(!onPokemonTab ? "Nenhum Pokémon shiny registrado ainda" : "Nenhuma espécie corresponde ao filtro");
+                emptyBoxDesc.setText(!onPokemonTab
+                        ? "A aba Shinies exibe exclusivamente Pokémon shiny capturados sem sobrescrever a Pokédex normal."
+                        : "Digite o número oficial da Pokédex Nacional (ex.: 001, 025) ou o nome de um Pokémon já capturado.");
+                emptyBox.setVisibility(View.VISIBLE);
+                listView.setVisibility(View.GONE);
+            } else {
+                emptyBox.setVisibility(View.GONE);
+                listView.setVisibility(View.VISIBLE);
+            }
+            adapter.notifyDataSetChanged();
+            refreshLeftPanel[0].run();
+        };
+
+        listView.setOnItemClickListener((parent, view1, pos, id) -> {
+            if (pos < 0 || pos >= filteredList.size()) return;
+            com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedEntry chosen = filteredList.get(pos);
+            selectedHolder[0] = chosen;
+            pokedexSelectedDex = chosen.nationalDexNumber;
+            adapter.notifyDataSetChanged();
+            refreshLeftPanel[0].run();
+        });
+        java.util.function.IntConsumer stepNav = (delta) -> {
+            if (filteredList.isEmpty()) return;
+            int idx = 0;
+            for (int i = 0; i < filteredList.size(); i++) {
+                if (filteredList.get(i).nationalDexNumber == pokedexSelectedDex) { idx = i; break; }
+            }
+            int nextPos = (idx + delta + filteredList.size()) % filteredList.size();
+            selectedHolder[0] = filteredList.get(nextPos);
+            pokedexSelectedDex = selectedHolder[0].nationalDexNumber;
+            adapter.notifyDataSetChanged();
+            listView.smoothScrollToPosition(nextPos);
+            refreshLeftPanel[0].run();
+        };
+        previousSpecies.setOnClickListener(ignored -> stepNav.accept(-1));
+        nextSpecies.setOnClickListener(ignored -> stepNav.accept(1));
+
+        redRegionBtn.setOnClickListener(v -> {
+            pokedexScope = com.brumclassics.mobile.extensions.KantoPokedexPresenter.nextScope(pokedexScope, -1);
+            refreshPokedexContent.run();
+        });
+        blueRegionBtn.setOnClickListener(v -> {
+            pokedexScope = com.brumclassics.mobile.extensions.KantoPokedexPresenter.nextScope(pokedexScope, 1);
+            refreshPokedexContent.run();
+        });
+        pokemonTabBtn.setOnClickListener(v -> {
+            if (!"pokemon".equals(pokedexActiveTab)) {
+                pokedexActiveTab = "pokemon";
+                refreshPokedexContent.run();
+            }
+        });
+        shiniesTabBtn.setOnClickListener(v -> {
+            if (!"shinies".equals(pokedexActiveTab)) {
+                pokedexActiveTab = "shinies";
+                refreshPokedexContent.run();
+            }
+        });
+        applySearch.setOnClickListener(v -> {
+            pokedexSearchQuery = searchInput.getText().toString();
+            refreshPokedexContent.run();
+        });
+        clearSearch.setOnClickListener(v -> {
+            pokedexSearchQuery = "";
+            searchInput.setText("");
+            refreshPokedexContent.run();
+        });
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                pokedexSearchQuery = s == null ? "" : s.toString();
+                if (activePokedexSearchRunnable != null) handler.removeCallbacks(activePokedexSearchRunnable);
+                activePokedexSearchRunnable = refreshPokedexContent;
+                handler.postDelayed(activePokedexSearchRunnable, 130L);
+            }
+        });
+        refreshPokedexContent.run();
 
         View amberLed = new View(this);
         GradientDrawable amberG = new GradientDrawable(
@@ -4213,6 +4574,55 @@ public final class MainActivity extends Activity {
             splitContainer.addView(rightKantoHalf, new LinearLayout.LayoutParams(-1, -2));
         }
         page.addView(splitContainer, margins(-1, 14, -1, 0));
+
+        final boolean[] closingPokedex = {false};
+        Runnable closePokedexAction = () -> {
+            if (closingPokedex[0]) return;
+            closingPokedex[0] = true;
+            if (!animationsEnabled()) {
+                pokedexDeviceOpen = false;
+                animatePokedexClose = false;
+                showGamingMode();
+                return;
+            }
+            for (int i = 0; i < openLeds.getChildCount(); i++) {
+                View led = openLeds.getChildAt(i);
+                led.animate().scaleX(1.25f).scaleY(1.25f).setStartDelay(i * 40L).setDuration(70L)
+                        .withEndAction(() -> led.animate().scaleX(1f).scaleY(1f).setDuration(70L).start()).start();
+            }
+            rightKantoHalf.setCameraDistance(8000f * density);
+            if (splitHorizontal) {
+                rightKantoHalf.setPivotX(0f);
+                rightKantoHalf.animate()
+                        .rotationY(-78f)
+                        .alpha(0f)
+                        .setDuration(240L)
+                        .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                        .withEndAction(() -> {
+                            pokedexDeviceOpen = false;
+                            animatePokedexClose = true;
+                            showGamingMode();
+                        })
+                        .start();
+            } else {
+                rightKantoHalf.setPivotY(0f);
+                rightKantoHalf.animate()
+                        .rotationX(-24f)
+                        .alpha(0f)
+                        .setDuration(240L)
+                        .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                        .withEndAction(() -> {
+                            pokedexDeviceOpen = false;
+                            animatePokedexClose = true;
+                            showGamingMode();
+                        })
+                        .start();
+            }
+        };
+        closePokedexHolder[0] = closePokedexAction;
+        foldTopBtn.setOnClickListener(v -> closePokedexAction.run());
+        closeRoundBtn.setOnClickListener(v -> closePokedexAction.run());
+
         if (animatePokedexOpen) {
             animatePokedexOpen = false;
             if (animationsEnabled()) {
@@ -4354,6 +4764,9 @@ public final class MainActivity extends Activity {
                 myBrumManualExpanded ? "Ocultar IP / Porta / Token" : "IP / Porta / Token (manual)",
                 false, null);
         manualToggleBtn.setOnClickListener(v -> {
+            if (pairCard.isAttachedToWindow() && animationsEnabled()) {
+                TransitionManager.beginDelayedTransition(pairCard, new AutoTransition().setDuration(180L));
+            }
             myBrumManualExpanded = manualBox.getVisibility() != View.VISIBLE;
             manualBox.setVisibility(myBrumManualExpanded ? View.VISIBLE : View.GONE);
             manualToggleBtn.setText(myBrumManualExpanded ? "Ocultar IP / Porta / Token" : "IP / Porta / Token (manual)");
@@ -4437,6 +4850,7 @@ public final class MainActivity extends Activity {
             remoteIntent.putExtra("pcName", target.pcName);
         }
         startActivity(remoteIntent);
+        UiMotion.applyStartTransition(this);
     }
 
     private String formatPokedexTimestamp(String iso) {
@@ -5054,7 +5468,7 @@ public final class MainActivity extends Activity {
 
             panel.addView(gamingAction("Remover pacote de texturas", false, v -> {
                 dialog.dismiss();
-                new AlertDialog.Builder(this)
+                showDarkDialog(new AlertDialog.Builder(this)
                         .setTitle("Remover pacote HD?")
                         .setMessage("Remove as texturas HD de " + discTitle + " (" + discId + ") deste aparelho.")
                         .setPositiveButton("Remover", (d, w) -> modelExecutor.execute(() -> {
@@ -5069,10 +5483,10 @@ public final class MainActivity extends Activity {
                             }
                         }))
                         .setNegativeButton("Cancelar", null)
-                        .show();
+                        .create());
             }), margins(-1, 0, -1, 4, 42));
         }
-        dialog.show();
+        showDarkDialog(dialog);
     }
 
     private void showGamingClassicAchievements(LocalClassic game, List<LocalClassic.Achievement> items) {
@@ -5092,8 +5506,8 @@ public final class MainActivity extends Activity {
                 return card;
             }
         });
-        new AlertDialog.Builder(this).setTitle("Conquistas · " + game.title).setView(list)
-                .setPositiveButton("Fechar", null).show();
+        showDarkDialog(new AlertDialog.Builder(this).setTitle("Conquistas · " + game.title).setView(list)
+                .setPositiveButton("Fechar", null).create());
     }
 
     private TextView appendPcLaunchControls(LinearLayout page, Game game) {
@@ -5270,11 +5684,11 @@ public final class MainActivity extends Activity {
     }
 
     private void showStreamingRoadmap() {
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        showDarkDialog(new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("STREAMING BRUMCLASSICS+")
             .setMessage("O BRUMCLASSICS inicia o jogo e entrega a sessão ao Moonlight. No computador, instale e pareie o Sunshine. Para jogar fora de casa, conecte computador e celular à mesma rede privada Tailscale. Nenhuma porta do launcher deve ser aberta na internet.")
             .setPositiveButton("ABRIR MOONLIGHT", (dialog, which) -> openMoonlightClient(null))
-            .setNegativeButton("FECHAR", null).show();
+            .setNegativeButton("FECHAR", null).create());
     }
 
     private void openMoonlightClient(org.json.JSONObject session) {
@@ -5284,11 +5698,11 @@ public final class MainActivity extends Activity {
             startActivity(intent);
             return;
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        showDarkDialog(new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("MOONLIGHT NECESSÁRIO")
             .setMessage("Instale o cliente Moonlight uma vez. Depois do pareamento com Sunshine, JOGAR abrirá a transmissão automaticamente.")
             .setPositiveButton("INSTALAR", (dialog, which) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.limelight"))))
-            .setNegativeButton("AGORA NÃO", null).show();
+            .setNegativeButton("AGORA NÃO", null).create());
     }
 
     private void showClassics() {
@@ -5468,10 +5882,14 @@ public final class MainActivity extends Activity {
         final String[] selected = {game.launcherGameId}; choose.setOnClickListener(v -> chooseLauncherClassic(selected, linked));
         form.addView(raId, new LinearLayout.LayoutParams(-1, dp(48))); form.addView(linked, margins(-1, 12, -1, 7)); form.addView(choose, new LinearLayout.LayoutParams(-1, dp(44)));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("VÍNCULOS · " + game.title).setView(form).setNegativeButton("CANCELAR", null).setPositiveButton("SALVAR", null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            try { int id = raId.getText().toString().trim().isEmpty() ? 0 : Integer.parseInt(raId.getText().toString().trim()); classicsRepository.updateLinks(game.id, id, selected[0]); dialog.dismiss(); if ("gaming-classic-details".equals(currentScreen) || "gaming-unified-details".equals(currentScreen)) refreshCurrentScreen(); else showClassicDetails(classicsRepository.find(game.id)); }
-            catch (Exception error) { raId.setError("Informe um número válido."); }
-        })); dialog.show();
+        dialog.setOnShowListener(ignored -> {
+            UiMotion.styleDialog(dialog, this);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                try { int id = raId.getText().toString().trim().isEmpty() ? 0 : Integer.parseInt(raId.getText().toString().trim()); classicsRepository.updateLinks(game.id, id, selected[0]); dialog.dismiss(); if ("gaming-classic-details".equals(currentScreen) || "gaming-unified-details".equals(currentScreen)) refreshCurrentScreen(); else showClassicDetails(classicsRepository.find(game.id)); }
+                catch (Exception error) { raId.setError("Informe um número válido."); }
+            });
+        });
+        dialog.show();
     }
 
     private void chooseLauncherClassic(String[] selected, TextView label) {
@@ -5479,9 +5897,9 @@ public final class MainActivity extends Activity {
         String[] labels = new String[classics.size() + 1]; labels[0] = "Não vinculado"; int checked = 0;
         for (int index = 0; index < classics.size(); index++) { labels[index + 1] = classics.get(index).title + " · " + classics.get(index).platform; if (classics.get(index).id.equals(selected[0])) checked = index + 1; }
         final int initial = checked;
-        new AlertDialog.Builder(this).setTitle("MESMO JOGO NO LAUNCHER").setSingleChoiceItems(labels, initial, (dialog, which) -> {
+        showDarkDialog(new AlertDialog.Builder(this).setTitle("MESMO JOGO NO LAUNCHER").setSingleChoiceItems(labels, initial, (dialog, which) -> {
             selected[0] = which == 0 ? "" : classics.get(which - 1).id; label.setText(which == 0 ? "Mesmo jogo no launcher: não vinculado" : "Mesmo jogo no launcher: " + classics.get(which - 1).title); dialog.dismiss();
-        }).setNegativeButton("CANCELAR", null).show();
+        }).setNegativeButton("CANCELAR", null).create());
     }
 
     private Game launcherGameFor(LocalClassic local) {
@@ -5530,12 +5948,12 @@ public final class MainActivity extends Activity {
 
     private void launchViaRetroArch(LocalClassic game) {
         List<String> packages = installedRetroArchPackages();
-        if (packages.isEmpty()) { new AlertDialog.Builder(this).setTitle("RetroArch não encontrado").setMessage("Instale o RetroArch oficial e tente novamente.").setPositiveButton("ABRIR SITE", (d, w) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.retroarch.com/?page=platforms")))).setNegativeButton("CANCELAR", null).show(); return; }
+        if (packages.isEmpty()) { showDarkDialog(new AlertDialog.Builder(this).setTitle("RetroArch não encontrado").setMessage("Instale o RetroArch oficial e tente novamente.").setPositiveButton("ABRIR SITE", (d, w) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.retroarch.com/?page=platforms")))).setNegativeButton("CANCELAR", null).create()); return; }
         String preferred = getSharedPreferences("brum_classics_android", MODE_PRIVATE).getString("retroarch_package", "");
         if (packages.contains(preferred)) { startRetroArch(game, preferred); return; }
         if (packages.size() == 1) { getSharedPreferences("brum_classics_android", MODE_PRIVATE).edit().putString("retroarch_package", packages.get(0)).apply(); startRetroArch(game, packages.get(0)); return; }
         String[] labels = new String[packages.size()]; for (int i = 0; i < packages.size(); i++) labels[i] = retroArchLabel(packages.get(i));
-        new AlertDialog.Builder(this).setTitle("ESCOLHA O RETROARCH").setItems(labels, (d, which) -> { String selected = packages.get(which); getSharedPreferences("brum_classics_android", MODE_PRIVATE).edit().putString("retroarch_package", selected).apply(); startRetroArch(game, selected); }).show();
+        showDarkDialog(new AlertDialog.Builder(this).setTitle("ESCOLHA O RETROARCH").setItems(labels, (d, which) -> { String selected = packages.get(which); getSharedPreferences("brum_classics_android", MODE_PRIVATE).edit().putString("retroarch_package", selected).apply(); startRetroArch(game, selected); }).create());
     }
 
     private LinearLayout gamingActionTriplet(
@@ -5595,7 +6013,7 @@ public final class MainActivity extends Activity {
                 startIntegratedClassic(localClassic, 1);
             }), margins(-1, 0, -1, 0, 44));
         }
-        dialog.show();
+        showDarkDialog(dialog);
     }
 
     private void launchGamepadOnPC(Game pcGame, String filename, String title, int players, String hybridMode, int myPlayerNumber, TextView statusTarget) {
@@ -5632,6 +6050,7 @@ public final class MainActivity extends Activity {
                     murbTokenStore.save(MurbTokenStore.NAMESPACE_REMOTE, host, port, token, sys, title);
                     startActivity(com.brumclassics.mobile.murb.MurbRemoteGamepadActivity.intent(
                             MainActivity.this, host, port, token, sys, title, myPlayerNumber, p2Qr));
+                    UiMotion.applyStartTransition(MainActivity.this);
                 } else {
                     if (statusTarget != null) statusTarget.setText("JOGO ABERTO · CONECTE VIA MURB MANUAL");
                     showMurbRemoteDialog();
@@ -5834,6 +6253,7 @@ public final class MainActivity extends Activity {
 
     private void launchQrScanner(int requestCode, String mode) {
         startActivityForResult(QrScannerActivity.intent(this, mode), requestCode);
+        UiMotion.applyStartTransition(this);
     }
 
     private String extractQrResult(Intent data) {
@@ -5950,8 +6370,10 @@ public final class MainActivity extends Activity {
         btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         btn.setContentDescription(description);
         btn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        btn.setBackground(background(SURFACE, 9, LINE, 1));
+        btn.setBackground(interactiveBackground(SURFACE, 9, LINE, 1, Color.argb(48, 157, 255, 59)));
         btn.setColorFilter(TEXT);
+        btn.setFocusable(true);
+        attachPressScale(btn);
         btn.setOnClickListener(listener);
         return btn;
     }
@@ -6222,11 +6644,11 @@ public final class MainActivity extends Activity {
         pspTask(button, status, () -> client.open(classicsRepository.preparePspSaveSyncIdentity(game), linked == null ? game.launcherGameId : linked.id), session -> {
             if (session.folder() != null) {
                 status.setText("Pasta vinculada: " + session.folder() + ". O automático preserva divergências; escolha abaixo somente para transferência manual ou resolver conflito.");
-                new AlertDialog.Builder(this).setTitle("Gerenciar save PSP · " + session.folder())
+                showDarkDialog(new AlertDialog.Builder(this).setTitle("Gerenciar save PSP · " + session.folder())
                         .setItems(new String[]{"Enviar deste celular para o PC", "Receber do PC neste celular"}, (dialog, which) ->
                                 confirmPspTransfer(client, session, which == 0, button, status))
                         .setNeutralButton("Outra pasta", (dialog, which) -> showPspFolderChoices(game, client, session, button, status))
-                        .setNegativeButton("Fechar", null).show();
+                        .setNegativeButton("Fechar", null).create());
                 return;
             }
             showPspFolderChoices(game, client, session, button, status);
@@ -6245,20 +6667,20 @@ public final class MainActivity extends Activity {
             List<String> folders = new ArrayList<>(names.keySet()); List<String> labels = new ArrayList<>(names.values());
             labels.add("Digitar o nome exato de outra pasta…");
             status.setText("Escolha explicitamente uma pasta para " + game.title + " · perfil " + session.profileId);
-            new AlertDialog.Builder(this).setTitle("Pasta SAVEDATA · " + session.profileId)
+            showDarkDialog(new AlertDialog.Builder(this).setTitle("Pasta SAVEDATA · " + session.profileId)
                     .setItems(labels.toArray(new String[0]), (d, which) -> {
                         if (which < folders.size()) confirmPspBinding(game, client, session, folders.get(which), button, status);
                         else {
                             EditText input = new EditText(this); input.setSingleLine(true); input.setHint("Ex.: ULUS12345DATA");
-                            new AlertDialog.Builder(this).setTitle("Nome da pasta PSP").setView(input)
+                            showDarkDialog(new AlertDialog.Builder(this).setTitle("Nome da pasta PSP").setView(input)
                                     .setMessage("Use o nome exato. A pasta pode ainda não existir para receber um save. Nenhuma pasta será escolhida automaticamente.")
                                     .setPositiveButton("Escolher", (dialog, w) -> confirmPspBinding(game, client, session, input.getText().toString(), button, status))
-                                    .setNegativeButton("Cancelar", null).show();
+                                    .setNegativeButton("Cancelar", null).create());
                         }
-                    }).setNegativeButton("Cancelar", null).show();
+                    }).setNegativeButton("Cancelar", null).create());
     }
     private void confirmPspBinding(LocalClassic game, PspSaveSyncClient client, PspSaveSyncClient.Session session, String folder, Button button, TextView status) {
-        new AlertDialog.Builder(this).setTitle("Associar pasta PSP?")
+        showDarkDialog(new AlertDialog.Builder(this).setTitle("Associar pasta PSP?")
                 .setMessage("Jogo: " + game.title + "\nPerfil: " + session.profileId + "\nPasta: " + folder + "\nPC: " + session.fingerprint +
                         "\n\nEsta associação usa a identidade verificada da ROM. Apenas esta pasta será transferida; as outras permanecem preservadas.")
                 .setPositiveButton("Associar", (d, w) -> pspTask(button, status, () -> { client.bind(session, folder); return folder; }, bound -> {
@@ -6272,27 +6694,27 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     status.setText("Pasta associada: " + bound + " · Save Sync automático desativado nas configurações");
-                    new AlertDialog.Builder(this).setTitle("Save PSP · " + bound)
+                    showDarkDialog(new AlertDialog.Builder(this).setTitle("Save PSP · " + bound)
                             .setItems(new String[]{"Enviar deste celular para o PC", "Receber do PC neste celular"}, (dialog, which) ->
                                     confirmPspTransfer(client, session, which == 0, button, status))
-                            .setNegativeButton("Cancelar", null).show();
-                }, null)).setNegativeButton("Cancelar", null).show();
+                            .setNegativeButton("Cancelar", null).create());
+                }, null)).setNegativeButton("Cancelar", null).create());
     }
     private void confirmPspTransfer(PspSaveSyncClient client, PspSaveSyncClient.Session session, boolean send, Button button, TextView status) {
-        new AlertDialog.Builder(this).setTitle(send ? "Enviar pasta ao PC?" : "Receber pasta do PC?")
+        showDarkDialog(new AlertDialog.Builder(this).setTitle(send ? "Enviar pasta ao PC?" : "Receber pasta do PC?")
                 .setMessage("Pasta: " + session.folder() + "\nPerfil: " + session.profileId + "\n\n" +
                         (send ? "A pasta selecionada do PC será substituída pelo save deste celular." : "A pasta selecionada deste celular será substituída pelo save do PC.") +
                         " O conteúdo anterior será preservado em backup verificado. Feche todos os emuladores no celular e todas as sessões PSP no PC.")
                 .setPositiveButton(send ? "Enviar" : "Receber", (d, w) -> performPspTransfer(client, session, send, false, button, status))
-                .setNegativeButton("Cancelar", null).show();
+                .setNegativeButton("Cancelar", null).create());
     }
     private void performPspTransfer(PspSaveSyncClient client, PspSaveSyncClient.Session session, boolean send, boolean override, Button button, TextView status) {
         pspTask(button, status, () -> send ? client.send(session, override) : client.receive(session, override), status::setText,
-                conflict -> new AlertDialog.Builder(this).setTitle("Conflito PSP · nenhuma escolha automática")
+                conflict -> showDarkDialog(new AlertDialog.Builder(this).setTitle("Conflito PSP · nenhuma escolha automática")
                         .setMessage(conflict.getMessage() + "\n\nPasta: " + session.folder() + "\nPerfil: " + session.profileId + "\nO conteúdo anterior será preservado em backup.")
                         .setPositiveButton(send ? "Usar este celular no PC" : "Usar PC neste celular", (d, w) ->
                                 performPspTransfer(client, session, send, true, button, status))
-                        .setNegativeButton("Cancelar", null).show());
+                        .setNegativeButton("Cancelar", null).create()));
     }
 
     private void triggerManualSaveSync(LocalClassic game, Game linked, Button syncButton, TextView statusLabel, String conflictChoice) {
@@ -6316,13 +6738,13 @@ public final class MainActivity extends Activity {
                             }
                             statusLabel.setTextColor(Color.rgb(255, 196, 102));
                             statusLabel.setText(result.message);
-                            new AlertDialog.Builder(MainActivity.this)
+                            showDarkDialog(new AlertDialog.Builder(MainActivity.this)
                                     .setTitle("Conflito de save entre celular e PC")
                                     .setMessage("Tanto este celular quanto o computador possuem progresso diferente para este jogo. Escolha qual versão manter (a versão substituída é preservada).")
                                     .setPositiveButton("Usar save deste celular", (d, w) -> triggerManualSaveSync(game, linked, syncButton, statusLabel, "keep_phone"))
                                     .setNeutralButton("Usar save do PC", (d, w) -> triggerManualSaveSync(game, linked, syncButton, statusLabel, "use_pc"))
                                     .setNegativeButton("Cancelar", null)
-                                    .show();
+                                    .create());
                         } else {
                             if (nativeAutoSaveQueue != null && target != null && target.canonicalGameId != null
                                     && ("synced".equals(result.status) || "up-to-date".equals(result.status))) {
@@ -6388,6 +6810,7 @@ public final class MainActivity extends Activity {
                     try {
                         activeIntegratedCanonicalId = launch.canonicalGameId == null ? "" : launch.canonicalGameId;
                         startActivityForResult(IntegratedEmulatorActivity.intent(this, launch, virtualPadPort), REQUEST_INTEGRATED_EMULATOR);
+                        UiMotion.applyStartTransition(this);
                     }
                     catch (Exception error) {
                         integratedLaunchPending = false;
@@ -6406,7 +6829,7 @@ public final class MainActivity extends Activity {
 
     private void confirmRemoveDriveLocalCopy(String driveFileId, String title, Runnable onRemovedUi) {
         if (driveFileId == null || driveFileId.trim().isEmpty() || driveCloudService == null) return;
-        new AlertDialog.Builder(this)
+        showDarkDialog(new AlertDialog.Builder(this)
                 .setTitle("Liberar espaço local?")
                 .setMessage("Remove apenas a ROM baixada de " + title + " deste aparelho. O catálogo, metadados, saves e o arquivo no Google Drive continuam preservados.")
                 .setPositiveButton("Liberar espaço", (d, w) -> modelExecutor.execute(() -> {
@@ -6423,7 +6846,7 @@ public final class MainActivity extends Activity {
                     }
                 }))
                 .setNegativeButton("Cancelar", null)
-                .show();
+                .create());
     }
 
     private void triggerDriveCompanionPlay(ClassicDriveCloudRules.CloudGameEntry driveTarget,
@@ -6645,10 +7068,15 @@ public final class MainActivity extends Activity {
         frame.addView(fallback, new FrameLayout.LayoutParams(-1, -1));
         ImageView image = new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP); image.setVisibility(View.INVISIBLE);
         frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        final boolean[] syncLoad = {true};
         localArtwork.load(game, bitmap -> {
-            if (isFinishing() || isDestroyed()) return;
-            image.setImageBitmap(bitmap); image.setVisibility(View.VISIBLE);
+            if (isFinishing() || isDestroyed() || bitmap == null) return;
+            image.setImageBitmap(bitmap);
+            image.setVisibility(View.VISIBLE);
+            if (syncLoad[0]) image.setAlpha(1f);
+            else UiMotion.fadeInImage(image, 1f, 160L, this::animationsEnabled);
         });
+        syncLoad[0] = false;
         return frame;
     }
 
@@ -6672,7 +7100,7 @@ public final class MainActivity extends Activity {
             });
             tab.setSelected(selected);
             tab.setTextColor(selected ? BG : TEXT);
-            tab.setBackground(background(selected ? ACCENT : RAISED, 20, LINE, 1));
+            tab.setBackground(interactiveBackground(selected ? ACCENT : RAISED, 20, LINE, 1, selected ? Color.argb(65, 9, 10, 12) : Color.argb(48, 157, 255, 59)));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(42), 1);
             if (i == 0) params.rightMargin = dp(10);
             categories.addView(tab, params);
@@ -6710,15 +7138,36 @@ public final class MainActivity extends Activity {
             @Override public long getItemId(int position) { return getItem(position).id.hashCode(); }
             @Override public View getView(int position, View convertView, ViewGroup parent) {
                 Game game = getItem(position);
-                LinearLayout card = column();
-                card.addView(cover(game, -1, 214), new LinearLayout.LayoutParams(-1, dp(214)));
-                TextView platform = text(game.platform.toUpperCase(Locale.ROOT), 7, ACCENT, true);
-                platform.setLetterSpacing(.1f);
-                card.addView(platform, margins(-1, 9, -1, 3));
-                card.addView(text(game.title, 12, TEXT, true));
-                card.addView(text("PRONTO NO COMPUTADOR", 7, MUTED, true), margins(-1, 4, -1, 0));
+                LinearLayout card;
+                CoverView art;
+                TextView plat;
+                TextView ttl;
+                if (convertView instanceof LinearLayout && convertView.getTag() instanceof View[]) {
+                    card = (LinearLayout) convertView;
+                    View[] refs = (View[]) card.getTag();
+                    art = (CoverView) refs[0];
+                    plat = (TextView) refs[1];
+                    ttl = (TextView) refs[2];
+                } else {
+                    card = column();
+                    card.setPadding(dp(4), dp(4), dp(4), dp(6));
+                    card.setBackground(interactiveBackground(Color.TRANSPARENT, 8, Color.TRANSPARENT, 0, Color.argb(44, 157, 255, 59)));
+                    attachPressScale(card);
+                    attachFocusHighlight(card);
+                    art = cover(game, -1, 214);
+                    card.addView(art, new LinearLayout.LayoutParams(-1, dp(214)));
+                    plat = text("", 7, ACCENT, true);
+                    plat.setLetterSpacing(.1f);
+                    card.addView(plat, margins(-1, 9, -1, 3));
+                    ttl = text("", 12, TEXT, true);
+                    card.addView(ttl);
+                    card.addView(text("PRONTO NO COMPUTADOR", 7, MUTED, true), margins(-1, 4, -1, 0));
+                    card.setTag(new View[]{art, plat, ttl});
+                }
+                bindCover(art, game);
+                plat.setText(game.platform.toUpperCase(Locale.ROOT));
+                ttl.setText(game.title);
                 card.setOnClickListener(v -> showBCard(game));
-                card.setFocusable(true);
                 return card;
             }
         });
@@ -6732,6 +7181,7 @@ public final class MainActivity extends Activity {
 
     private void showBCard(Game game) {
         bCardGameId = game.id;
+        bCardSendingOrLaunched = false;
         FrameLayout space = new FrameLayout(this);
         space.setBackground(background(BG, 0, Color.TRANSPARENT, 0));
 
@@ -6811,32 +7261,60 @@ public final class MainActivity extends Activity {
             if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
                 if (view.getTranslationY() <= -dp(120) && bridgeClient.isConfigured()) {
                     sending[0] = true;
+                    bCardSendingOrLaunched = true;
                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
                     status.setText("ENVIANDO B-CARD...");
-                    view.animate().translationY(-Math.max(space.getHeight(), dp(720))).rotation(7f).scaleX(.72f).scaleY(.72f).alpha(0f)
-                        .setDuration(430).setInterpolator(new DecelerateInterpolator()).withEndAction(() -> {
-                            status.setText("VALIDANDO NO COMPUTADOR...");
-                            bridgeClient.launchBCard(game, launchMode[0], new BridgeClient.BCardCallback() {
-                                @Override public void onResult(org.json.JSONObject result) {
-                                    status.setText("JOGO INICIADO NO COMPUTADOR");
-                                    status.setTextColor(ACCENT);
-                                    Toast.makeText(MainActivity.this, result.optString("message", "Jogo iniciado."), Toast.LENGTH_LONG).show();
-                                    bridgeClient.fetchSnapshot();
-                                }
-                                @Override public void onError(String safeMessage) {
-                                    sending[0] = false;
-                                    status.setText("NÃO FOI POSSÍVEL ENVIAR · TENTE NOVAMENTE");
-                                    status.setTextColor(Color.rgb(255, 118, 118));
+                    float launchRotation = Math.min(-7f, view.getRotation() * 1.4f);
+                    Runnable sendLaunch = () -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        view.setVisibility(View.INVISIBLE);
+                        status.setText("VALIDANDO NO COMPUTADOR...");
+                        bridgeClient.launchBCard(game, launchMode[0], new BridgeClient.BCardCallback() {
+                            @Override public void onResult(org.json.JSONObject result) {
+                                status.setText("JOGO INICIADO NO COMPUTADOR");
+                                status.setTextColor(ACCENT);
+                                Toast.makeText(MainActivity.this, result.optString("message", "Jogo iniciado."), Toast.LENGTH_LONG).show();
+                                bridgeClient.fetchSnapshot();
+                            }
+                            @Override public void onError(String safeMessage) {
+                                sending[0] = false;
+                                bCardSendingOrLaunched = false;
+                                status.setText("NÃO FOI POSSÍVEL ENVIAR · TENTE NOVAMENTE");
+                                status.setTextColor(Color.rgb(255, 118, 118));
+                                view.setVisibility(View.VISIBLE);
+                                if (animationsEnabled()) {
                                     view.setAlpha(1f);
                                     view.animate().translationY(0).rotation(0).scaleX(1f).scaleY(1f).setDuration(280).start();
-                                    Toast.makeText(MainActivity.this, safeMessage, Toast.LENGTH_LONG).show();
+                                } else {
+                                    view.setTranslationY(0f);
+                                    view.setRotation(0f);
+                                    view.setScaleX(1f);
+                                    view.setScaleY(1f);
+                                    view.setAlpha(1f);
                                 }
-                            });
-                        }).start();
+                                Toast.makeText(MainActivity.this, safeMessage, Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    };
+                    if (animationsEnabled()) {
+                        view.animate().translationY(-Math.max(space.getHeight(), dp(720))).rotation(launchRotation).scaleX(.72f).scaleY(.72f).alpha(0f)
+                                .setDuration(430).setInterpolator(new DecelerateInterpolator()).withEndAction(sendLaunch).start();
+                    } else {
+                        view.setAlpha(0f);
+                        sendLaunch.run();
+                    }
                 } else {
                     if (!bridgeClient.isConfigured()) Toast.makeText(this, "Conecte o celular ao launcher para usar o B-CARD.", Toast.LENGTH_LONG).show();
                     status.setText(bridgeClient.isConfigured() ? "ARRASTE O CARTÃO PARA CIMA" : "COMPUTADOR FORA DE ALCANCE");
-                    view.animate().translationY(0).rotation(0).scaleX(1f).scaleY(1f).alpha(1f).setDuration(240).start();
+                    if (animationsEnabled()) {
+                        view.animate().translationY(0).rotation(0).scaleX(1f).scaleY(1f).alpha(1f).setDuration(240).start();
+                    } else {
+                        view.setTranslationY(0f);
+                        view.setRotation(0f);
+                        view.setScaleX(1f);
+                        view.setScaleY(1f);
+                        view.setAlpha(1f);
+                    }
                 }
                 return true;
             }
@@ -6902,7 +7380,7 @@ public final class MainActivity extends Activity {
                 showLibrary();
             });
             chip.setTextColor(activeScope ? BG : TEXT);
-            chip.setBackground(background(activeScope ? ACCENT : RAISED, 18, activeScope ? ACCENT : LINE, 1));
+            chip.setBackground(interactiveBackground(activeScope ? ACCENT : RAISED, 18, activeScope ? ACCENT : LINE, 1, activeScope ? Color.argb(65, 9, 10, 12) : Color.argb(48, 157, 255, 59)));
             scopeRow.addView(chip, margins(-2, 0, 8, 0));
         }
         scopeScroll.addView(scopeRow);
@@ -6925,7 +7403,12 @@ public final class MainActivity extends Activity {
         Runnable render = () -> renderLibraryResults(resultsHost);
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
-            public void onTextChanged(CharSequence s, int st, int before, int count) { query = s.toString(); render.run(); }
+            public void onTextChanged(CharSequence s, int st, int before, int count) {
+                query = s.toString();
+                if (activeLibrarySearchRunnable != null) handler.removeCallbacks(activeLibrarySearchRunnable);
+                activeLibrarySearchRunnable = render;
+                handler.postDelayed(activeLibrarySearchRunnable, 130L);
+            }
             public void afterTextChanged(Editable e) {}
         });
         render.run();
@@ -6940,26 +7423,104 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static final class LibraryCardHolder {
+        final LinearLayout card;
+        final CoverView cover;
+        final TextView platform;
+        final TextView title;
+        final TextView subtitle;
+        Game boundGame;
+
+        LibraryCardHolder(LinearLayout card, CoverView cover, TextView platform, TextView title, TextView subtitle) {
+            this.card = card;
+            this.cover = cover;
+            this.platform = platform;
+            this.title = title;
+            this.subtitle = subtitle;
+        }
+    }
+
+    private static final class LibraryGridHolder {
+        final GridView grid;
+        final LibraryGridAdapter adapter;
+        final LinearLayout emptyView;
+
+        LibraryGridHolder(GridView grid, LibraryGridAdapter adapter, LinearLayout emptyView) {
+            this.grid = grid;
+            this.adapter = adapter;
+            this.emptyView = emptyView;
+        }
+    }
+
+    private final class LibraryGridAdapter extends BaseAdapter {
+        private final List<Game> items = new ArrayList<>();
+
+        void replace(List<Game> next) {
+            items.clear();
+            if (next != null) items.addAll(next);
+            notifyDataSetChanged();
+        }
+
+        @Override public int getCount() { return items.size(); }
+        @Override public Game getItem(int position) { return items.get(position); }
+        @Override public long getItemId(int position) { return getItem(position).id.hashCode(); }
+
+        @Override public View getView(int position, View convertView, ViewGroup parent) {
+            Game game = getItem(position);
+            if (convertView != null && convertView.getTag() instanceof LibraryCardHolder) {
+                LibraryCardHolder holder = (LibraryCardHolder) convertView.getTag();
+                bindLibraryCardHolder(holder, game);
+                return holder.card;
+            }
+            return libraryGameCard(game);
+        }
+    }
+
     private void renderLibraryResults(FrameLayout host) {
-        host.removeAllViews();
         List<Game> filtered = filteredGames();
-        if (filtered.isEmpty()) {
+        LibraryGridHolder gridHolder = host.getTag() instanceof LibraryGridHolder ? (LibraryGridHolder) host.getTag() : null;
+        if (gridHolder == null) {
+            host.removeAllViews();
             LinearLayout empty = column();
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(32), dp(32), dp(32), dp(32));
+
+            GridView grid = new GridView(this);
+            int columns = getResources().getConfiguration().screenWidthDp >= 600 ? 3 : 2;
+            grid.setNumColumns(columns);
+            grid.setHorizontalSpacing(dp(12));
+            grid.setVerticalSpacing(dp(14));
+            grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+            grid.setClipToPadding(false);
+            grid.setClipChildren(false);
+            grid.setVerticalScrollBarEnabled(false);
+            grid.setPadding(dp(14), dp(14), dp(14), dp(30));
+            LibraryGridAdapter adapter = new LibraryGridAdapter();
+            grid.setAdapter(adapter);
+
+            host.addView(grid, new FrameLayout.LayoutParams(-1, -1));
+            host.addView(empty, new FrameLayout.LayoutParams(-1, -1));
+            gridHolder = new LibraryGridHolder(grid, adapter, empty);
+            host.setTag(gridHolder);
+        }
+
+        if (filtered.isEmpty()) {
+            gridHolder.grid.setVisibility(View.GONE);
+            gridHolder.emptyView.setVisibility(View.VISIBLE);
+            gridHolder.emptyView.removeAllViews();
             if (games.isEmpty()) {
                 boolean paired = bridgeClient.isConfigured();
-                empty.addView(text(paired ? "BIBLIOTECA SINCRONIZADA VAZIA" : "COMPUTADOR NÃO PAREADO", 13, TEXT, true));
+                gridHolder.emptyView.addView(text(paired ? "BIBLIOTECA SINCRONIZADA VAZIA" : "COMPUTADOR NÃO PAREADO", 13, TEXT, true));
                 TextView note = text(
                         paired
                             ? "Nenhum jogo encontrado no último snapshot do PC. Sincronize com o launcher aberto."
                             : "Pareie seu celular com o Brum Classics no PC para carregar seus jogos instalados e conquistas.",
                         11, MUTED, false);
                 note.setGravity(Gravity.CENTER);
-                empty.addView(note, margins(-1, 9, -1, 16));
+                gridHolder.emptyView.addView(note, margins(-1, 9, -1, 16));
                 if (paired) {
                     Button syncBtn = gamingAction("SINCRONIZAR AGORA", true, v -> bridgeClient.fetchSnapshot());
-                    empty.addView(syncBtn, new LinearLayout.LayoutParams(-1, dp(44)));
+                    gridHolder.emptyView.addView(syncBtn, new LinearLayout.LayoutParams(-1, dp(44)));
                 } else {
                     LinearLayout pairActions = row();
                     Button qrBtn = gamingAction("LER QR CODE", true, v -> launchQrScanner(REQUEST_QR_PAIR, "pair"));
@@ -6968,35 +7529,19 @@ public final class MainActivity extends Activity {
                     pairActions.addView(manualBtn, weightedMargins(5, 0, 0, 0));
                     qrBtn.getLayoutParams().height = dp(44);
                     manualBtn.getLayoutParams().height = dp(44);
-                    empty.addView(pairActions, new LinearLayout.LayoutParams(-1, dp(44)));
+                    gridHolder.emptyView.addView(pairActions, new LinearLayout.LayoutParams(-1, dp(44)));
                 }
             } else {
-                empty.addView(text("NENHUM JOGO ENCONTRADO", 11, TEXT, true));
+                gridHolder.emptyView.addView(text("NENHUM JOGO ENCONTRADO", 11, TEXT, true));
                 TextView note = text("Ajuste a pesquisa ou remova alguns filtros.", 11, MUTED, false);
                 note.setGravity(Gravity.CENTER);
-                empty.addView(note, margins(-1, 9, -1, 0));
+                gridHolder.emptyView.addView(note, margins(-1, 9, -1, 0));
             }
-            host.addView(empty, new FrameLayout.LayoutParams(-1, -1));
             return;
         }
-        GridView grid = new GridView(this);
-        int columns = getResources().getConfiguration().screenWidthDp >= 600 ? 3 : 2;
-        grid.setNumColumns(columns);
-        grid.setHorizontalSpacing(dp(12));
-        grid.setVerticalSpacing(dp(14));
-        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        grid.setClipToPadding(false);
-        grid.setVerticalScrollBarEnabled(false);
-        grid.setPadding(dp(14), dp(14), dp(14), dp(30));
-        grid.setAdapter(new BaseAdapter() {
-            @Override public int getCount() { return filtered.size(); }
-            @Override public Game getItem(int position) { return filtered.get(position); }
-            @Override public long getItemId(int position) { return getItem(position).id.hashCode(); }
-            @Override public View getView(int position, View convertView, ViewGroup parent) {
-                return libraryGameCard(getItem(position));
-            }
-        });
-        host.addView(grid, new FrameLayout.LayoutParams(-1, -1));
+        gridHolder.emptyView.setVisibility(View.GONE);
+        gridHolder.grid.setVisibility(View.VISIBLE);
+        gridHolder.adapter.replace(filtered);
     }
 
     private List<Game> filteredGames() {
@@ -7031,22 +7576,45 @@ public final class MainActivity extends Activity {
         return game.progress == 100;
     }
 
+    private void bindLibraryCardHolder(LibraryCardHolder holder, Game game) {
+        if (holder == null || game == null) return;
+        holder.boundGame = game;
+        bindCover(holder.cover, game);
+        holder.platform.setText(game.platform.toUpperCase(Locale.ROOT));
+        holder.title.setText(game.title);
+        holder.subtitle.setText(game.statusLabel() + " · " + game.progressLabel());
+    }
+
     private View libraryGameCard(Game game) {
         LinearLayout card = column();
+        card.setPadding(dp(4), dp(4), dp(4), dp(6));
+        card.setBackground(interactiveBackground(Color.TRANSPARENT, 8, Color.TRANSPARENT, 0, Color.argb(44, 157, 255, 59)));
+        attachPressScale(card);
+        attachFocusHighlight(card);
         CoverView cover = cover(game, -1, 226);
         card.addView(cover, new LinearLayout.LayoutParams(-1, dp(226)));
         TextView platform = text(game.platform.toUpperCase(), 7, ACCENT, true);
         platform.setLetterSpacing(.1f);
         card.addView(platform, margins(-1, 10, -1, 4));
-        card.addView(text(game.title, 13, TEXT, true));
-        card.addView(text(game.statusLabel() + " · " + game.progressLabel(), 8, MUTED, false), margins(-1, 4, -1, 0));
-        card.setOnClickListener(v -> showDetails(game));
-        card.setFocusable(true);
+        TextView title = text(game.title, 13, TEXT, true);
+        card.addView(title);
+        TextView subtitle = text(game.statusLabel() + " · " + game.progressLabel(), 8, MUTED, false);
+        card.addView(subtitle, margins(-1, 4, -1, 0));
+        LibraryCardHolder holder = new LibraryCardHolder(card, cover, platform, title, subtitle);
+        holder.boundGame = game;
+        card.setTag(holder);
+        card.setOnClickListener(v -> {
+            if (holder.boundGame != null) showDetails(holder.boundGame);
+        });
         return card;
     }
 
     private View compactGameCard(Game game) {
         LinearLayout card = column();
+        card.setPadding(dp(4), dp(4), dp(4), dp(6));
+        card.setBackground(interactiveBackground(Color.TRANSPARENT, 8, Color.TRANSPARENT, 0, Color.argb(44, 157, 255, 59)));
+        attachPressScale(card);
+        attachFocusHighlight(card);
         card.addView(cover(game, 132, 186));
         card.addView(text(game.title, 11, TEXT, true), margins(-1, 9, -1, 3));
         card.addView(text(game.platform.toUpperCase(), 7, MUTED, true));
@@ -7191,11 +7759,11 @@ public final class MainActivity extends Activity {
             favorite.setEnabled(false);
             bridgeClient.saveFavorite(game, !favored, false, (state, message) -> {
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-                if ("conflict".equals(state)) new AlertDialog.Builder(this).setTitle("Favorito alterado nos dois dispositivos")
+                if ("conflict".equals(state)) showDarkDialog(new AlertDialog.Builder(this).setTitle("Favorito alterado nos dois dispositivos")
                     .setMessage("Escolha manter a decisão feita no celular ou recarregar a escolha do launcher.")
                     .setPositiveButton("MANTER CELULAR", (d, w) -> bridgeClient.saveFavorite(game, !favored, true, (result, detail) -> { Toast.makeText(this, detail, Toast.LENGTH_LONG).show(); showDetails(game); }))
                     .setNegativeButton("USAR LAUNCHER", (d, w) -> { bridgeClient.discardLibraryState(game.id); showDetails(game); })
-                    .setNeutralButton("CANCELAR", null).show();
+                    .setNeutralButton("CANCELAR", null).create());
                 else showDetails(game);
             });
         });
@@ -7203,16 +7771,16 @@ public final class MainActivity extends Activity {
         boolean wants = bridgeClient.wantToPlay(game);
         Button want = button(wants ? "✓ NA LISTA QUERO JOGAR" : "+ QUERO JOGAR ESTE JOGO");
         want.setTextSize(8); want.setLetterSpacing(.1f); want.setTextColor(wants ? Color.rgb(8, 11, 8) : ACCENT);
-        want.setBackground(background(wants ? ACCENT : SURFACE, 3, ACCENT, 1));
+        want.setBackground(interactiveBackground(wants ? ACCENT : SURFACE, 3, ACCENT, 1, wants ? Color.argb(65, 9, 10, 12) : Color.argb(48, 157, 255, 59)));
         want.setOnClickListener(v -> {
             want.setEnabled(false);
             bridgeClient.saveWantToPlay(game, !wants, false, (state, message) -> {
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-                if ("conflict".equals(state)) new AlertDialog.Builder(this).setTitle("Lista alterada nos dois dispositivos")
+                if ("conflict".equals(state)) showDarkDialog(new AlertDialog.Builder(this).setTitle("Lista alterada nos dois dispositivos")
                     .setMessage("Escolha manter a decisão feita no celular ou recarregar a escolha do launcher.")
                     .setPositiveButton("MANTER CELULAR", (d, w) -> bridgeClient.saveWantToPlay(game, !wants, true, (result, detail) -> { Toast.makeText(this, detail, Toast.LENGTH_LONG).show(); showDetails(game); }))
                     .setNegativeButton("USAR LAUNCHER", (d, w) -> { bridgeClient.discardLibraryState(game.id); showDetails(game); })
-                    .setNeutralButton("CANCELAR", null).show();
+                    .setNeutralButton("CANCELAR", null).create());
                 else showDetails(game);
             });
         });
@@ -7264,6 +7832,7 @@ public final class MainActivity extends Activity {
             public void afterTextChanged(Editable e) {}
         });
         dialog.setOnShowListener(ignored -> {
+            UiMotion.styleDialog(dialog, this);
             render.run();
         });
         dialog.show();
@@ -7278,6 +7847,7 @@ public final class MainActivity extends Activity {
             .setPositiveButton(unlock ? "MARCAR" : "DESMARCAR", null)
             .setNegativeButton("CANCELAR", null).create();
         dialog.setOnShowListener(ignored -> {
+            UiMotion.styleDialog(dialog, this);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(unlock ? ACCENT : Color.rgb(255, 92, 92));
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 v.setEnabled(false);
@@ -7338,7 +7908,13 @@ public final class MainActivity extends Activity {
                 Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
                 if (bitmap != null) {
                     gamingBadgeCache.put(source, bitmap);
-                    handler.post(() -> { image.clearColorFilter(); image.setPadding(0, 0, 0, 0); image.setImageBitmap(bitmap); });
+                    handler.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        image.clearColorFilter();
+                        image.setPadding(0, 0, 0, 0);
+                        image.setImageBitmap(bitmap);
+                        UiMotion.fadeInImage(image, 1f, 160L, this::animationsEnabled);
+                    });
                 }
             } catch (Exception ignored) { }
             finally { if (connection != null) connection.disconnect(); }
@@ -7604,8 +8180,8 @@ public final class MainActivity extends Activity {
             wrap.setPadding(dp(16), dp(12), dp(16), dp(12));
             wrap.addView(diagnosticsCard());
             diagScroll.addView(wrap);
-            new AlertDialog.Builder(this).setTitle("Diagnóstico de Conexão e Cache")
-                    .setView(diagScroll).setPositiveButton("Fechar", null).show();
+            showDarkDialog(new AlertDialog.Builder(this).setTitle("Diagnóstico de Conexão e Cache")
+                    .setView(diagScroll).setPositiveButton("Fechar", null).create());
         });
         page.addView(diagRow, margins(-1, 0, -1, 18));
 
@@ -7762,7 +8338,7 @@ public final class MainActivity extends Activity {
         }
         ScrollView scroll = scroll();
         scroll.addView(panel);
-        new AlertDialog.Builder(this).setTitle("Conflitos de Sincronização").setView(scroll).setPositiveButton("Fechar", null).show();
+        showDarkDialog(new AlertDialog.Builder(this).setTitle("Conflitos de Sincronização").setView(scroll).setPositiveButton("Fechar", null).create());
     }
 
     private void resolveQueuedSaveConflict(NativeAutoSaveQueue.Entry entry, String choice) {
@@ -7990,11 +8566,11 @@ public final class MainActivity extends Activity {
 
         ScrollView scroll = scroll();
         scroll.addView(panel);
-        new AlertDialog.Builder(this)
+        showDarkDialog(new AlertDialog.Builder(this)
                 .setTitle("Licenças de terceiros")
                 .setView(scroll)
                 .setPositiveButton("Fechar", null)
-                .show();
+                .create());
     }
 
     private void showBundledLicenseText(String title, String assetPath) {
@@ -8007,11 +8583,11 @@ public final class MainActivity extends Activity {
         body.setTextIsSelectable(true);
         body.setPadding(dp(16), dp(12), dp(16), dp(12));
         scroll.addView(body);
-        new AlertDialog.Builder(this)
+        showDarkDialog(new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setView(scroll)
                 .setPositiveButton("Voltar", null)
-                .show();
+                .create());
     }
 
     private String readAssetTextSafe(String assetPath) {
@@ -8122,7 +8698,7 @@ public final class MainActivity extends Activity {
         Button back = button("‹");
         back.setTextSize(28);
         back.setTextColor(ACCENT);
-        back.setBackgroundColor(Color.TRANSPARENT);
+        back.setBackground(interactiveBackground(Color.TRANSPARENT, 8, Color.TRANSPARENT, 0, Color.argb(48, 157, 255, 59)));
         back.setPadding(0, 0, dp(13), 0);
         back.setOnClickListener(v -> onBack.run());
         bar.addView(back, new LinearLayout.LayoutParams(dp(42), dp(44)));
@@ -8143,7 +8719,7 @@ public final class MainActivity extends Activity {
             button.setTextSize(7);
             button.setTextColor(ACCENT);
             button.setLetterSpacing(.1f);
-            button.setBackgroundColor(Color.TRANSPARENT);
+            button.setBackground(interactiveBackground(Color.TRANSPARENT, 6, Color.TRANSPARENT, 0, Color.argb(48, 157, 255, 59)));
             button.setOnClickListener(listener);
             line.addView(button);
         }
@@ -8176,7 +8752,9 @@ public final class MainActivity extends Activity {
         LinearLayout row = row();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(15), dp(14), dp(15), dp(14));
-        row.setBackground(background(SURFACE, 6, accentBorder ? ACCENT : LINE, 1));
+        row.setBackground(interactiveBackground(SURFACE, 6, accentBorder ? ACCENT : LINE, 1, Color.argb(48, 157, 255, 59)));
+        attachPressScale(row);
+        attachFocusHighlight(row);
         LinearLayout copy = column();
         copy.addView(text(title, 12, TEXT, true));
         copy.addView(text(subtitle, 9, MUTED, false), margins(-1, 4, -1, 0));
@@ -8231,7 +8809,11 @@ public final class MainActivity extends Activity {
         int limit = Math.min(8, rows.size());
         for (int index = 0; index < limit; index++) {
             Game game = (Game) rows.get(index)[0]; Game.Achievement achievement = (Game.Achievement) rows.get(index)[1];
-            LinearLayout item = column(); item.setPadding(dp(13), dp(12), dp(13), dp(12)); item.setBackground(background(SURFACE, 4, LINE, 1));
+            LinearLayout item = column(); item.setPadding(dp(13), dp(12), dp(13), dp(12));
+            item.setBackground(interactiveBackground(SURFACE, 4, LINE, 1, Color.argb(48, 157, 255, 59)));
+            attachPressScale(item);
+            attachFocusHighlight(item);
+            item.setOnClickListener(v -> showDetails(game));
             item.addView(text("★  " + achievement.title, 10, TEXT, true)); item.addView(text(game.title + " · " + achievement.points + " PTS", 7, MUTED, false), margins(-1, 5, -1, 0));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(245), -2); lp.setMargins(0, dp(13), dp(10), 0); list.addView(item, lp);
         }
@@ -8244,7 +8826,8 @@ public final class MainActivity extends Activity {
         chip.setLetterSpacing(.08f);
         chip.setTextColor(TEXT);
         chip.setPadding(dp(13), 0, dp(13), 0);
-        chip.setBackground(background(RAISED, 20, LINE, 1));
+        chip.setBackground(interactiveBackground(RAISED, 20, LINE, 1, Color.argb(48, 157, 255, 59)));
+        attachFocusHighlight(chip);
         chip.setOnClickListener(listener);
         chip.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(38)));
         return chip;
@@ -8258,11 +8841,7 @@ public final class MainActivity extends Activity {
             .setSingleChoiceItems(options, checked, (d, which) -> { callback.accept(options[which]); d.dismiss(); })
             .setNegativeButton("CANCELAR", null)
             .create();
-        dialog.setOnShowListener(d -> {
-            dialog.getWindow().setBackgroundDrawable(background(RAISED, 4, LINE, 1));
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(ACCENT);
-        });
-        dialog.show();
+        showDarkDialog(dialog);
     }
 
     private String[] platforms() {
@@ -8284,12 +8863,25 @@ public final class MainActivity extends Activity {
     private int countPlatform(String platform) { int n = 0; for (Game game : games) if (game.platform.equals(platform)) n++; return n; }
     private String formatMegabytes(long bytes) { return String.format(Locale.ROOT, "%.1f MB", bytes / (1024d * 1024d)); }
 
+    private void bindCover(CoverView cover, Game game) {
+        if (cover == null || game == null) return;
+        final String expectedId = game.id;
+        cover.setTag(expectedId);
+        cover.setGame(game);
+        if (bridgeClient != null && game.artworkPath != null && !game.artworkPath.isEmpty()) {
+            cover.setArtworkRequest(() -> bridgeClient.loadArtwork(game, bmp -> {
+                if (!isFinishing() && !isDestroyed() && expectedId.equals(cover.getTag())) {
+                    cover.setArtworkBitmap(bmp);
+                }
+            }));
+        } else {
+            cover.setArtworkRequest(null);
+        }
+    }
+
     private CoverView cover(Game game, int width, int height) {
         CoverView cover = new CoverView(this);
-        cover.setGame(game);
-        if (bridgeClient != null && !game.artworkPath.isEmpty()) {
-            cover.setArtworkRequest(() -> bridgeClient.loadArtwork(game, cover::setArtworkBitmap));
-        }
+        bindCover(cover, game);
         cover.setLayoutParams(new LinearLayout.LayoutParams(width < 0 ? width : dp(width), dp(height)));
         return cover;
     }
@@ -8337,6 +8929,7 @@ public final class MainActivity extends Activity {
         view.setTypeface(Typeface.create("sans", Typeface.BOLD));
         view.setStateListAnimator(null);
         view.setMinHeight(0); view.setMinWidth(0);
+        attachPressScale(view);
         return view;
     }
 
@@ -8345,8 +8938,24 @@ public final class MainActivity extends Activity {
         view.setTextSize(8);
         view.setLetterSpacing(.12f);
         view.setTextColor(Color.rgb(8, 11, 8));
-        view.setBackground(background(ACCENT, 3, Color.TRANSPARENT, 0));
+        view.setBackground(interactiveBackground(ACCENT, 3, Color.TRANSPARENT, 0, Color.argb(65, 9, 10, 12)));
         return view;
+    }
+
+    private Drawable interactiveBackground(int fill, int radiusDp, int stroke, int strokeDp, int rippleColor) {
+        return UiMotion.interactiveBackground(this, fill, radiusDp, stroke, strokeDp, rippleColor);
+    }
+
+    private void attachPressScale(View view) {
+        UiMotion.attachPressScale(view, this::animationsEnabled);
+    }
+
+    private void attachFocusHighlight(View view) {
+        UiMotion.attachFocusHighlight(view, this, this::animationsEnabled);
+    }
+
+    private AlertDialog showDarkDialog(AlertDialog dialog) {
+        return UiMotion.showStyled(dialog, this);
     }
 
     private LinearLayout page() {
@@ -8477,7 +9086,7 @@ public final class MainActivity extends Activity {
             );
         };
         dialog.setOnShowListener(ignored -> {
-            dialog.getWindow().setBackgroundDrawable(background(RAISED, 4, LINE, 1));
+            UiMotion.styleDialog(dialog, this);
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(MUTED);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> submitPair.run());

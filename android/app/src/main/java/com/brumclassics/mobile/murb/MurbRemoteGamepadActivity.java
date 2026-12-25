@@ -19,6 +19,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
@@ -39,6 +41,7 @@ import com.brumclassics.mobile.extensions.KantoPokedexUiHelper;
 import com.brumclassics.mobile.extensions.PokedexUniversalEngine;
 import com.brumclassics.mobile.extensions.PokedexUniversalStore;
 import com.brumclassics.mobile.ui.QrCodeBitmap;
+import com.brumclassics.mobile.ui.UiMotion;
 
 import java.nio.ByteBuffer;
 import java.time.Instant;
@@ -48,6 +51,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class MurbRemoteGamepadActivity extends Activity implements MurbRemoteClient.Listener {
     private ConfigurationLayout configurationLayout;
@@ -66,6 +71,14 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
     private MurbRemoteClient client;
     private RemoteCanvasView canvasView;
     private com.brumclassics.mobile.emulation.BrumAchievementOverlay achievementOverlay;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
+    private boolean activityPaused;
+    private final Runnable reconnectRunnable = () -> {
+        if (!activityPaused && !isFinishing() && !isDestroyed() && (client == null || !client.isConnected())) {
+            startClient();
+        }
+    };
     private final BroadcastReceiver achievementReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String raw = intent == null ? null : intent.getStringExtra("payload");
@@ -128,6 +141,7 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+        UiMotion.configureActivityTransitions(this);
         hideSystemUI();
 
         host = getIntent().getStringExtra("host");
@@ -162,7 +176,10 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(dp(12), dp(8), dp(12), dp(8));
 
-        TextView exit = pillButton("‹ Sair", false, v -> finish());
+        TextView exit = pillButton("‹ Sair", false, v -> {
+            finish();
+            UiMotion.applyFinishTransition(this);
+        });
         statusPill = pillButton("", false, null);
         statusPill.setTextColor(Color.rgb(220, 226, 232));
 
@@ -213,9 +230,16 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
         view.setTextSize(12);
         view.setTypeface(Typeface.DEFAULT_BOLD);
         view.setTextColor(accent ? Color.BLACK : Color.WHITE);
-        view.setBackgroundColor(accent ? Color.rgb(157, 255, 59) : Color.argb(215, 22, 26, 33));
+        int fill = accent ? Color.rgb(157, 255, 59) : Color.argb(215, 22, 26, 33);
+        int stroke = accent ? Color.rgb(157, 255, 59) : Color.argb(64, 255, 255, 255);
+        int ripple = accent ? Color.argb(65, 9, 10, 12) : Color.argb(48, 157, 255, 59);
+        view.setBackground(UiMotion.interactiveBackground(this, fill, 8, stroke, 1, ripple));
         view.setPadding(dp(12), dp(8), dp(12), dp(8));
-        if (click != null) view.setOnClickListener(click);
+        if (click != null) {
+            view.setFocusable(true);
+            UiMotion.attachPressScale(view, () -> UiMotion.areAnimationsEnabled(this));
+            view.setOnClickListener(click);
+        }
         return view;
     }
 
@@ -239,7 +263,10 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
         boolean show = canvasView.isShowControls();
         modeToggle.setText(show ? "Touch puro" : "Controles");
         modeToggle.setTextColor(show ? Color.WHITE : Color.BLACK);
-        modeToggle.setBackgroundColor(show ? Color.argb(215, 22, 26, 33) : Color.rgb(157, 255, 59));
+        int fill = show ? Color.argb(215, 22, 26, 33) : Color.rgb(157, 255, 59);
+        int stroke = show ? Color.argb(64, 255, 255, 255) : Color.rgb(157, 255, 59);
+        int ripple = show ? Color.argb(48, 157, 255, 59) : Color.argb(65, 9, 10, 12);
+        modeToggle.setBackground(UiMotion.interactiveBackground(this, fill, 8, stroke, 1, ripple));
     }
 
     private void dispatchCombinedInput() {
@@ -318,12 +345,9 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
         virtualTouching = false;
         if (canvasView != null) canvasView.resetTouchesAndEmit();
         updateStatusPill();
-        if (!isFinishing() && !isDestroyed()) {
-            canvasView.postDelayed(() -> {
-                if (!isFinishing() && !isDestroyed() && (client == null || !client.isConnected())) {
-                    startClient();
-                }
-            }, 2000);
+        if (!activityPaused && !isFinishing() && !isDestroyed()) {
+            uiHandler.removeCallbacks(reconnectRunnable);
+            uiHandler.postDelayed(reconnectRunnable, 2000);
         }
     }
 
@@ -374,26 +398,30 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
         container.setPadding(dp(16), dp(16), dp(16), dp(16));
 
         int qrSize = dp(240);
-        Bitmap qrBitmap = QrCodeBitmap.render(p2Uri, qrSize);
-        if (qrBitmap != null) {
-            FrameLayout whiteSquare = new FrameLayout(this);
-            GradientDrawable whiteBg = new GradientDrawable();
-            whiteBg.setColor(Color.WHITE);
-            whiteBg.setCornerRadius(dp(10));
-            whiteSquare.setBackground(whiteBg);
-            whiteSquare.setPadding(dp(12), dp(12), dp(12), dp(12));
+        FrameLayout whiteSquare = new FrameLayout(this);
+        GradientDrawable whiteBg = new GradientDrawable();
+        whiteBg.setColor(Color.WHITE);
+        whiteBg.setCornerRadius(dp(10));
+        whiteSquare.setBackground(whiteBg);
+        whiteSquare.setPadding(dp(12), dp(12), dp(12), dp(12));
 
-            ImageView qrImage = new ImageView(this);
-            qrImage.setImageBitmap(qrBitmap);
-            qrImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            qrImage.setContentDescription("QR Code Jogador 2");
-            whiteSquare.addView(qrImage, new FrameLayout.LayoutParams(qrSize, qrSize));
+        ImageView qrImage = new ImageView(this);
+        qrImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        qrImage.setContentDescription("QR Code Jogador 2");
+        qrImage.setAlpha(0f);
+        whiteSquare.addView(qrImage, new FrameLayout.LayoutParams(qrSize, qrSize));
 
-            LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(-2, -2);
-            qrLp.gravity = Gravity.CENTER_HORIZONTAL;
-            qrLp.bottomMargin = dp(14);
-            container.addView(whiteSquare, qrLp);
-        }
+        TextView qrLoading = new TextView(this);
+        qrLoading.setText("Gerando QR Code…");
+        qrLoading.setTextColor(Color.rgb(40, 48, 56));
+        qrLoading.setTextSize(12);
+        qrLoading.setGravity(Gravity.CENTER);
+        whiteSquare.addView(qrLoading, new FrameLayout.LayoutParams(qrSize, qrSize, Gravity.CENTER));
+
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(-2, -2);
+        qrLp.gravity = Gravity.CENTER_HORIZONTAL;
+        qrLp.bottomMargin = dp(14);
+        container.addView(whiteSquare, qrLp);
 
         TextView fallbackText = new TextView(this);
         fallbackText.setText(msg);
@@ -412,11 +440,29 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
             .setPositiveButton("Fechar", null)
             .create();
         dialog.setOnDismissListener(d -> hideSystemUI());
-        dialog.show();
+        UiMotion.showStyled(dialog, this);
+
+        final String uriSnapshot = p2Uri;
+        bgExecutor.execute(() -> {
+            Bitmap qrBitmap = null;
+            try {
+                qrBitmap = QrCodeBitmap.render(uriSnapshot, qrSize);
+            } catch (Throwable ignored) {}
+            final Bitmap finalQr = qrBitmap;
+            uiHandler.post(() -> {
+                if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
+                if (finalQr != null) {
+                    qrLoading.setVisibility(View.GONE);
+                    qrImage.setImageBitmap(finalQr);
+                    UiMotion.fadeInImage(qrImage, 1f, 160L, () -> UiMotion.areAnimationsEnabled(this));
+                } else {
+                    whiteSquare.setVisibility(View.GONE);
+                }
+            });
+        });
     }
 
     private void showPokedexOverlayDialog() {
-        PokedexUniversalStore store = new PokedexUniversalStore(this, "primary");
         float density = getResources().getDisplayMetrics().density;
 
         LinearLayout container = new LinearLayout(this);
@@ -449,84 +495,117 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
         headerLp.bottomMargin = dp(10);
         container.addView(header, headerLp);
 
-        if (!store.isExtensionEnabled()) {
-            LinearLayout disabledPanel = new LinearLayout(this);
-            disabledPanel.setOrientation(LinearLayout.VERTICAL);
-            disabledPanel.setBackground(KantoPokedexUiHelper.kantoDarkLcdPanel(dp(10), dp(1)));
-            disabledPanel.setPadding(dp(16), dp(16), dp(16), dp(16));
-
-            TextView disabledTitle = new TextView(this);
-            disabledTitle.setText("Extensão Pokédex desativada");
-            disabledTitle.setTextColor(Color.WHITE);
-            disabledTitle.setTextSize(13);
-            disabledTitle.setTypeface(Typeface.DEFAULT_BOLD);
-            disabledPanel.addView(disabledTitle);
-
-            TextView disabledHint = new TextView(this);
-            disabledHint.setText("Ative a Pokédex Universal nas extensões do BRUMCLASSICS+ para visualizar suas capturas durante o jogo.");
-            disabledHint.setTextColor(Color.rgb(160, 174, 192));
-            disabledHint.setTextSize(12);
-            disabledHint.setPadding(0, dp(6), 0, 0);
-            disabledPanel.addView(disabledHint);
-
-            container.addView(disabledPanel, new LinearLayout.LayoutParams(-1, -2));
-        } else {
-            store.loadFromDisk();
-            PokedexUniversalEngine.ProjectedView view = store.projectView("all");
-
-            LinearLayout countersRow = new LinearLayout(this);
-            countersRow.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams normalLp = new LinearLayout.LayoutParams(0, -2, 1f);
-            normalLp.rightMargin = dp(5);
-            LinearLayout.LayoutParams shinyLp = new LinearLayout.LayoutParams(0, -2, 1f);
-            shinyLp.leftMargin = dp(5);
-
-            countersRow.addView(
-                KantoPokedexUiHelper.kantoCounterBox(
-                    this, "NORMAIS", view.normalDiscovered + "/" + view.pokemonTab.size(), Color.rgb(157, 255, 59), density),
-                normalLp);
-            countersRow.addView(
-                KantoPokedexUiHelper.kantoCounterBox(
-                    this, "✦ SHINIES", String.valueOf(view.shinyDiscovered), KantoPokedexUiHelper.SHINY_GOLD, density),
-                shinyLp);
-            LinearLayout.LayoutParams countersLp = new LinearLayout.LayoutParams(-1, -2);
-            countersLp.bottomMargin = dp(10);
-            container.addView(countersRow, countersLp);
-
-            List<PokedexUniversalEngine.ProjectedEntry> entries = collectRecentDiscoveredEntries(view, 30);
-
-            LinearLayout lcdPanel = new LinearLayout(this);
-            lcdPanel.setOrientation(LinearLayout.VERTICAL);
-            lcdPanel.setBackground(KantoPokedexUiHelper.kantoDarkLcdPanel(dp(10), dp(1)));
-            lcdPanel.setPadding(dp(10), dp(10), dp(10), dp(10));
-
-            if (entries.isEmpty()) {
-                TextView empty = new TextView(this);
-                empty.setText("Nenhum Pokémon descoberto ainda.");
-                empty.setTextColor(Color.rgb(160, 174, 192));
-                empty.setTextSize(12);
-                empty.setPadding(dp(6), dp(10), dp(6), dp(10));
-                lcdPanel.addView(empty);
-            } else {
-                ScrollView listScroll = new ScrollView(this);
-                LinearLayout rowsCol = new LinearLayout(this);
-                rowsCol.setOrientation(LinearLayout.VERTICAL);
-                for (int i = 0; i < entries.size(); i++) {
-                    rowsCol.addView(buildPokedexEntryRow(entries.get(i), i > 0));
-                }
-                listScroll.addView(rowsCol);
-                int listHeight = Math.min(dp(220), Math.max(dp(140), getResources().getDisplayMetrics().heightPixels / 2));
-                lcdPanel.addView(listScroll, new LinearLayout.LayoutParams(-1, listHeight));
-            }
-            container.addView(lcdPanel, new LinearLayout.LayoutParams(-1, -2));
-        }
+        LinearLayout bodySlot = new LinearLayout(this);
+        bodySlot.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout loadingPanel = new LinearLayout(this);
+        loadingPanel.setOrientation(LinearLayout.VERTICAL);
+        loadingPanel.setBackground(KantoPokedexUiHelper.kantoDarkLcdPanel(dp(10), dp(1)));
+        loadingPanel.setPadding(dp(16), dp(16), dp(16), dp(16));
+        TextView loadingHint = new TextView(this);
+        loadingHint.setText("Carregando Pokédex Universal…");
+        loadingHint.setTextColor(Color.rgb(160, 174, 192));
+        loadingHint.setTextSize(12);
+        loadingPanel.addView(loadingHint);
+        bodySlot.addView(loadingPanel, new LinearLayout.LayoutParams(-1, -2));
+        container.addView(bodySlot, new LinearLayout.LayoutParams(-1, -2));
 
         AlertDialog dialog = new AlertDialog.Builder(this)
             .setView(container)
             .setPositiveButton("Fechar", null)
             .create();
         dialog.setOnDismissListener(d -> hideSystemUI());
-        dialog.show();
+        UiMotion.showStyled(dialog, this);
+
+        bgExecutor.execute(() -> {
+            PokedexUniversalStore store = new PokedexUniversalStore(this, "primary");
+            boolean enabled = false;
+            PokedexUniversalEngine.ProjectedView view = null;
+            List<PokedexUniversalEngine.ProjectedEntry> entries = Collections.emptyList();
+            try {
+                enabled = store.isExtensionEnabled();
+                if (enabled) {
+                    store.loadFromDisk();
+                    view = store.projectView("all");
+                    entries = collectRecentDiscoveredEntries(view, 30);
+                }
+            } catch (Throwable ignored) {}
+            final boolean isEnabled = enabled;
+            final PokedexUniversalEngine.ProjectedView finalView = view;
+            final List<PokedexUniversalEngine.ProjectedEntry> finalEntries = entries;
+
+            uiHandler.post(() -> {
+                if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
+                bodySlot.removeAllViews();
+                if (!isEnabled || finalView == null) {
+                    LinearLayout disabledPanel = new LinearLayout(this);
+                    disabledPanel.setOrientation(LinearLayout.VERTICAL);
+                    disabledPanel.setBackground(KantoPokedexUiHelper.kantoDarkLcdPanel(dp(10), dp(1)));
+                    disabledPanel.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+                    TextView disabledTitle = new TextView(this);
+                    disabledTitle.setText(isEnabled ? "Falha ao carregar Pokédex" : "Extensão Pokédex desativada");
+                    disabledTitle.setTextColor(Color.WHITE);
+                    disabledTitle.setTextSize(13);
+                    disabledTitle.setTypeface(Typeface.DEFAULT_BOLD);
+                    disabledPanel.addView(disabledTitle);
+
+                    TextView disabledHint = new TextView(this);
+                    disabledHint.setText(isEnabled
+                            ? "Não foi possível ler os dados locais da Pokédex neste momento."
+                            : "Ative a Pokédex Universal nas extensões do BRUMCLASSICS+ para visualizar suas capturas durante o jogo.");
+                    disabledHint.setTextColor(Color.rgb(160, 174, 192));
+                    disabledHint.setTextSize(12);
+                    disabledHint.setPadding(0, dp(6), 0, 0);
+                    disabledPanel.addView(disabledHint);
+
+                    bodySlot.addView(disabledPanel, new LinearLayout.LayoutParams(-1, -2));
+                } else {
+                    LinearLayout countersRow = new LinearLayout(this);
+                    countersRow.setOrientation(LinearLayout.HORIZONTAL);
+                    LinearLayout.LayoutParams normalLp = new LinearLayout.LayoutParams(0, -2, 1f);
+                    normalLp.rightMargin = dp(5);
+                    LinearLayout.LayoutParams shinyLp = new LinearLayout.LayoutParams(0, -2, 1f);
+                    shinyLp.leftMargin = dp(5);
+
+                    countersRow.addView(
+                        KantoPokedexUiHelper.kantoCounterBox(
+                            this, "NORMAIS", finalView.normalDiscovered + "/" + finalView.pokemonTab.size(), Color.rgb(157, 255, 59), density),
+                        normalLp);
+                    countersRow.addView(
+                        KantoPokedexUiHelper.kantoCounterBox(
+                            this, "✦ SHINIES", String.valueOf(finalView.shinyDiscovered), KantoPokedexUiHelper.SHINY_GOLD, density),
+                        shinyLp);
+                    LinearLayout.LayoutParams countersLp = new LinearLayout.LayoutParams(-1, -2);
+                    countersLp.bottomMargin = dp(10);
+                    bodySlot.addView(countersRow, countersLp);
+
+                    LinearLayout lcdPanel = new LinearLayout(this);
+                    lcdPanel.setOrientation(LinearLayout.VERTICAL);
+                    lcdPanel.setBackground(KantoPokedexUiHelper.kantoDarkLcdPanel(dp(10), dp(1)));
+                    lcdPanel.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+                    if (finalEntries.isEmpty()) {
+                        TextView empty = new TextView(this);
+                        empty.setText("Nenhum Pokémon descoberto ainda.");
+                        empty.setTextColor(Color.rgb(160, 174, 192));
+                        empty.setTextSize(12);
+                        empty.setPadding(dp(6), dp(10), dp(6), dp(10));
+                        lcdPanel.addView(empty);
+                    } else {
+                        ScrollView listScroll = new ScrollView(this);
+                        LinearLayout rowsCol = new LinearLayout(this);
+                        rowsCol.setOrientation(LinearLayout.VERTICAL);
+                        for (int i = 0; i < finalEntries.size(); i++) {
+                            rowsCol.addView(buildPokedexEntryRow(finalEntries.get(i), i > 0));
+                        }
+                        listScroll.addView(rowsCol);
+                        int listHeight = Math.min(dp(220), Math.max(dp(140), getResources().getDisplayMetrics().heightPixels / 2));
+                        lcdPanel.addView(listScroll, new LinearLayout.LayoutParams(-1, listHeight));
+                    }
+                    bodySlot.addView(lcdPanel, new LinearLayout.LayoutParams(-1, -2));
+                }
+            });
+        });
     }
 
     private LinearLayout buildPokedexEntryRow(PokedexUniversalEngine.ProjectedEntry entry, boolean addTopMargin) {
@@ -673,6 +752,7 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
 
     @Override protected void onResume() {
         super.onResume();
+        activityPaused = false;
         activeOnForeground = true;
         IntentFilter filter = new IntentFilter(ACTION_ACHIEVEMENT_UNLOCKED);
         if (Build.VERSION.SDK_INT >= 33) {
@@ -680,10 +760,16 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
         } else {
             registerReceiver(achievementReceiver, filter);
         }
+        if (client != null && !client.isConnected()) {
+            uiHandler.removeCallbacks(reconnectRunnable);
+            uiHandler.postDelayed(reconnectRunnable, 300);
+        }
     }
 
     @Override protected void onPause() {
+        activityPaused = true;
         activeOnForeground = false;
+        uiHandler.removeCallbacks(reconnectRunnable);
         try { unregisterReceiver(achievementReceiver); } catch (Exception ignored) {}
         physicalButtons = 0;
         physicalStickX = 0;
@@ -698,6 +784,8 @@ public final class MurbRemoteGamepadActivity extends Activity implements MurbRem
     }
 
     @Override protected void onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null);
+        bgExecutor.shutdownNow();
         if (achievementOverlay != null) {
             achievementOverlay.destroy();
             achievementOverlay = null;

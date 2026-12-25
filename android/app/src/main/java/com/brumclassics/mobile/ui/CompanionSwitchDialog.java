@@ -4,7 +4,9 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -170,41 +172,51 @@ public final class CompanionSwitchDialog {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 GameChoice item = getItem(position);
-                LinearLayout row = convertView instanceof LinearLayout
-                        ? (LinearLayout) convertView
-                        : new LinearLayout(host);
-                row.removeAllViews();
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(12), dp(10), dp(12), dp(10));
-                row.setBackground(box(SURFACE, 10, LINE));
+                LinearLayout row;
+                ChoiceViewHolder holder;
+                if (convertView instanceof LinearLayout && convertView.getTag() instanceof ChoiceViewHolder) {
+                    row = (LinearLayout) convertView;
+                    holder = (ChoiceViewHolder) row.getTag();
+                } else {
+                    row = new LinearLayout(host);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                    row.setBackground(interactiveBox(SURFACE, 10, LINE));
+                    UiMotion.attachPressScale(row, () -> UiMotion.areAnimationsEnabled(host));
+
+                    LinearLayout info = new LinearLayout(host);
+                    info.setOrientation(LinearLayout.VERTICAL);
+                    TextView title = new TextView(host);
+                    title.setTextColor(TEXT);
+                    title.setTextSize(13);
+                    title.setTypeface(Typeface.create("sans", Typeface.BOLD));
+                    title.setMaxLines(1);
+                    title.setEllipsize(TextUtils.TruncateAt.END);
+                    info.addView(title);
+
+                    TextView sub = new TextView(host);
+                    sub.setTextSize(10);
+                    info.addView(sub);
+                    row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                    TextView playPill = new TextView(host);
+                    playPill.setText("▶");
+                    playPill.setTextColor(ACCENT);
+                    playPill.setTextSize(11);
+                    playPill.setPadding(dp(10), dp(6), dp(10), dp(6));
+                    playPill.setBackground(box(RAISED, 14, Color.TRANSPARENT));
+                    row.addView(playPill);
+
+                    holder = new ChoiceViewHolder(title, sub, playPill);
+                    row.setTag(holder);
+                }
                 if (item == null) return row;
 
-                LinearLayout info = new LinearLayout(host);
-                info.setOrientation(LinearLayout.VERTICAL);
-                TextView title = new TextView(host);
-                title.setText(item.game.title);
-                title.setTextColor(TEXT);
-                title.setTextSize(13);
-                title.setTypeface(Typeface.create("sans", Typeface.BOLD));
-                title.setMaxLines(1);
-                info.addView(title);
-
+                holder.title.setText(item.game.title);
                 boolean isClassic = "classic".equals(item.game.category);
-                TextView sub = new TextView(host);
-                sub.setText((isClassic ? "CLASSICS" : "PC") + " · " + item.game.platform.toUpperCase(Locale.ROOT));
-                sub.setTextColor(isClassic ? ACCENT : MUTED);
-                sub.setTextSize(10);
-                info.addView(sub);
-                row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
-
-                TextView playPill = new TextView(host);
-                playPill.setText("▶");
-                playPill.setTextColor(ACCENT);
-                playPill.setTextSize(11);
-                playPill.setPadding(dp(10), dp(6), dp(10), dp(6));
-                playPill.setBackground(box(RAISED, 14, Color.TRANSPARENT));
-                row.addView(playPill);
+                holder.sub.setText((isClassic ? "CLASSICS" : "PC") + " · " + item.game.platform.toUpperCase(Locale.ROOT));
+                holder.sub.setTextColor(isClassic ? ACCENT : MUTED);
                 return row;
             }
         };
@@ -216,7 +228,7 @@ public final class CompanionSwitchDialog {
                 boolean selected = (activeScope[0] == scopeOrder[i]);
                 Button cb = scopeButtons[i];
                 cb.setTextColor(selected ? BG : TEXT);
-                cb.setBackground(box(selected ? ACCENT : SURFACE, 16, selected ? ACCENT : LINE));
+                cb.setBackground(interactiveBox(selected ? ACCENT : SURFACE, 16, selected ? ACCENT : LINE));
             }
         };
         for (int i = 0; i < scopeOrder.length; i++) {
@@ -228,6 +240,8 @@ public final class CompanionSwitchDialog {
             chip.setTypeface(Typeface.create("sans", Typeface.BOLD));
             chip.setPadding(dp(12), dp(6), dp(12), dp(6));
             chip.setMinHeight(0); chip.setMinimumHeight(0);
+            chip.setStateListAnimator(null);
+            UiMotion.attachPressScale(chip, () -> UiMotion.areAnimationsEnabled(host));
             chip.setOnClickListener(v -> {
                 activeScope[0] = scopeOrder[idx];
                 refreshChips.run();
@@ -279,6 +293,11 @@ public final class CompanionSwitchDialog {
         rows.notifyDataSetChanged();
     }
 
+    private Drawable interactiveBox(int fill, int radiusDp, int strokeColor) {
+        int ripple = fill == ACCENT ? Color.argb(65, 9, 10, 12) : Color.argb(48, 157, 255, 59);
+        return UiMotion.interactiveBackground(host, fill, radiusDp, strokeColor, 1, ripple);
+    }
+
     private GradientDrawable box(int fill, int radiusDp, int strokeColor) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
@@ -289,6 +308,18 @@ public final class CompanionSwitchDialog {
 
     private int dp(int value) {
         return Math.round(value * host.getResources().getDisplayMetrics().density);
+    }
+
+    private static final class ChoiceViewHolder {
+        final TextView title;
+        final TextView sub;
+        final TextView playPill;
+
+        ChoiceViewHolder(TextView title, TextView sub, TextView playPill) {
+            this.title = title;
+            this.sub = sub;
+            this.playPill = playPill;
+        }
     }
 
     private static final class GameChoice {
@@ -322,7 +353,7 @@ public final class CompanionSwitchDialog {
                 handler.removeCallbacks(poll);
             }
         });
-        next.show();
+        UiMotion.showStyled(next, host);
     }
 
     private void send(Action action, boolean confirmed) {

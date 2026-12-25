@@ -8,5 +8,14 @@
         <item name="android:statusBarColor">@color/brum_bg</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:alertDialogTheme">@style/BrumAlertDialog</item>
+    </style>
+
+    <style name="BrumAlertDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">@color/brum_surface_raised</item>
+        <item name="android:windowBackground">@color/brum_surface_raised</item>
+        <item name="android:colorAccent">@color/brum_accent</item>
+        <item name="android:textColorPrimary">@color/brum_text</item>
+        <item name="android:textColorSecondary">@color/brum_muted</item>
     </style>
 </resources>

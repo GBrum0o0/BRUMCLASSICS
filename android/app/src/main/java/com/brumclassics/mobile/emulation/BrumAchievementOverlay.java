@@ -8,10 +8,12 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -24,7 +26,9 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -192,6 +196,8 @@ public final class BrumAchievementOverlay {
     private TextView titleView;
     private TextView descriptionView;
     private TextView pointsView;
+    private View durationBar;
+    private View shimmerView;
     private String currentEventId = "";
     private boolean showing = false;
     private boolean destroyed = false;
@@ -255,6 +261,10 @@ public final class BrumAchievementOverlay {
         hostContainer.removeOnLayoutChangeListener(hostLayoutListener);
         mainHandler.removeCallbacksAndMessages(null);
         imageExecutor.shutdownNow();
+        if (cardRoot != null) cardRoot.animate().cancel();
+        if (badgeImage != null) badgeImage.animate().cancel();
+        if (durationBar != null) durationBar.animate().cancel();
+        if (shimmerView != null) shimmerView.animate().cancel();
         if (cardRoot != null && cardRoot.getParent() == hostContainer) {
             hostContainer.removeView(cardRoot);
         }
@@ -281,6 +291,20 @@ public final class BrumAchievementOverlay {
         View topHairline = new View(context);
         topHairline.setBackgroundColor(Color.argb(13, 255, 255, 255));
         cardRoot.addView(topHairline, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)), Gravity.TOP));
+
+        shimmerView = new View(context);
+        GradientDrawable shimmerBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.TRANSPARENT, Color.argb(72, 255, 214, 64), Color.TRANSPARENT}
+        );
+        shimmerView.setBackground(shimmerBg);
+        shimmerView.setVisibility(View.GONE);
+        cardRoot.addView(shimmerView, new FrameLayout.LayoutParams(dp(72), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START));
+
+        durationBar = new View(context);
+        durationBar.setBackgroundColor(COLOR_NEON_GREEN);
+        durationBar.setPivotX(0f);
+        cardRoot.addView(durationBar, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, Math.max(2, dp(2)), Gravity.BOTTOM));
 
         LinearLayout inner = new LinearLayout(context);
         inner.setOrientation(LinearLayout.HORIZONTAL);
@@ -435,6 +459,8 @@ public final class BrumAchievementOverlay {
         } else {
             pointsView.setVisibility(View.GONE);
         }
+        badgeImage.animate().cancel();
+        badgeImage.setAlpha(1f);
         badgeImage.setTag(null); // Invalidate an in-flight sprite from the preceding popup.
         if (next.pokedexNationalDexNumber > 0) {
             int mode = shiny
@@ -451,15 +477,56 @@ public final class BrumAchievementOverlay {
         hostContainer.bringChildToFront(cardRoot);
         cardRoot.setVisibility(View.VISIBLE);
         boolean reduceMotion = isReducedMotion();
+        cardRoot.animate().cancel();
         cardRoot.setAlpha(0f);
         cardRoot.setTranslationY(0f);
         cardRoot.setTranslationX(reduceMotion ? 0f : dp(24));
+        cardRoot.setScaleX(reduceMotion ? 1f : 0.95f);
+        cardRoot.setScaleY(reduceMotion ? 1f : 0.95f);
         cardRoot.animate()
             .alpha(1f)
             .translationX(0f)
+            .scaleX(1f)
+            .scaleY(1f)
             .setInterpolator(new DecelerateInterpolator(1.8f))
             .setDuration(reduceMotion ? 100 : 260)
             .start();
+
+        if (durationBar != null) {
+            durationBar.animate().cancel();
+            durationBar.setBackgroundColor(activeAccent);
+            durationBar.setScaleX(1f);
+            if (!reduceMotion) {
+                durationBar.animate()
+                    .scaleX(0f)
+                    .setDuration(4000L)
+                    .setInterpolator(new LinearInterpolator())
+                    .start();
+            }
+        }
+
+        if (shimmerView != null) {
+            shimmerView.animate().cancel();
+            if (shiny && !reduceMotion) {
+                int cardW = cardRoot.getLayoutParams() != null && cardRoot.getLayoutParams().width > 0
+                        ? cardRoot.getLayoutParams().width : dp(340);
+                shimmerView.setVisibility(View.VISIBLE);
+                shimmerView.setTranslationX(-dp(80));
+                shimmerView.setAlpha(0.9f);
+                shimmerView.animate()
+                    .translationX(cardW + dp(40))
+                    .alpha(0f)
+                    .setStartDelay(160L)
+                    .setDuration(720L)
+                    .setInterpolator(new AccelerateDecelerateInterpolator())
+                    .withEndAction(() -> {
+                        if (shimmerView != null) shimmerView.setVisibility(View.GONE);
+                    })
+                    .start();
+            } else {
+                shimmerView.setVisibility(View.GONE);
+            }
+        }
 
         mainHandler.postDelayed(this::hideCurrent, 4000);
     }
@@ -467,13 +534,18 @@ public final class BrumAchievementOverlay {
     private void hideCurrent() {
         if (destroyed) return;
         boolean reduceMotion = isReducedMotion();
+        cardRoot.animate().cancel();
         cardRoot.animate()
             .alpha(0f)
             .translationX(reduceMotion ? 0f : dp(24))
+            .scaleX(reduceMotion ? 1f : 0.96f)
+            .scaleY(reduceMotion ? 1f : 0.96f)
             .setDuration(reduceMotion ? 100 : 200)
             .withEndAction(() -> {
                 cardRoot.setVisibility(View.GONE);
                 cardRoot.setTranslationX(0f);
+                cardRoot.setScaleX(1f);
+                cardRoot.setScaleY(1f);
                 showing = false;
                 showNext();
             })
@@ -518,7 +590,14 @@ public final class BrumAchievementOverlay {
                         if (bmp != null) {
                             mainHandler.post(() -> {
                                 if (!destroyed && expectedEventId.equals(currentEventId)) {
+                                    badgeImage.animate().cancel();
                                     badgeImage.setImageBitmap(bmp);
+                                    if (!isReducedMotion()) {
+                                        badgeImage.setAlpha(0f);
+                                        badgeImage.animate().alpha(1f).setDuration(160L).start();
+                                    } else {
+                                        badgeImage.setAlpha(1f);
+                                    }
                                 }
                             });
                         }

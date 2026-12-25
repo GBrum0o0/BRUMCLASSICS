@@ -2,11 +2,13 @@ package com.brumclassics.mobile.emulation;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -45,10 +47,16 @@ final class BrumCoreView extends FrameLayout implements Runnable, SurfaceHolder.
     private long playedNanos;
     private final Rect sourceRect = new Rect();
     private final RectF targetRect = new RectF();
+    private final RectF rotatedRect = new RectF();
     private final RectF touchTarget = new RectF();
     private final RectF displayTarget = new RectF();
+    private final RectF[] pendingFilterRects = { new RectF(), new RectF(), new RectF(), new RectF() };
+    private int pendingFilterRectCount;
     private final Paint reticlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint overlayEffectPaint = new Paint();
+    private String cachedFilterMode = "";
+    private Bitmap filterTileBitmap;
+    private BitmapShader filterShader;
     private volatile boolean integerScaling;
     private volatile String videoFilterMode = "none";
     private volatile int screenLayoutOrdinal = 0;
@@ -71,6 +79,9 @@ final class BrumCoreView extends FrameLayout implements Runnable, SurfaceHolder.
         setBackgroundColor(Color.BLACK);
         paint.setAntiAlias(false);
         paint.setFilterBitmap(false);
+        overlayEffectPaint.setStyle(Paint.Style.FILL);
+        overlayEffectPaint.setAntiAlias(false);
+        overlayEffectPaint.setFilterBitmap(false);
         reticlePaint.setStyle(Paint.Style.STROKE);
         reticlePaint.setStrokeWidth(4f);
         reticlePaint.setColor(Color.rgb(157, 255, 59));
@@ -234,6 +245,12 @@ final class BrumCoreView extends FrameLayout implements Runnable, SurfaceHolder.
                 bitmap = null;
             }
         }
+        if (filterTileBitmap != null) {
+            filterTileBitmap.recycle();
+            filterTileBitmap = null;
+        }
+        filterShader = null;
+        overlayEffectPaint.setShader(null);
         core.setDisplaySurface(null);
         if (audioTrack != null) { audioTrack.release(); audioTrack = null; }
         core.close();
@@ -489,22 +506,48 @@ final class BrumCoreView extends FrameLayout implements Runnable, SurfaceHolder.
         return true;
     }
 
+    private void ensureFilterShader() {
+        String mode = videoFilterMode;
+        if (mode.equals(cachedFilterMode)) return;
+        cachedFilterMode = mode;
+        if (filterTileBitmap != null) {
+            filterTileBitmap.recycle();
+            filterTileBitmap = null;
+        }
+        filterShader = null;
+        overlayEffectPaint.setShader(null);
+
+        if ("crt_scanlines".equals(mode)) {
+            Bitmap tile = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+            int strong = Color.argb(48, 0, 0, 0);
+            int soft = Color.argb(24, 0, 0, 0);
+            for (int x = 0; x < 4; x++) {
+                tile.setPixel(x, 2, strong);
+                tile.setPixel(x, 3, soft);
+            }
+            filterTileBitmap = tile;
+            filterShader = new BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+            overlayEffectPaint.setShader(filterShader);
+        } else if ("lcd_grid".equals(mode)) {
+            Bitmap tile = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+            int grid = Color.argb(34, 0, 0, 0);
+            for (int y = 0; y < 4; y++) {
+                for (int x = 0; x < 4; x++) {
+                    if (x == 3 || y == 3) {
+                        tile.setPixel(x, y, grid);
+                    }
+                }
+            }
+            filterTileBitmap = tile;
+            filterShader = new BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+            overlayEffectPaint.setShader(filterShader);
+        }
+    }
+
     private void drawScanlineOrGrid(Canvas canvas, RectF bounds) {
-        if ("crt_scanlines".equals(videoFilterMode)) {
-            overlayEffectPaint.setColor(Color.argb(48, 0, 0, 0));
-            overlayEffectPaint.setStrokeWidth(1.5f);
-            for (float y = bounds.top + 2f; y < bounds.bottom; y += 4f) {
-                canvas.drawLine(bounds.left, y, bounds.right, y, overlayEffectPaint);
-            }
-        } else if ("lcd_grid".equals(videoFilterMode)) {
-            overlayEffectPaint.setColor(Color.argb(34, 0, 0, 0));
-            overlayEffectPaint.setStrokeWidth(1f);
-            for (float y = bounds.top + 3f; y < bounds.bottom; y += 4f) {
-                canvas.drawLine(bounds.left, y, bounds.right, y, overlayEffectPaint);
-            }
-            for (float x = bounds.left + 3f; x < bounds.right; x += 4f) {
-                canvas.drawLine(x, bounds.top, x, bounds.bottom, overlayEffectPaint);
-            }
+        ensureFilterShader();
+        if (filterShader != null && !bounds.isEmpty()) {
+            canvas.drawRect(bounds, overlayEffectPaint);
         }
     }
 
@@ -516,6 +559,7 @@ final class BrumCoreView extends FrameLayout implements Runnable, SurfaceHolder.
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            pendingFilterRectCount = 0;
             synchronized (bitmapLock) {
                 if (bitmap != null) {
                     canvas.drawColor(Color.BLACK);
@@ -557,11 +601,13 @@ final class BrumCoreView extends FrameLayout implements Runnable, SurfaceHolder.
                                 canvas.rotate(qTurns * 90f);
                                 float uw = (qTurns % 2 == 1) ? dstH : dstW;
                                 float uh = (qTurns % 2 == 1) ? dstW : dstH;
-                                RectF rotatedRect = new RectF(-uw * 0.5f, -uh * 0.5f, uw * 0.5f, uh * 0.5f);
+                                rotatedRect.set(-uw * 0.5f, -uh * 0.5f, uw * 0.5f, uh * 0.5f);
                                 canvas.drawBitmap(bitmap, sourceRect, rotatedRect, paint);
                                 canvas.restore();
                             }
-                            drawScanlineOrGrid(canvas, targetRect);
+                            if (pendingFilterRectCount < pendingFilterRects.length) {
+                                pendingFilterRects[pendingFilterRectCount++].set(targetRect);
+                            }
                         }
                     } else {
                         float scaleX = getWidth() / (float) bw;
@@ -577,9 +623,13 @@ final class BrumCoreView extends FrameLayout implements Runnable, SurfaceHolder.
                             (getWidth() + width) / 2f, (getHeight() + height) / 2f);
                         displayTarget.set(targetRect);
                         canvas.drawBitmap(bitmap, sourceRect, targetRect, paint);
-                        drawScanlineOrGrid(canvas, targetRect);
+                        pendingFilterRects[0].set(targetRect);
+                        pendingFilterRectCount = 1;
                     }
                 }
+            }
+            for (int i = 0; i < pendingFilterRectCount; i++) {
+                drawScanlineOrGrid(canvas, pendingFilterRects[i]);
             }
             if (touchActive) {
                 canvas.drawCircle(touchScreenX, touchScreenY, 24f, reticlePaint);
