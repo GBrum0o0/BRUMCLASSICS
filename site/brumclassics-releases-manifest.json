@@ -2,7 +2,7 @@
   "schema": 1,
   "product": "brumclassics",
   "repository": "GBrum0o0/BRUMCLASSICS",
-  "generatedAt": "2026-12-24T18:18:26.547Z",
+  "generatedAt": "2026-12-25T18:14:42.590Z",
   "channels": {
     "desktopPortable": {
       "product": "brumclassics-desktop",
@@ -10,36 +10,36 @@
       "platform": "windows",
       "architecture": "x64",
       "packageType": "portable",
-      "tag": "v2.1.67",
-      "version": "2.1.67",
-      "releaseId": 496129054,
-      "publishedAt": "2026-12-24T13:10:09Z",
-      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/v2.1.67",
-      "sourceCommit": "255e914ea51c1f5cf65f4bcb75daa566fe51ff39",
-      "releaseTargetCommitish": "f91ea07f10b4021517beda16c264702afeffa9da",
+      "tag": "v2.1.68",
+      "version": "2.1.68",
+      "releaseId": 497479196,
+      "publishedAt": "2026-12-25T16:00:15Z",
+      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/v2.1.68",
+      "sourceCommit": "41c40bd9dc2288cdfcd92c06ac2eb09eedb36666",
+      "releaseTargetCommitish": "b58e2ec7ce5e95a45d804af8e2adaf97bc9e906d",
       "sourceCommitMatchesTargetCommitish": false,
       "provenanceAsset": {
-        "id": 934593595,
+        "id": 941454605,
         "name": "BRUMCLASSICS-DESKTOP-PROVENANCE.json",
-        "size": 542,
-        "sha256": "6942250f7460203dc5c59ba8ed888177913b36341acf1bcb241a5fd8538a8bb3",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.67/BRUMCLASSICS-DESKTOP-PROVENANCE.json"
+        "size": 544,
+        "sha256": "673241ff28374ba62ecaaba806361c841f7f0950235aad64cc2dfbb5803c0d82",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.68/BRUMCLASSICS-DESKTOP-PROVENANCE.json"
       },
       "checksumAsset": {
-        "id": 934595923,
+        "id": 941454672,
         "name": "SHA256SUMS.txt",
         "size": 682,
-        "sha256": "ecfb2f445dc2a05f50b723b16f596656faa2e86d7570bfc13d48bc858b49250d",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.67/SHA256SUMS.txt",
+        "sha256": "2378a6f2403204dcbe87d66914b998e1dd4a6ca4d5efc4515d7ba9fb55e91ea7",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.68/SHA256SUMS.txt",
         "verified": true
       },
       "artifact": {
-        "id": 934587272,
+        "id": 941446430,
         "name": "BRUMCLASSICS-OFICIAL.exe",
-        "size": 684776237,
-        "sha256": "28a927ac1c96e84ae51f5d9237120aafad7ac0bfaeb086a0a5b0ce175a419a9e",
-        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/934587272",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.67/BRUMCLASSICS-OFICIAL.exe"
+        "size": 684814133,
+        "sha256": "a32b5bed8ee452d19ebbf21f6843386e31f0a122d2700f4988c039d83438e4ce",
+        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/941446430",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.68/BRUMCLASSICS-OFICIAL.exe"
       }
     },
     "desktopModular": {
@@ -48,22 +48,22 @@
       "platform": "win32",
       "architecture": "x64",
       "packageType": "modular",
-      "tag": "v2.1.67",
-      "version": "2.1.67",
-      "releaseId": 496129054,
-      "publishedAt": "2026-12-24T13:10:09Z",
-      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/v2.1.67",
+      "tag": "v2.1.68",
+      "version": "2.1.68",
+      "releaseId": 497479196,
+      "publishedAt": "2026-12-25T16:00:15Z",
+      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/v2.1.68",
       "minimumInstallerVersion": "1.0.0",
-      "sourceCommit": "255e914ea51c1f5cf65f4bcb75daa566fe51ff39",
-      "releaseTargetCommitish": "f91ea07f10b4021517beda16c264702afeffa9da",
+      "sourceCommit": "41c40bd9dc2288cdfcd92c06ac2eb09eedb36666",
+      "releaseTargetCommitish": "b58e2ec7ce5e95a45d804af8e2adaf97bc9e906d",
       "sourceCommitMatchesTargetCommitish": false,
       "manifestAsset": {
-        "id": 934593694,
+        "id": 941454522,
         "name": "brumclassics-desktop-win32-x64-manifest.json",
         "size": 1459,
-        "sha256": "700e7deccc8e64ba5258eb9af42f4b9e4ced6bc68354f66602829b851c59dc5c",
-        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/934593694",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.67/brumclassics-desktop-win32-x64-manifest.json"
+        "sha256": "8a871ba964a316890b312cf423679a77163ffb4dd96cfad0cd98bc8632b7ec18",
+        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/941454522",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.68/brumclassics-desktop-win32-x64-manifest.json"
       },
       "components": [
         {
@@ -72,16 +72,16 @@
           "dependsOn": [],
           "installDirectory": "app",
           "licenseNotice": "LICENSE.electron.txt",
-          "installedBytes": 411338284,
-          "downloadBytes": 164106617,
-          "sha256": "98117835d5feb2b403309e1e8b94e6c7dec34c39a057271fe68237d88524f492",
+          "installedBytes": 411376164,
+          "downloadBytes": 164114061,
+          "sha256": "69a5bcfd19f48e01f376858d1fd9eb9f745f3f68481d7ea97a76c75020d39f51",
           "asset": {
-            "id": 934593780,
-            "name": "brum-2.1.67-x64-shared.zip",
-            "size": 164106617,
-            "sha256": "98117835d5feb2b403309e1e8b94e6c7dec34c39a057271fe68237d88524f492",
-            "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/934593780",
-            "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.67/brum-2.1.67-x64-shared.zip"
+            "id": 941452249,
+            "name": "brum-2.1.68-x64-shared.zip",
+            "size": 164114061,
+            "sha256": "69a5bcfd19f48e01f376858d1fd9eb9f745f3f68481d7ea97a76c75020d39f51",
+            "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/941452249",
+            "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.68/brum-2.1.68-x64-shared.zip"
           }
         },
         {
@@ -94,14 +94,14 @@
           "licenseNotice": "NOTICE.txt",
           "installedBytes": 327081,
           "downloadBytes": 86625,
-          "sha256": "a0bef3c2176bca73d1823edc5e4de23253d09c261f7a4ef527ff12f08e072b1f",
+          "sha256": "77c1c449445ba3f85e9d7aacdd99e3ccc27360ef4876ba33cfb21a8288e08c17",
           "asset": {
-            "id": 934595156,
-            "name": "brum-2.1.67-x64-launcher.zip",
+            "id": 941453468,
+            "name": "brum-2.1.68-x64-launcher.zip",
             "size": 86625,
-            "sha256": "a0bef3c2176bca73d1823edc5e4de23253d09c261f7a4ef527ff12f08e072b1f",
-            "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/934595156",
-            "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.67/brum-2.1.67-x64-launcher.zip"
+            "sha256": "77c1c449445ba3f85e9d7aacdd99e3ccc27360ef4876ba33cfb21a8288e08c17",
+            "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/941453468",
+            "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.68/brum-2.1.68-x64-launcher.zip"
           }
         },
         {
@@ -113,15 +113,15 @@
           "installDirectory": "components/classics",
           "licenseNotice": "brum-core-pc-source/native/BRUM-HOST-LICENSE.md",
           "installedBytes": 272885512,
-          "downloadBytes": 96699979,
-          "sha256": "b159ab2e0880ec9fe59567cafd6c7c56a49a9b42ef73e5049240fe5e67f9242c",
+          "downloadBytes": 96699972,
+          "sha256": "00424429e446f5d480917ab0bb3218e34ce8eeb20e866bcb5de933b251d89900",
           "asset": {
-            "id": 934595237,
-            "name": "brum-2.1.67-x64-emulator.zip",
-            "size": 96699979,
-            "sha256": "b159ab2e0880ec9fe59567cafd6c7c56a49a9b42ef73e5049240fe5e67f9242c",
-            "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/934595237",
-            "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.67/brum-2.1.67-x64-emulator.zip"
+            "id": 941453551,
+            "name": "brum-2.1.68-x64-emulator.zip",
+            "size": 96699972,
+            "sha256": "00424429e446f5d480917ab0bb3218e34ce8eeb20e866bcb5de933b251d89900",
+            "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/941453551",
+            "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/v2.1.68/brum-2.1.68-x64-emulator.zip"
           }
         }
       ],
@@ -132,24 +132,24 @@
             "launcher",
             "emulator"
           ],
-          "downloadBytes": 260893221,
-          "installedBytes": 684550877
+          "downloadBytes": 260900658,
+          "installedBytes": 684588757
         },
         "launcher-only": {
           "components": [
             "shared",
             "launcher"
           ],
-          "downloadBytes": 164193242,
-          "installedBytes": 411665365
+          "downloadBytes": 164200686,
+          "installedBytes": 411703245
         },
         "emulator-only": {
           "components": [
             "shared",
             "emulator"
           ],
-          "downloadBytes": 260806596,
-          "installedBytes": 684223796
+          "downloadBytes": 260814033,
+          "installedBytes": 684261676
         }
       }
     },
@@ -158,18 +158,18 @@
       "channel": "official",
       "platform": "android",
       "applicationId": "com.brumclassics.mobile",
-      "tag": "android-v0.46.2",
-      "version": "0.46.2",
-      "releaseId": 496457580,
-      "publishedAt": "2026-12-24T18:10:27Z",
-      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/android-v0.46.2",
-      "targetCommitish": "2e990346fccaf223d55e57f17f1c84e31fe5f6c4",
+      "tag": "android-v0.46.3",
+      "version": "0.46.3",
+      "releaseId": 497460147,
+      "publishedAt": "2026-12-25T15:35:42Z",
+      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/android-v0.46.3",
+      "targetCommitish": "60165d93e21a6db158cdc544a4301d1c45ebe5f8",
       "checksumAsset": {
-        "id": 936021358,
+        "id": 941348218,
         "name": "SHA256SUMS.txt",
         "size": 96,
-        "sha256": "d60059dc7b7d23b1307dc29937745ad5cab2263c00e6b9c8bdee4ff4be2d40e2",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.46.2/SHA256SUMS.txt",
+        "sha256": "6894c3d907ac89e3b51cd73ad17abae999ccc754d69e92b87faad0a276bdab27",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.46.3/SHA256SUMS.txt",
         "verified": true
       },
       "signing": {
@@ -179,12 +179,12 @@
         "continuityVerified": true
       },
       "artifact": {
-        "id": 936021361,
-        "name": "BRUMCLASSICS-MOVEL-0.46.2.apk",
-        "size": 79700958,
-        "sha256": "18a778d4e65370946d143b02c04de38165605129700cbae4e31cddc99dab9c01",
-        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/936021361",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.46.2/BRUMCLASSICS-MOVEL-0.46.2.apk"
+        "id": 941348219,
+        "name": "BRUMCLASSICS-MOVEL-0.46.3.apk",
+        "size": 79721126,
+        "sha256": "2f460fa18bd91f04a3c9113b2dd192c2c57ce69552e58a7bc985380c2e153a34",
+        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/941348219",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/android-v0.46.3/BRUMCLASSICS-MOVEL-0.46.3.apk"
       }
     },
     "ios": {
@@ -192,24 +192,24 @@
       "channel": "official",
       "platform": "ios",
       "bundleIdentifier": "com.brumclassics.mobile.ios",
-      "tag": "ios-v0.49.1",
-      "version": "0.49.1",
-      "buildVersion": "85",
-      "releaseId": 495563264,
-      "publishedAt": "2026-12-24T03:17:22Z",
-      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.49.1",
-      "targetCommitish": "efb14c44d76920b5d9e150cdc0826c82fd749817",
+      "tag": "ios-v0.49.2",
+      "version": "0.49.2",
+      "buildVersion": "86",
+      "releaseId": 497501764,
+      "publishedAt": "2026-12-25T16:24:17Z",
+      "releaseUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.49.2",
+      "targetCommitish": "b58e2ec7ce5e95a45d804af8e2adaf97bc9e906d",
       "checksumAsset": {
-        "id": 932045777,
-        "name": "BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa.sha256",
+        "id": 941557795,
+        "name": "BRUMCLASSICS-MOVEL-IOS-0.49.2.ipa.sha256",
         "size": 100,
-        "sha256": "2d14f547c18ac0b0322d75ac37486b62cd156926acfc0dd0735a784ac42b4d4b",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.1/BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa.sha256",
+        "sha256": "12e78fd7181849e7681f4c3efc3521237baffa989ad750fc6594a5dcaa0cbeed",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.2/BRUMCLASSICS-MOVEL-IOS-0.49.2.ipa.sha256",
         "verified": true
       },
       "validation": {
         "ok": true,
-        "build": "85",
+        "build": "86",
         "bundleId": "com.brumclassics.mobile.ios",
         "architecture": "arm64",
         "signing": "unsigned; requires AltStore or Sideloadly",
@@ -217,12 +217,12 @@
         "entries": 2803
       },
       "artifact": {
-        "id": 932045767,
-        "name": "BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa",
-        "size": 69951551,
-        "sha256": "6eb1c2198a2fac0d8430e7178ee9d239b9506e2bac51623aa64d5c2a92200cb2",
-        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/932045767",
-        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.1/BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa"
+        "id": 941557800,
+        "name": "BRUMCLASSICS-MOVEL-IOS-0.49.2.ipa",
+        "size": 70094971,
+        "sha256": "2cb4074c934bcb95fe7e212609fb02eb4ae7d613b7eeb727c566db5b4848742f",
+        "apiUrl": "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases/assets/941557800",
+        "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.2/BRUMCLASSICS-MOVEL-IOS-0.49.2.ipa"
       }
     },
     "sidestore": {
@@ -230,14 +230,14 @@
       "name": "BRUMCLASSICS Oficial (iOS)",
       "sourceUrl": "https://raw.githubusercontent.com/GBrum0o0/BRUMCLASSICS/sidestore-source/sidestore-source.json",
       "bundleIdentifier": "com.brumclassics.mobile.ios",
-      "currentVersion": "0.49.1",
-      "buildVersion": "85",
-      "versionDate": "2026-12-24T03:17:22Z",
-      "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.1/BRUMCLASSICS-MOVEL-IOS-0.49.1.ipa",
-      "size": 69951551,
-      "sha256": "6eb1c2198a2fac0d8430e7178ee9d239b9506e2bac51623aa64d5c2a92200cb2",
+      "currentVersion": "0.49.2",
+      "buildVersion": "86",
+      "versionDate": "2026-12-25T16:24:17Z",
+      "downloadUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.2/BRUMCLASSICS-MOVEL-IOS-0.49.2.ipa",
+      "size": 70094971,
+      "sha256": "2cb4074c934bcb95fe7e212609fb02eb4ae7d613b7eeb727c566db5b4848742f",
       "minOSVersion": "16.0",
-      "historyCount": 23
+      "historyCount": 24
     }
   }
 }
