@@ -1,6 +1,7 @@
 package com.brumclassics.mobile.ui;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -9,11 +10,14 @@ import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ImageFormat;
+import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -35,12 +39,15 @@ import android.provider.Settings;
 import android.util.Size;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -177,6 +184,7 @@ public final class QrScannerActivity extends Activity {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+        UiMotion.configureActivityTransitions(this);
         hideSystemUI();
 
         buildContentView();
@@ -187,7 +195,25 @@ public final class QrScannerActivity extends Activity {
         rootLayout.setBackgroundColor(BG_COLOR);
 
         previewView = new TextureView(this);
-        previewView.setOnClickListener(v -> triggerTapFocus());
+        final float[] tapDown = new float[2];
+        previewView.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                tapDown[0] = event.getX();
+                tapDown[1] = event.getY();
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP) {
+                float dx = event.getX() - tapDown[0];
+                float dy = event.getY() - tapDown[1];
+                if (dx * dx + dy * dy <= dp(24) * dp(24)) {
+                    triggerTapFocus(event.getX(), event.getY());
+                    v.performClick();
+                }
+                return true;
+            }
+            return false;
+        });
         rootLayout.addView(previewView, new FrameLayout.LayoutParams(-1, -1));
 
         viewfinderOverlay = new ViewfinderOverlayView(this);
@@ -222,6 +248,8 @@ public final class QrScannerActivity extends Activity {
         torchButton.setTypeface(Typeface.DEFAULT_BOLD);
         torchButton.setPadding(dp(14), dp(9), dp(14), dp(9));
         torchButton.setVisibility(View.GONE);
+        torchButton.setFocusable(true);
+        UiMotion.attachPressScale(torchButton, () -> UiMotion.areAnimationsEnabled(this));
         torchButton.setOnClickListener(v -> toggleTorch());
         updateTorchButtonStyle();
         LinearLayout.LayoutParams torchLp = new LinearLayout.LayoutParams(-2, -2);
@@ -242,7 +270,9 @@ public final class QrScannerActivity extends Activity {
         manualButton.setTextColor(ACCENT_COLOR);
         manualButton.setTextSize(14);
         manualButton.setTypeface(Typeface.DEFAULT_BOLD);
+        manualButton.setStateListAnimator(null);
         manualButton.setBackground(pillDrawable(Color.argb(230, 23, 26, 31), Color.argb(140, 157, 255, 59), dp(12), dp(1)));
+        UiMotion.attachPressScale(manualButton, () -> UiMotion.areAnimationsEnabled(this));
         manualButton.setPadding(dp(20), dp(10), dp(20), dp(10));
         manualButton.setOnClickListener(v -> requestManualEntry());
         LinearLayout.LayoutParams manualLp = new LinearLayout.LayoutParams(-2, dp(46));
@@ -255,7 +285,9 @@ public final class QrScannerActivity extends Activity {
         cancelButton.setTextColor(TEXT_COLOR);
         cancelButton.setTextSize(14);
         cancelButton.setTypeface(Typeface.DEFAULT_BOLD);
+        cancelButton.setStateListAnimator(null);
         cancelButton.setBackground(pillDrawable(Color.argb(230, 23, 26, 31), Color.argb(120, 255, 255, 255), dp(12), dp(1)));
+        UiMotion.attachPressScale(cancelButton, () -> UiMotion.areAnimationsEnabled(this));
         cancelButton.setPadding(dp(24), dp(10), dp(24), dp(10));
         cancelButton.setOnClickListener(v -> cancelScan());
         bottomBar.addView(cancelButton, new LinearLayout.LayoutParams(-2, dp(46)));
@@ -267,7 +299,7 @@ public final class QrScannerActivity extends Activity {
         permissionCard.setOrientation(LinearLayout.VERTICAL);
         permissionCard.setGravity(Gravity.CENTER_HORIZONTAL);
         permissionCard.setPadding(dp(22), dp(20), dp(22), dp(20));
-        permissionCard.setBackground(pillDrawable(SURFACE_COLOR, Color.rgb(46, 54, 66), dp(16), dp(1)));
+        permissionCard.setBackground(staticPillDrawable(SURFACE_COLOR, Color.rgb(46, 54, 66), dp(16), dp(1)));
         permissionCard.setVisibility(View.GONE);
 
         TextView permTitle = new TextView(this);
@@ -295,7 +327,9 @@ public final class QrScannerActivity extends Activity {
         permCancel.setAllCaps(false);
         permCancel.setTextColor(TEXT_COLOR);
         permCancel.setTypeface(Typeface.DEFAULT_BOLD);
+        permCancel.setStateListAnimator(null);
         permCancel.setBackground(pillDrawable(Color.rgb(29, 34, 42), Color.rgb(66, 74, 88), dp(10), dp(1)));
+        UiMotion.attachPressScale(permCancel, () -> UiMotion.areAnimationsEnabled(this));
         permCancel.setPadding(dp(16), dp(8), dp(16), dp(8));
         permCancel.setOnClickListener(v -> cancelScan());
 
@@ -304,7 +338,9 @@ public final class QrScannerActivity extends Activity {
         permissionRetryButton.setAllCaps(false);
         permissionRetryButton.setTextColor(Color.BLACK);
         permissionRetryButton.setTypeface(Typeface.DEFAULT_BOLD);
+        permissionRetryButton.setStateListAnimator(null);
         permissionRetryButton.setBackground(pillDrawable(ACCENT_COLOR, ACCENT_COLOR, dp(10), 0));
+        UiMotion.attachPressScale(permissionRetryButton, () -> UiMotion.areAnimationsEnabled(this));
         permissionRetryButton.setPadding(dp(16), dp(8), dp(16), dp(8));
         permissionRetryButton.setOnClickListener(v -> retryPermissionOrOpenSettings());
 
@@ -362,6 +398,7 @@ public final class QrScannerActivity extends Activity {
 
         permissionCard.setVisibility(View.GONE);
         viewfinderOverlay.setVisibility(View.VISIBLE);
+        viewfinderOverlay.resumeScanBeam();
         if (previewView.isAvailable()) {
             configureTransform(previewView.getWidth(), previewView.getHeight());
             openCameraIfReady();
@@ -372,6 +409,7 @@ public final class QrScannerActivity extends Activity {
 
     @Override protected void onPause() {
         synchronized (cameraLock) { paused = true; }
+        if (viewfinderOverlay != null) viewfinderOverlay.pauseAnimations();
         closeCamera();
         stopBackgroundThread();
         super.onPause();
@@ -399,6 +437,7 @@ public final class QrScannerActivity extends Activity {
         if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             permissionCard.setVisibility(View.GONE);
             viewfinderOverlay.setVisibility(View.VISIBLE);
+            viewfinderOverlay.resumeScanBeam();
             if (previewView.isAvailable()) {
                 configureTransform(previewView.getWidth(), previewView.getHeight());
                 openCameraIfReady();
@@ -719,6 +758,12 @@ public final class QrScannerActivity extends Activity {
     }
 
     private void triggerTapFocus() {
+        float cx = previewView != null ? previewView.getWidth() * 0.5f : 0f;
+        float cy = previewView != null ? previewView.getHeight() * 0.5f : 0f;
+        triggerTapFocus(cx, cy);
+    }
+
+    private void triggerTapFocus(float tapX, float tapY) {
         synchronized (cameraLock) {
             if (captureSession == null || previewRequestBuilder == null || cameraHandler == null || paused) return;
             try {
@@ -727,6 +772,9 @@ public final class QrScannerActivity extends Activity {
                 previewRequestBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE);
                 updateRepeatingRequestLocked();
             } catch (CameraAccessException | IllegalStateException ignored) {}
+        }
+        if (viewfinderOverlay != null && tapX > 0f && tapY > 0f) {
+            viewfinderOverlay.showTapFocusRing(tapX, tapY);
         }
         if (previewView != null) {
             previewView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -864,13 +912,25 @@ public final class QrScannerActivity extends Activity {
             Intent data = new Intent();
             data.putExtra(EXTRA_RESULT, text);
             setResult(RESULT_OK, data);
-            finish();
+            boolean anim = UiMotion.areAnimationsEnabled(this);
+            if (viewfinderOverlay != null && anim) {
+                viewfinderOverlay.playConfirmationPulse(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        finish();
+                        UiMotion.applyFinishTransition(this);
+                    }
+                });
+            } else {
+                finish();
+                UiMotion.applyFinishTransition(this);
+            }
         });
     }
 
     private void cancelScan() {
         setResult(RESULT_CANCELED);
         finish();
+        UiMotion.applyFinishTransition(this);
     }
 
     private void requestManualEntry() {
@@ -878,6 +938,7 @@ public final class QrScannerActivity extends Activity {
         data.putExtra(EXTRA_MANUAL_REQUESTED, true);
         setResult(RESULT_MANUAL_ENTRY, data);
         finish();
+        UiMotion.applyFinishTransition(this);
     }
 
     private void showCameraError(String message) {
@@ -987,7 +1048,15 @@ public final class QrScannerActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private static GradientDrawable pillDrawable(int fill, int stroke, int radiusPx, int strokePx) {
+    private Drawable pillDrawable(int fill, int stroke, int radiusPx, int strokePx) {
+        float density = Math.max(1f, getResources().getDisplayMetrics().density);
+        int radiusDp = Math.max(1, Math.round(radiusPx / density));
+        int strokeDp = strokePx > 0 ? Math.max(1, Math.round(strokePx / density)) : 0;
+        int ripple = fill == ACCENT_COLOR ? Color.argb(65, 9, 10, 12) : Color.argb(48, 157, 255, 59);
+        return UiMotion.interactiveBackground(this, fill, radiusDp, stroke, strokeDp, ripple);
+    }
+
+    private static GradientDrawable staticPillDrawable(int fill, int stroke, int radiusPx, int strokePx) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
         d.setCornerRadius(radiusPx);
@@ -999,6 +1068,22 @@ public final class QrScannerActivity extends Activity {
         private final Paint scrimPaint = new Paint();
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint cornerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint beamPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint beamGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint focusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint confirmFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private ValueAnimator beamAnimator;
+        private ValueAnimator focusAnimator;
+        private ValueAnimator confirmAnimator;
+        private float beamFraction = 0.5f;
+        private float focusX;
+        private float focusY;
+        private float focusProgress = -1f;
+        private float confirmProgress = 0f;
+        private float lastBeamTop = -1f;
+        private float lastBeamBottom = -1f;
+        private LinearGradient beamGlowShader;
 
         ViewfinderOverlayView(Context context) {
             super(context);
@@ -1011,6 +1096,118 @@ public final class QrScannerActivity extends Activity {
             cornerPaint.setColor(ACCENT_COLOR);
             cornerPaint.setStyle(Paint.Style.STROKE);
             cornerPaint.setStrokeCap(Paint.Cap.ROUND);
+
+            beamPaint.setColor(ACCENT_COLOR);
+            beamPaint.setStyle(Paint.Style.STROKE);
+            beamPaint.setStrokeCap(Paint.Cap.ROUND);
+
+            beamGlowPaint.setStyle(Paint.Style.FILL);
+
+            focusPaint.setStyle(Paint.Style.STROKE);
+            confirmFillPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void resumeScanBeam() {
+            if (getVisibility() != View.VISIBLE) return;
+            if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return;
+            if (!UiMotion.areAnimationsEnabled(getContext())) return;
+            if (beamAnimator == null) {
+                beamAnimator = ValueAnimator.ofFloat(0.06f, 0.94f);
+                beamAnimator.setDuration(1850L);
+                beamAnimator.setRepeatMode(ValueAnimator.REVERSE);
+                beamAnimator.setRepeatCount(ValueAnimator.INFINITE);
+                beamAnimator.setInterpolator(new LinearInterpolator());
+                beamAnimator.addUpdateListener(anim -> {
+                    beamFraction = (float) anim.getAnimatedValue();
+                    invalidate();
+                });
+                beamAnimator.start();
+            } else if (beamAnimator.isPaused()) {
+                beamAnimator.resume();
+            } else if (!beamAnimator.isRunning()) {
+                beamAnimator.start();
+            }
+        }
+
+        void pauseAnimations() {
+            if (beamAnimator != null && beamAnimator.isRunning()) {
+                beamAnimator.pause();
+            }
+            if (focusAnimator != null) {
+                focusAnimator.cancel();
+                focusAnimator = null;
+                focusProgress = -1f;
+            }
+            if (confirmAnimator != null) {
+                confirmAnimator.cancel();
+                confirmAnimator = null;
+            }
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (beamAnimator != null) {
+                beamAnimator.cancel();
+                beamAnimator = null;
+            }
+            if (focusAnimator != null) {
+                focusAnimator.cancel();
+                focusAnimator = null;
+            }
+            if (confirmAnimator != null) {
+                confirmAnimator.cancel();
+                confirmAnimator = null;
+            }
+            super.onDetachedFromWindow();
+        }
+
+        void showTapFocusRing(float x, float y) {
+            focusX = x;
+            focusY = y;
+            if (focusAnimator != null) {
+                focusAnimator.cancel();
+                focusAnimator = null;
+            }
+            if (!UiMotion.areAnimationsEnabled(getContext())) {
+                focusProgress = -1f;
+                return;
+            }
+            focusProgress = 0f;
+            focusAnimator = ValueAnimator.ofFloat(0f, 1f);
+            focusAnimator.setDuration(420L);
+            focusAnimator.setInterpolator(new DecelerateInterpolator(1.6f));
+            focusAnimator.addUpdateListener(anim -> {
+                focusProgress = (float) anim.getAnimatedValue();
+                if (focusProgress >= 0.99f) {
+                    focusProgress = -1f;
+                }
+                invalidate();
+            });
+            focusAnimator.start();
+        }
+
+        void playConfirmationPulse(Runnable onEnd) {
+            if (beamAnimator != null) {
+                beamAnimator.cancel();
+                beamAnimator = null;
+            }
+            if (confirmAnimator != null) {
+                confirmAnimator.cancel();
+                confirmAnimator = null;
+            }
+            confirmProgress = 0f;
+            confirmAnimator = ValueAnimator.ofFloat(0f, 1f);
+            confirmAnimator.setDuration(180L);
+            confirmAnimator.setInterpolator(new DecelerateInterpolator());
+            confirmAnimator.addUpdateListener(anim -> {
+                confirmProgress = (float) anim.getAnimatedValue();
+                invalidate();
+            });
+            confirmAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    if (onEnd != null) onEnd.run();
+                }
+            });
+            confirmAnimator.start();
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -1032,11 +1229,37 @@ public final class QrScannerActivity extends Activity {
             canvas.drawRect(0f, top, left, bottom, scrimPaint);
             canvas.drawRect(right, top, w, bottom, scrimPaint);
 
-            borderPaint.setStrokeWidth(1.5f * d);
+            if (confirmProgress > 0f) {
+                float pulseAlpha = (1f - Math.abs(confirmProgress * 2f - 1f)) * 90f;
+                confirmFillPaint.setColor(Color.argb(Math.max(18, Math.round(pulseAlpha)), 157, 255, 59));
+                canvas.drawRect(left, top, right, bottom, confirmFillPaint);
+            }
+
+            borderPaint.setStrokeWidth((1.5f + confirmProgress * 1.5f) * d);
+            borderPaint.setColor(confirmProgress > 0f ? ACCENT_COLOR : Color.argb(90, 255, 255, 255));
             canvas.drawRect(left, top, right, bottom, borderPaint);
 
+            if (confirmProgress == 0f && UiMotion.areAnimationsEnabled(getContext())) {
+                float beamY = top + beamFraction * size;
+                float glowHalf = 14f * d;
+                float glowTop = Math.max(top, beamY - glowHalf);
+                float glowBottom = Math.min(bottom, beamY + glowHalf);
+                if (beamGlowShader == null || Math.abs(lastBeamTop - glowTop) > 0.5f || Math.abs(lastBeamBottom - glowBottom) > 0.5f) {
+                    lastBeamTop = glowTop;
+                    lastBeamBottom = glowBottom;
+                    beamGlowShader = new LinearGradient(
+                            left, glowTop, left, glowBottom,
+                            new int[]{Color.TRANSPARENT, Color.argb(72, 157, 255, 59), Color.TRANSPARENT},
+                            null, Shader.TileMode.CLAMP);
+                    beamGlowPaint.setShader(beamGlowShader);
+                }
+                canvas.drawRect(left + 6f * d, glowTop, right - 6f * d, glowBottom, beamGlowPaint);
+                beamPaint.setStrokeWidth(2f * d);
+                canvas.drawLine(left + 8f * d, beamY, right - 8f * d, beamY, beamPaint);
+            }
+
             float cornerLen = Math.min(28f * d, size * 0.18f);
-            cornerPaint.setStrokeWidth(4f * d);
+            cornerPaint.setStrokeWidth((4f + confirmProgress * 2.5f) * d);
 
             // Top-left
             canvas.drawLine(left, top + cornerLen, left, top, cornerPaint);
@@ -1050,6 +1273,17 @@ public final class QrScannerActivity extends Activity {
             // Bottom-right
             canvas.drawLine(right - cornerLen, bottom, right, bottom, cornerPaint);
             canvas.drawLine(right, bottom - cornerLen, right, bottom, cornerPaint);
+
+            if (focusProgress >= 0f && focusProgress < 1f) {
+                float radius = (34f - 14f * focusProgress) * d;
+                int alpha = Math.round(230 * (1f - focusProgress));
+                focusPaint.setStrokeWidth(2f * d);
+                focusPaint.setColor(Color.argb(alpha, 157, 255, 59));
+                canvas.drawCircle(focusX, focusY, radius, focusPaint);
+                focusPaint.setStrokeWidth(1.2f * d);
+                focusPaint.setColor(Color.argb(Math.round(alpha * 0.6f), 255, 255, 255));
+                canvas.drawCircle(focusX, focusY, radius * 0.45f, focusPaint);
+            }
         }
     }
 }

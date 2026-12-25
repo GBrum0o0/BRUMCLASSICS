@@ -1,17 +1,22 @@
 package com.brumclassics.mobile.ui;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -159,7 +164,7 @@ public final class CompanionTrackpadDialog {
             clearEphemeralAndRelease();
             dialog = null;
         });
-        dialog.show();
+        UiMotion.showStyled(dialog, host);
     }
 
     public void pause() {
@@ -184,18 +189,19 @@ public final class CompanionTrackpadDialog {
     }
 
     private View buildTouchpadSurface() {
-        LinearLayout box = new LinearLayout(host);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        box.setBackground(box(Color.rgb(22, 25, 31), 12, bridge.isRemoteInputEnabled() ? Color.argb(120, 157, 255, 59) : LINE));
+        FrameLayout surface = new FrameLayout(host);
+        surface.setBackground(box(Color.rgb(22, 25, 31), 12, bridge.isRemoteInputEnabled() ? Color.argb(120, 157, 255, 59) : LINE));
         TextView hint = new TextView(host);
         hint.setText("DESLIZE PARA MOVER\n1 DEDO: CLIQUE ESQ. · 2 DEDOS: CLIQUE DIR.");
         hint.setTextColor(MUTED);
         hint.setTextSize(10);
         hint.setGravity(Gravity.CENTER);
-        box.addView(hint);
+        surface.addView(hint, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
-        box.setOnTouchListener((v, event) -> {
+        TouchHaloOverlay haloOverlay = new TouchHaloOverlay(host);
+        surface.addView(haloOverlay, new FrameLayout.LayoutParams(-1, -1));
+
+        surface.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 v.getParent().requestDisallowInterceptTouchEvent(true);
@@ -207,6 +213,7 @@ public final class CompanionTrackpadDialog {
                 lastY = startY;
                 pendingDx = 0f;
                 pendingDy = 0f;
+                haloOverlay.showAt(startX, startY);
                 return true;
             }
             if (action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -220,6 +227,7 @@ public final class CompanionTrackpadDialog {
                 pendingDy += (y - lastY) * 1.65f;
                 lastX = x;
                 lastY = y;
+                haloOverlay.moveTo(x, y);
                 long now = SystemClock.uptimeMillis();
                 if (now - lastMoveSentMs >= 20L) {
                     flushMove(now);
@@ -230,6 +238,7 @@ public final class CompanionTrackpadDialog {
                 v.getParent().requestDisallowInterceptTouchEvent(false);
                 if (!trackingTouch) return true;
                 trackingTouch = false;
+                haloOverlay.release();
                 float dist = (float) Math.hypot(event.getX() - startX, event.getY() - startY);
                 if (action == MotionEvent.ACTION_UP && dist < dp(8)) {
                     pendingDx = 0f;
@@ -242,7 +251,91 @@ public final class CompanionTrackpadDialog {
             }
             return false;
         });
-        return box;
+        return surface;
+    }
+
+    private final class TouchHaloOverlay extends View {
+        private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float touchX;
+        private float touchY;
+        private float alphaFactor;
+        private boolean active;
+        private ValueAnimator fadeAnimator;
+
+        TouchHaloOverlay(Activity context) {
+            super(context);
+            haloPaint.setStyle(Paint.Style.FILL);
+            dotPaint.setStyle(Paint.Style.FILL);
+            ringPaint.setStyle(Paint.Style.STROKE);
+            ringPaint.setStrokeWidth(dp(1));
+        }
+
+        void showAt(float x, float y) {
+            cancelFade();
+            touchX = x;
+            touchY = y;
+            active = true;
+            alphaFactor = 1f;
+            invalidate();
+        }
+
+        void moveTo(float x, float y) {
+            touchX = x;
+            touchY = y;
+            if (active) invalidate();
+        }
+
+        void release() {
+            if (!active) return;
+            cancelFade();
+            if (UiMotion.areAnimationsEnabled(host)) {
+                fadeAnimator = ValueAnimator.ofFloat(1f, 0f);
+                fadeAnimator.setDuration(180L);
+                fadeAnimator.setInterpolator(new DecelerateInterpolator());
+                fadeAnimator.addUpdateListener(anim -> {
+                    alphaFactor = (float) anim.getAnimatedValue();
+                    if (alphaFactor <= 0.01f) {
+                        active = false;
+                        alphaFactor = 0f;
+                    }
+                    invalidate();
+                });
+                fadeAnimator.start();
+            } else {
+                active = false;
+                alphaFactor = 0f;
+                invalidate();
+            }
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            cancelFade();
+            super.onDetachedFromWindow();
+        }
+
+        private void cancelFade() {
+            if (fadeAnimator != null) {
+                fadeAnimator.cancel();
+                fadeAnimator = null;
+            }
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (!active || alphaFactor <= 0f) return;
+            int haloAlpha = Math.round(48 * alphaFactor);
+            int ringAlpha = Math.round(160 * alphaFactor);
+            int dotAlpha = Math.round(230 * alphaFactor);
+            haloPaint.setColor(Color.argb(haloAlpha, 157, 255, 59));
+            ringPaint.setColor(Color.argb(ringAlpha, 157, 255, 59));
+            dotPaint.setColor(Color.argb(dotAlpha, 157, 255, 59));
+            float outerRadius = dp(24) * (0.85f + 0.15f * alphaFactor);
+            canvas.drawCircle(touchX, touchY, outerRadius, haloPaint);
+            canvas.drawCircle(touchX, touchY, outerRadius, ringPaint);
+            canvas.drawCircle(touchX, touchY, dp(5), dotPaint);
+        }
     }
 
     private void flushMove(long nowMs) {
@@ -345,7 +438,10 @@ public final class CompanionTrackpadDialog {
         b.setTextSize(10);
         b.setAllCaps(true);
         b.setTextColor(primary ? Color.rgb(10, 12, 14) : TEXT);
-        b.setBackground(box(primary ? ACCENT : SURFACE, 10, primary ? ACCENT : LINE));
+        b.setStateListAnimator(null);
+        int ripple = primary ? Color.argb(65, 9, 10, 12) : Color.argb(48, 157, 255, 59);
+        b.setBackground(UiMotion.interactiveBackground(host, primary ? ACCENT : SURFACE, 10, primary ? ACCENT : LINE, 1, ripple));
+        UiMotion.attachPressScale(b, () -> UiMotion.areAnimationsEnabled(host));
         b.setPadding(dp(8), dp(6), dp(8), dp(6));
         return b;
     }

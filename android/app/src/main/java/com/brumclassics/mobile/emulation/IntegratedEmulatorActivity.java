@@ -1,10 +1,12 @@
 package com.brumclassics.mobile.emulation;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.Configuration;
 import com.brumclassics.mobile.ui.ConfigurationLayout;
+import com.brumclassics.mobile.ui.UiMotion;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
@@ -12,13 +14,16 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.util.StateSet;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
@@ -28,6 +33,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -122,6 +128,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+        UiMotion.configureActivityTransitions(this);
         hideSystemUI();
         launch = readLaunch(getIntent());
         activeRaGameId = launch.retroAchievementsGameId;
@@ -344,11 +351,19 @@ public final class IntegratedEmulatorActivity extends Activity {
         brumMenuButton.setScaleType(ImageView.ScaleType.FIT_CENTER);
         brumMenuButton.setPadding(dp(7), dp(7), dp(7), dp(7));
         brumMenuButton.setAlpha(0.50f);
-        GradientDrawable logoBg = new GradientDrawable();
-        logoBg.setShape(GradientDrawable.OVAL);
-        logoBg.setColor(Color.argb(170, 14, 16, 20));
-        logoBg.setStroke(dp(1), Color.argb(72, 255, 255, 255));
-        brumMenuButton.setBackground(logoBg);
+        StateListDrawable menuBg = new StateListDrawable();
+        GradientDrawable menuPressed = new GradientDrawable();
+        menuPressed.setShape(GradientDrawable.OVAL);
+        menuPressed.setColor(Color.argb(215, 28, 36, 24));
+        menuPressed.setStroke(dp(2), ACCENT);
+        menuBg.addState(new int[]{android.R.attr.state_pressed}, menuPressed);
+        menuBg.addState(new int[]{android.R.attr.state_focused}, menuPressed);
+        GradientDrawable menuDefault = new GradientDrawable();
+        menuDefault.setShape(GradientDrawable.OVAL);
+        menuDefault.setColor(Color.argb(170, 14, 16, 20));
+        menuDefault.setStroke(dp(1), Color.argb(72, 255, 255, 255));
+        menuBg.addState(StateSet.WILD_CARD, menuDefault);
+        brumMenuButton.setBackground(menuBg);
         brumMenuButton.setContentDescription("Menu rápido BRUMCLASSICS+");
         brumMenuButton.setOnClickListener(v -> showBrumQuickMenu());
         FrameLayout.LayoutParams menuParams = frame(46, 46, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
@@ -696,7 +711,7 @@ public final class IntegratedEmulatorActivity extends Activity {
                 emulatorView.resumeEmulation();
             }
         });
-        dialog.show();
+        UiMotion.showStyled(dialog, this);
     }
 
     private void showControlsAdjustmentDialog() {
@@ -731,7 +746,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             hideSystemUI();
             if (!closing && emulatorView != null) emulatorView.resumeEmulation();
         });
-        dialog.show();
+        UiMotion.showStyled(dialog, this);
     }
 
     private void showVideoFilterDialog() {
@@ -767,7 +782,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             hideSystemUI();
             if (!closing && emulatorView != null) emulatorView.resumeEmulation();
         });
-        dialog.show();
+        UiMotion.showStyled(dialog, this);
     }
 
     private void showScreenLayoutDialog() {
@@ -824,7 +839,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             hideSystemUI();
             if (!closing && emulatorView != null) emulatorView.resumeEmulation();
         });
-        dialog.show();
+        UiMotion.showStyled(dialog, this);
     }
 
     private void showSessionDiagnosticsDialog() {
@@ -848,7 +863,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             hideSystemUI();
             if (!closing && emulatorView != null) emulatorView.resumeEmulation();
         });
-        dialog.show();
+        UiMotion.showStyled(dialog, this);
     }
 
     private void showStateMenu() {
@@ -871,7 +886,7 @@ public final class IntegratedEmulatorActivity extends Activity {
             hideSystemUI();
             if (!closing && emulatorView != null) emulatorView.resumeEmulation();
         });
-        dialog.show();
+        UiMotion.showStyled(dialog, this);
     }
 
     private void saveQuickState(int slot) {
@@ -924,12 +939,36 @@ public final class IntegratedEmulatorActivity extends Activity {
 
     private Button control(String value) {
         Button button = new Button(this); button.setText(value); button.setTextColor(Color.WHITE); button.setTextSize(10); button.setTypeface(Typeface.DEFAULT_BOLD);
-        button.setAllCaps(false); button.setPadding(dp(8), 0, dp(8), 0); button.setBackground(controlBackground(false)); return button;
+        button.setAllCaps(false); button.setStateListAnimator(null); button.setPadding(dp(8), 0, dp(8), 0); button.setBackground(controlBackground(false)); return button;
     }
 
-    private GradientDrawable controlBackground(boolean active) {
-        GradientDrawable drawable = new GradientDrawable(); drawable.setCornerRadius(dp(22));
-        drawable.setColor(active ? ACCENT : Color.argb(188, 19, 21, 25)); drawable.setStroke(dp(1), active ? ACCENT : Color.argb(80, 255, 255, 255)); return drawable;
+    private Drawable controlBackground(boolean active) {
+        if (active) {
+            GradientDrawable drawable = new GradientDrawable();
+            drawable.setCornerRadius(dp(22));
+            drawable.setColor(ACCENT);
+            drawable.setStroke(dp(1), ACCENT);
+            return drawable;
+        }
+        StateListDrawable states = new StateListDrawable();
+        GradientDrawable pressed = new GradientDrawable();
+        pressed.setCornerRadius(dp(22));
+        pressed.setColor(Color.argb(115, 157, 255, 59));
+        pressed.setStroke(dp(2), ACCENT);
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{android.R.attr.state_focused}, pressed);
+
+        GradientDrawable normal = new GradientDrawable();
+        normal.setCornerRadius(dp(22));
+        normal.setColor(Color.argb(188, 19, 21, 25));
+        normal.setStroke(dp(1), Color.argb(80, 255, 255, 255));
+        states.addState(StateSet.WILD_CARD, normal);
+        return states;
+    }
+
+    @Override public void finish() {
+        super.finish();
+        UiMotion.applyFinishTransition(this);
     }
 
     private void closeEmulator() {
@@ -961,12 +1000,12 @@ public final class IntegratedEmulatorActivity extends Activity {
                 detail = detail + "\n\nDiagnóstico: " + snippet;
             }
         }
-        new AlertDialog.Builder(this)
+        UiMotion.showStyled(new AlertDialog.Builder(this)
             .setTitle("O JOGO FOI INTERROMPIDO")
             .setMessage(detail + "\n\nO BRUM Core manteve esta tela aberta para mostrar a causa, em vez de fechar silenciosamente.")
             .setCancelable(false)
             .setPositiveButton("Voltar", (dialog, which) -> closeEmulator())
-            .show();
+            .create(), this);
     }
 
     private IntegratedEmulatorLaunch readLaunch(Intent intent) {
@@ -1077,6 +1116,8 @@ public final class IntegratedEmulatorActivity extends Activity {
         private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int stickIndex;
         private float nx, ny;
+        private float drawNx, drawNy;
+        private ValueAnimator returnAnimator;
 
         VirtualAnalogView(Context context, int stickIndex) {
             super(context);
@@ -1095,12 +1136,29 @@ public final class IntegratedEmulatorActivity extends Activity {
             float knobR = dp(22);
             float travel = Math.max(1f, r - knobR - dp(4));
             fill.setColor(Color.argb(235, 157, 255, 59));
-            canvas.drawCircle(cx + nx * travel, cy + ny * travel, knobR, fill);
+            canvas.drawCircle(cx + drawNx * travel, cy + drawNy * travel, knobR, fill);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            cancelReturnAnimation();
+            super.onDetachedFromWindow();
+        }
+
+        private void cancelReturnAnimation() {
+            if (returnAnimator != null) {
+                returnAnimator.cancel();
+                returnAnimator = null;
+            }
         }
 
         void cancelGesture() {
+            cancelReturnAnimation();
             MotionEvent cancel = MotionEvent.obtain(0, 0, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
             try { onTouchEvent(cancel); } finally { cancel.recycle(); }
+            cancelReturnAnimation();
+            drawNx = 0f;
+            drawNy = 0f;
+            invalidate();
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
@@ -1108,9 +1166,28 @@ public final class IntegratedEmulatorActivity extends Activity {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 nx = 0f; ny = 0f;
                 if (emulatorView != null) { emulatorView.setAnalog(stickIndex, 0, 0f); emulatorView.setAnalog(stickIndex, 1, 0f); }
-                invalidate();
+                cancelReturnAnimation();
+                if ((drawNx != 0f || drawNy != 0f) && UiMotion.areAnimationsEnabled(getContext())) {
+                    final float startX = drawNx;
+                    final float startY = drawNy;
+                    returnAnimator = ValueAnimator.ofFloat(1f, 0f);
+                    returnAnimator.setDuration(80L);
+                    returnAnimator.setInterpolator(new DecelerateInterpolator());
+                    returnAnimator.addUpdateListener(anim -> {
+                        float f = (float) anim.getAnimatedValue();
+                        drawNx = startX * f;
+                        drawNy = startY * f;
+                        invalidate();
+                    });
+                    returnAnimator.start();
+                } else {
+                    drawNx = 0f;
+                    drawNy = 0f;
+                    invalidate();
+                }
                 return true;
             }
+            cancelReturnAnimation();
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
             float travel = Math.max(1f, Math.min(cx, cy) - dp(26));
             float dx = (event.getX() - cx) / travel;
@@ -1118,6 +1195,8 @@ public final class IntegratedEmulatorActivity extends Activity {
             float mag = (float) Math.hypot(dx, dy);
             nx = mag > 1f ? dx / mag : dx;
             ny = mag > 1f ? dy / mag : dy;
+            drawNx = nx;
+            drawNy = ny;
             if (emulatorView != null) {
                 emulatorView.setAnalog(stickIndex, 0, nx);
                 emulatorView.setAnalog(stickIndex, 1, ny);

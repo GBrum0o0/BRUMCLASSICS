@@ -130,4 +130,29 @@ public class ConfigurationLifecycleProbe {
             self.assertNotIn(forbidden, main_source)
         self.assertFalse((BASE / "sync/LauncherSyncGateway.java").exists())
 
+    def test_motion_polish_and_lifecycle_guards(self):
+        for java_file in BASE.rglob("*.java"):
+            src = java_file.read_text(encoding="utf-8")
+            self.assertNotIn("import androidx.", src, f"AndroidX import forbidden in {java_file}")
+
+        core_view = (BASE / "emulation/BrumCoreView.java").read_text(encoding="utf-8")
+        self.assertIn("BitmapShader", core_view)
+        self.assertIn("Shader.TileMode.REPEAT", core_view)
+        draw_scan_idx = core_view.index("private void drawScanlineOrGrid")
+        self.assertNotIn("drawLine(", core_view[draw_scan_idx:draw_scan_idx + 400])
+
+        tucho = (BASE / "assistant/TuchoAssistant.java").read_text(encoding="utf-8")
+        on_draw_idx = tucho.index("protected void onDraw(Canvas canvas)")
+        self.assertNotIn("decodeResource", tucho[on_draw_idx:])
+
+        main_source = (BASE / "MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("syncClassicsIfDueRunnable", main_source)
+        self.assertIn('if (!"companion".equals(currentScreen)', main_source)
+
+        remote_source = (BASE / "murb/MurbRemoteGamepadActivity.java").read_text(encoding="utf-8")
+        self.assertIn("uiHandler.removeCallbacks(reconnectRunnable)", remote_source)
+
+        qr_source = (BASE / "ui/QrScannerActivity.java").read_text(encoding="utf-8")
+        self.assertIn("pauseAnimations()", qr_source)
+
 if __name__ == "__main__": unittest.main()

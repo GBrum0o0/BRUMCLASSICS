@@ -3,23 +3,29 @@ package com.brumclassics.mobile.assistant;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
 import com.brumclassics.mobile.R;
+import com.brumclassics.mobile.ui.UiMotion;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 
 public final class TuchoAssistant {
@@ -34,6 +40,10 @@ public final class TuchoAssistant {
     private final BooleanSupplier animationsEnabled;
     private final SharedPreferences preferences;
     private final TuchoState state;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService decodeExecutor = Executors.newSingleThreadExecutor();
+    private volatile Bitmap cachedAtlas;
+    private volatile boolean decodingAtlas;
     private MascotView attached;
     private boolean foreground;
 
@@ -42,19 +52,38 @@ public final class TuchoAssistant {
         this.animationsEnabled = animationsEnabled;
         preferences = activity.getSharedPreferences("brum_tucho", Activity.MODE_PRIVATE);
         state = new TuchoState(TuchoState.Mode.fromStored(preferences.getString(PREF_MODE, "")));
+        ensureAtlasLoaded();
+    }
+
+    private void ensureAtlasLoaded() {
+        if (cachedAtlas != null || decodingAtlas) return;
+        decodingAtlas = true;
+        decodeExecutor.execute(() -> {
+            Bitmap decoded = null;
+            try {
+                decoded = BitmapFactory.decodeResource(activity.getResources(), R.drawable.brum_mascot);
+            } catch (Throwable ignored) {}
+            final Bitmap result = decoded;
+            mainHandler.post(() -> {
+                decodingAtlas = false;
+                if (result != null) {
+                    cachedAtlas = result;
+                    if (attached != null) attached.invalidate();
+                }
+            });
+        });
     }
 
     public View launcherEntry(Runnable open) {
         if (!state.mode().visible) return null;
+        ensureAtlasLoaded();
         LinearLayout entry = new LinearLayout(activity);
         entry.setGravity(Gravity.CENTER_VERTICAL);
         entry.setPadding(dp(8), 0, dp(12), 0);
         entry.setMinimumHeight(dp(48));
-        GradientDrawable surface = new GradientDrawable();
-        surface.setColor(0xff121417);
-        surface.setStroke(dp(1), 0xff363a40);
-        surface.setCornerRadius(dp(8));
-        entry.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff), surface, null));
+        entry.setBackground(UiMotion.interactiveBackground(
+                activity, 0xff121417, 8, 0xff363a40, 1, 0x33ffffff));
+        UiMotion.attachPressScale(entry, animationsEnabled);
         entry.setContentDescription("Abrir assistente Tucho");
         entry.setFocusable(true);
         entry.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -62,10 +91,6 @@ public final class TuchoAssistant {
                 super.onInitializeAccessibilityNodeInfo(host, info);
                 info.setClassName(Button.class.getName());
             }
-        });
-        entry.setOnClickListener(view -> {
-            react(TuchoState.Event.TOUCHED);
-            open.run();
         });
 
         MascotView mascot = new MascotView();
@@ -77,6 +102,31 @@ public final class TuchoAssistant {
         caption.setTextColor(0xfff5f5f5);
         caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         entry.addView(caption, new LinearLayout.LayoutParams(-2, -2));
+
+        final boolean[] openPending = {false};
+        entry.setOnClickListener(view -> {
+            react(TuchoState.Event.TOUCHED);
+            if (!animationsEnabled.getAsBoolean()) {
+                open.run();
+                return;
+            }
+            if (openPending[0]) return;
+            openPending[0] = true;
+            mascot.animate().cancel();
+            mascot.animate()
+                    .scaleX(1.18f)
+                    .scaleY(1.18f)
+                    .setDuration(75L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .withEndAction(() -> mascot.animate().scaleX(1f).scaleY(1f).setDuration(85L).start())
+                    .start();
+            view.postDelayed(() -> {
+                openPending[0] = false;
+                if (!activity.isFinishing() && !activity.isDestroyed()) {
+                    open.run();
+                }
+            }, 145L);
+        });
         return entry;
     }
 
@@ -108,7 +158,7 @@ public final class TuchoAssistant {
         if (state.mode() == TuchoState.Mode.HIDDEN) {
             config.setNeutralButton("Abrir Tucho", (dialog, which) -> open.run());
         }
-        config.show();
+        UiMotion.showStyled(config.create(), activity);
     }
 
     public void showActions(String connectionStatus, Runnable search, Runnable gaming,
@@ -120,10 +170,11 @@ public final class TuchoAssistant {
         Runnable[] actions = {search, gaming, connection, settings};
         LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(24), 0, dp(24), 0);
+        content.setPadding(dp(24), dp(8), dp(24), dp(8));
         TextView summary = new TextView(activity);
         summary.setText(header);
-        summary.setPadding(0, dp(6), 0, dp(12));
+        summary.setTextColor(UiMotion.COLOR_MUTED);
+        summary.setPadding(0, dp(4), 0, dp(12));
         content.addView(summary);
 
         ScrollView scroll = new ScrollView(activity);
@@ -137,14 +188,20 @@ public final class TuchoAssistant {
             Button button = new Button(activity);
             button.setText(labels[index]);
             button.setAllCaps(false);
+            button.setTextColor(UiMotion.COLOR_TEXT);
+            button.setBackground(UiMotion.interactiveBackground(
+                    activity, UiMotion.COLOR_SURFACE, 8, UiMotion.COLOR_LINE, 1, Color.argb(44, 157, 255, 59)));
+            UiMotion.attachPressScale(button, animationsEnabled);
             Runnable action = actions[index];
             button.setOnClickListener(view -> {
                 dialog.dismiss();
                 action.run();
             });
-            content.addView(button, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(44));
+            if (index > 0) lp.topMargin = dp(8);
+            content.addView(button, lp);
         }
-        dialog.show();
+        UiMotion.showStyled(dialog, activity);
     }
 
     private int dp(int value) { return Math.round(activity.getResources().getDisplayMetrics().density * value); }
@@ -154,7 +211,6 @@ public final class TuchoAssistant {
         private final Rect source = new Rect();
         private final Rect destination = new Rect();
         private final Runnable redraw = this::invalidate;
-        private Bitmap atlas;
         private long attachedAt;
 
         MascotView() {
@@ -166,13 +222,14 @@ public final class TuchoAssistant {
             super.onAttachedToWindow();
             attached = this;
             attachedAt = SystemClock.uptimeMillis();
+            ensureAtlasLoaded();
             refresh();
         }
 
         @Override protected void onDetachedFromWindow() {
             removeCallbacks(redraw);
+            animate().cancel();
             if (attached == this) attached = null;
-            atlas = null;
             super.onDetachedFromWindow();
         }
 
@@ -183,7 +240,6 @@ public final class TuchoAssistant {
 
         void refresh() {
             removeCallbacks(redraw);
-            if (!foreground) atlas = null;
             if (foreground && isAttachedToWindow() && getWindowVisibility() == VISIBLE) invalidate();
         }
 
@@ -191,8 +247,11 @@ public final class TuchoAssistant {
             super.onDraw(canvas);
             if (!foreground || !isShown() || getWindowVisibility() != VISIBLE) return;
 
-            if (atlas == null) atlas = BitmapFactory.decodeResource(getResources(), R.drawable.brum_mascot);
-            if (atlas == null) return;
+            Bitmap atlas = cachedAtlas;
+            if (atlas == null) {
+                ensureAtlasLoaded();
+                return;
+            }
 
             long now = SystemClock.uptimeMillis();
             TuchoState.Pose pose = state.pose(now);
@@ -202,9 +261,9 @@ public final class TuchoAssistant {
                 long elapsed = state.elapsed(now);
                 if (animationsEnabled.getAsBoolean()) {
                     frame = Math.min(FRAMES - 1, (int) (elapsed / FRAME_MILLIS));
-                    next = frame < FRAMES - 1 ? FRAME_MILLIS : TuchoState.REACTION_MILLIS - elapsed;
+                    next = frame < FRAMES - 1 ? FRAME_MILLIS : Math.max(16L, TuchoState.REACTION_MILLIS - elapsed);
                 } else {
-                    next = TuchoState.REACTION_MILLIS - elapsed;
+                    next = Math.max(16L, TuchoState.REACTION_MILLIS - elapsed);
                 }
             } else if (state.mode() == TuchoState.Mode.ANIMATED && animationsEnabled.getAsBoolean()) {
                 long blinkAge = now - attachedAt - BLINK_AFTER_MILLIS;
@@ -214,6 +273,9 @@ public final class TuchoAssistant {
                     pose = TuchoState.Pose.BLINK;
                     frame = (int) (blinkAge / FRAME_MILLIS);
                     next = FRAME_MILLIS;
+                } else {
+                    attachedAt = now;
+                    next = BLINK_AFTER_MILLIS;
                 }
             }
 
