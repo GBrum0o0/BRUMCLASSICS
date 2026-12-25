@@ -1754,8 +1754,9 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     [self updatePauseState];
     [self configurePopoverAnchorForController:controller];
     [self presentViewController:controller animated:YES completion:nil];
-    // UIAlertController manages its own presentation controller / delegate.
-    if (![controller isKindOfClass:UIAlertController.class]) {
+    // UIAlertController and BrumQuickMenuViewController manage their own presentation / dismissal.
+    if (![controller isKindOfClass:UIAlertController.class] &&
+        ![controller isKindOfClass:BrumQuickMenuViewController.class]) {
         controller.presentationController.delegate = self;
     }
     // UIKit can reject a presentation without invoking its completion handler.
