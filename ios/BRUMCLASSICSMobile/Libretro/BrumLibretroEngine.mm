@@ -44,7 +44,7 @@ static const void *BrumHardwareFrameBuffer = (const void *)(intptr_t)-1;
 static NSString *BrumMobileUserAgent(void) {
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     if (![version isKindOfClass:NSString.class] || !version.length) {
-        version = @"0.49.1";
+        version = @"0.49.2";
     }
     return [NSString stringWithFormat:@"BRUMCLASSICSMobile/%@", version];
 }
@@ -113,6 +113,8 @@ typedef struct {
     UIView *_thumb;
     double _horizontal;
     double _vertical;
+    CGFloat _cachedRadius;
+    CGPoint _cachedCenter;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -140,21 +142,26 @@ typedef struct {
     [super layoutSubviews];
     self.layer.cornerRadius = MIN(self.bounds.size.width, self.bounds.size.height) / 2;
     const CGFloat diameter = 48;
-    const CGFloat radius = MAX(1, MIN(self.bounds.size.width, self.bounds.size.height) / 2 - diameter / 2 - 5);
-    _thumb.frame = CGRectMake(0, 0, diameter, diameter);
+    _cachedRadius = MAX(1, MIN(self.bounds.size.width, self.bounds.size.height) / 2 - diameter / 2 - 5);
+    _cachedCenter = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    _thumb.bounds = CGRectMake(0, 0, diameter, diameter);
     _thumb.layer.cornerRadius = diameter / 2;
-    _thumb.center = CGPointMake(CGRectGetMidX(self.bounds) + _horizontal * radius,
-                                CGRectGetMidY(self.bounds) + _vertical * radius);
+    if (!self.isTracking) {
+        _thumb.center = CGPointMake(_cachedCenter.x + _horizontal * _cachedRadius,
+                                    _cachedCenter.y + _vertical * _cachedRadius);
+    }
 }
 
 - (void)updateWithTouch:(UITouch *)touch {
+    [_thumb.layer removeAllAnimations];
     const CGPoint point = [touch locationInView:self];
-    const double radius = MAX(1, MIN(self.bounds.size.width, self.bounds.size.height) / 2 - 29);
-    const auto position = brum::virtualStick(point.x - CGRectGetMidX(self.bounds),
-                                              point.y - CGRectGetMidY(self.bounds), radius);
+    const CGFloat centerX = CGRectGetMidX(self.bounds);
+    const CGFloat centerY = CGRectGetMidY(self.bounds);
+    const double radius = _cachedRadius > 1 ? _cachedRadius : MAX(1, MIN(self.bounds.size.width, self.bounds.size.height) / 2 - 29);
+    const auto position = brum::virtualStick(point.x - centerX, point.y - centerY, radius);
     _horizontal = position.x;
     _vertical = position.y;
-    [self setNeedsLayout];
+    _thumb.center = CGPointMake(centerX + _horizontal * radius, centerY + _vertical * radius);
     [self sendActionsForControlEvents:UIControlEventValueChanged];
 }
 
@@ -172,15 +179,25 @@ typedef struct {
 - (void)cancelTrackingWithEvent:(UIEvent *)event { [self reset]; }
 
 - (void)reset {
+    const BOOL hadDisplacement = (_horizontal != 0 || _vertical != 0);
     _horizontal = 0;
     _vertical = 0;
-    [self setNeedsLayout];
+    const CGPoint restCenter = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    if (hadDisplacement && !UIAccessibilityIsReduceMotionEnabled() && self.window != nil) {
+        [UIView animateWithDuration:0.16 delay:0 usingSpringWithDamping:0.76 initialSpringVelocity:0 options:(UIViewAnimationOptions)(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction) animations:^{
+            self->_thumb.center = restCenter;
+        } completion:nil];
+    } else {
+        [_thumb.layer removeAllAnimations];
+        _thumb.center = restCenter;
+    }
     [self sendActionsForControlEvents:UIControlEventValueChanged];
 }
 @end
 
 @interface BrumVirtualDPad : UIControl
 @property(nonatomic, readonly) uint8_t mask;
+@property(nonatomic) BOOL hapticsEnabled;
 - (void)reset;
 @end
 
@@ -188,6 +205,7 @@ typedef struct {
     NSArray<UILabel *> *_arrows;
     UIView *_horizontalBar;
     UIView *_verticalBar;
+    UIImpactFeedbackGenerator *_directionFeedback;
     uint8_t _mask;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -195,6 +213,9 @@ typedef struct {
     if (!self) return nil;
     self.multipleTouchEnabled = NO;
     self.exclusiveTouch = NO;
+    _hapticsEnabled = YES;
+    _directionFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [_directionFeedback prepare];
     self.backgroundColor = [UIColor colorWithWhite:0.09 alpha:0.84];
     self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.28].CGColor;
     self.layer.borderWidth = 1.5;
@@ -257,6 +278,10 @@ typedef struct {
                                                point.y - CGRectGetMidY(self.bounds), radius, 0.16, _mask);
     if (_mask == next) return;
     _mask = next;
+    if (_hapticsEnabled && next != 0) {
+        [_directionFeedback impactOccurred];
+        [_directionFeedback prepare];
+    }
     const uint8_t bits[] = {brum::up, brum::down, brum::left, brum::right};
     for (NSUInteger i = 0; i < _arrows.count; ++i) {
         const BOOL pressed = (_mask & bits[i]) != 0;
@@ -267,6 +292,7 @@ typedef struct {
     [self sendActionsForControlEvents:UIControlEventValueChanged];
 }
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (_hapticsEnabled) [_directionFeedback prepare];
     [self updateWithTouch:touch];
     return YES;
 }
@@ -286,6 +312,19 @@ typedef struct {
 
 @class BrumLibretroViewController;
 static __weak BrumLibretroViewController *BrumCurrentHost;
+
+typedef NS_ENUM(NSInteger, BrumQuickMenuPage) {
+    BrumQuickMenuPageRoot = 0,
+    BrumQuickMenuPageControls,
+    BrumQuickMenuPageStates,
+    BrumQuickMenuPageScreens,
+    BrumQuickMenuPageVideoFilters
+};
+
+@interface BrumQuickMenuViewController : UIViewController
+- (instancetype)initWithHost:(BrumLibretroViewController *)host initialPage:(BrumQuickMenuPage)page hasStateExports:(BOOL)hasStateExports;
+- (void)navigateToPage:(BrumQuickMenuPage)page animated:(BOOL)animated;
+@end
 
 @interface BrumLibretroViewController () <UIGestureRecognizerDelegate, UIAdaptivePresentationControllerDelegate> {
 @public
@@ -469,6 +508,12 @@ static __weak BrumLibretroViewController *BrumCurrentHost;
 - (brum::Rect)availableGameRect;
 - (void)showScreenMenu;
 - (void)toggleControlsVisibility;
+- (void)toggleAnalogPadMode;
+- (void)toggleFastForward;
+- (void)toggleDisplayMode;
+- (void)shareDiagnostics;
+- (BOOL)supportsSaveStates;
+- (NSString *)statePathForSlot:(NSInteger)slot;
 - (void)applyVirtualControlsVisibility;
 - (void)physicalControllerChanged:(NSNotification *)notification;
 - (void)syncPhysicalControllerUIWithToast:(BOOL)showToast;
@@ -2006,6 +2051,8 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     _brumMenuButton.accessibilityLabel = @"Menu rápido BRUMCLASSICS+";
     _brumMenuButton.accessibilityIdentifier = @"brum-core-quick-menu";
     _brumMenuButton.accessibilityHint = @"Abre controles, ajustes, slots, dimensão de tela, gráficos, avanço rápido e saída.";
+    [_brumMenuButton addTarget:self action:@selector(brumMenuTouchDown:) forControlEvents:UIControlEventTouchDown];
+    [_brumMenuButton addTarget:self action:@selector(brumMenuTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
     [_brumMenuButton addTarget:self action:@selector(showBrumQuickMenu) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_brumMenuButton];
 
@@ -2219,6 +2266,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     BrumVirtualDPad *pad = [[BrumVirtualDPad alloc] initWithFrame:CGRectZero];
     pad.translatesAutoresizingMaskIntoConstraints = NO;
     pad.multipleTouchEnabled = YES;
+    pad.hapticsEnabled = _virtualHapticsEnabled;
     [pad addTarget:self action:@selector(dpadChanged:) forControlEvents:UIControlEventValueChanged];
     [pad addTarget:self action:@selector(dpadTouchDown:) forControlEvents:UIControlEventTouchDown];
     if (!_primaryDPad) _primaryDPad = pad;
@@ -2247,7 +2295,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 }
 
 - (void)dpadTouchDown:(BrumVirtualDPad *)pad {
-    if (_virtualHapticsEnabled && !_paused && !_stopped && pad.mask) [_virtualFeedback impactOccurred];
+    if (_virtualHapticsEnabled && !_paused && !_stopped && pad.mask) [_virtualFeedback prepare];
 }
 
 - (BrumVirtualStick *)analogPad {
@@ -2816,31 +2864,14 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 }
 
 - (void)showScreenMenu {
-    if ([self activePresentedController]) return;
-    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"TELAS" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    NSArray<NSString *> *titles = @[@"Superior em cima", @"Inferior em cima", @"Superior à esquerda", @"Inferior à esquerda", @"Somente superior", @"Somente inferior", @"Superior em destaque", @"Inferior em destaque"];
-    for (NSUInteger i = 0; i < titles.count; i++) {
-        [menu addAction:[UIAlertAction actionWithTitle:titles[i] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            self->_screenManager.layout = static_cast<brum::Layout>(i);
-            self->_layoutManuallyChosen = YES;
-            self->_pointerPressed = NO;
-            self->_pointerLatchFrames = 0;
-            [self layoutScreens];
-            [self finishMenuPause];
-        }]];
+    if (_stopped) return;
+    if ([_pausePresentationController isKindOfClass:BrumQuickMenuViewController.class]) {
+        [(BrumQuickMenuViewController *)_pausePresentationController navigateToPage:BrumQuickMenuPageScreens animated:YES];
+        return;
     }
-    [menu addAction:[UIAlertAction actionWithTitle:@"Girar telas 90°" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        self->_screenManager.quarterTurns = (self->_screenManager.quarterTurns + 1) % 4;
-        [self layoutScreens];
-        [self finishMenuPause];
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Alternar escala 75% / 100%" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        self->_screenManager.scale = self->_screenManager.scale == 1 ? 0.75 : 1;
-        [self layoutScreens];
-        [self finishMenuPause];
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Voltar ao jogo" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) { [self finishMenuPause]; }]];
-    [self configurePopoverAnchorForController:menu];
+    if ([self activePresentedController]) return;
+    const BOOL hasStateExports = _core.serializeSize != nullptr && _core.serialize != nullptr && _core.unserialize != nullptr;
+    BrumQuickMenuViewController *menu = [[BrumQuickMenuViewController alloc] initWithHost:self initialPage:BrumQuickMenuPageScreens hasStateExports:hasStateExports];
     [self presentPausedController:menu];
 }
 
@@ -2850,7 +2881,26 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     os_unfair_lock_lock(&_audioLock);
     _audioRead = 0; _audioWrite = 0; _audioCount = 0;
     os_unfair_lock_unlock(&_audioLock);
-    _fastForwardBadge.hidden = !_fastForwardEnabled;
+    const BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    if (_fastForwardEnabled) {
+        _fastForwardBadge.alpha = 0;
+        _fastForwardBadge.hidden = NO;
+        if (!reduceMotion) _fastForwardBadge.transform = CGAffineTransformMakeScale(0.84, 0.84);
+        [UIView animateWithDuration:(reduceMotion ? 0.10 : 0.20) delay:0 options:(UIViewAnimationOptions)(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction) animations:^{
+            self->_fastForwardBadge.alpha = 1;
+            self->_fastForwardBadge.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    } else {
+        [UIView animateWithDuration:(reduceMotion ? 0.10 : 0.16) delay:0 options:(UIViewAnimationOptions)(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionAllowUserInteraction) animations:^{
+            self->_fastForwardBadge.alpha = 0;
+        } completion:^(BOOL finished) {
+            if (finished && !self->_fastForwardEnabled) {
+                self->_fastForwardBadge.hidden = YES;
+                self->_fastForwardBadge.transform = CGAffineTransformIdentity;
+                self->_fastForwardBadge.alpha = 1;
+            }
+        }];
+    }
     [self showStateStatus:(_fastForwardEnabled ? @"AVANÇO RÁPIDO · 5×" : [NSString stringWithFormat:@"BRUM CORE · %@", _coreDisplayName]) error:NO];
 }
 
@@ -2862,6 +2912,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 - (void)applyVirtualControlsVisibility {
     const BOOL hasPhysical = BrumActiveControllers().count > 0;
     const BOOL nextHidden = _manualControlsHidden || (_autoHideWithController && _virtualPadPort == 0 && hasPhysical);
+    const BOOL changed = (_controlsHidden != nextHidden);
     _controlsHidden = nextHidden;
     if (nextHidden) {
         [self releaseInputSource:BrumInputVirtualPad];
@@ -2871,17 +2922,71 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
         [_virtualStick reset];
         [_rightVirtualStick reset];
     }
-    for (UIView *control in _padOverlayViews) {
-        control.hidden = nextHidden;
-    }
     const BOOL isPSP = [_emulatedSystemID isEqualToString:@"psp"];
-    if (_digitalPad) _digitalPad.hidden = nextHidden || (!isPSP && !_dpadMode);
-    if (_padModeButton) _padModeButton.hidden = nextHidden;
-    if (_virtualStick) {
-        _virtualStick.hidden = nextHidden || (!isPSP && _dpadMode);
-        _virtualStick.enabled = !nextHidden && !_paused && (isPSP || !_dpadMode);
+    const BOOL showStick = !nextHidden && (isPSP || !_dpadMode);
+    const BOOL showDigital = !nextHidden && (isPSP || _dpadMode);
+    const BOOL showPadMode = !nextHidden;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id opacityPref = [defaults objectForKey:@"BrumVirtualControlsOpacity"];
+    const CGFloat targetAlpha = opacityPref ? MIN(1.0, MAX(0.25, [defaults doubleForKey:@"BrumVirtualControlsOpacity"])) : 0.85;
+    const BOOL animate = changed && self.view.window != nil;
+    const NSTimeInterval duration = UIAccessibilityIsReduceMotionEnabled() ? 0.10 : 0.18;
+
+    auto shouldShowControl = ^BOOL(UIView *view) {
+        if (nextHidden) return NO;
+        if (view == self->_virtualStick) return showStick;
+        if (view == self->_digitalPad) return showDigital;
+        if (view == self->_padModeButton) return showPadMode;
+        return YES;
+    };
+
+    auto prepareControlForTransition = ^(UIView *view) {
+        if (!view) return;
+        const BOOL shouldShow = shouldShowControl(view);
+        if (shouldShow) {
+            if (animate && view.hidden) view.alpha = 0;
+            view.hidden = NO;
+        } else if (!nextHidden || !animate) {
+            view.hidden = YES;
+            view.alpha = 0;
+        }
+    };
+
+    for (UIView *control in _padOverlayViews) {
+        prepareControlForTransition(control);
     }
-    [self applyVirtualControlsStyle];
+    prepareControlForTransition(_digitalPad);
+    prepareControlForTransition(_padModeButton);
+    prepareControlForTransition(_virtualStick);
+    if (_virtualStick) {
+        _virtualStick.enabled = showStick && !_paused;
+    }
+
+    if (animate) {
+        [UIView animateWithDuration:duration delay:0 options:(UIViewAnimationOptions)(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction) animations:^{
+            for (UIView *control in self->_padOverlayViews) {
+                if (!control.hidden) control.alpha = shouldShowControl(control) ? targetAlpha : 0;
+            }
+            if (self->_digitalPad && !self->_digitalPad.hidden) {
+                self->_digitalPad.alpha = shouldShowControl(self->_digitalPad) ? targetAlpha : 0;
+            }
+        } completion:^(BOOL finished) {
+            if (!finished || self->_controlsHidden != nextHidden) return;
+            if (nextHidden) {
+                for (UIView *control in self->_padOverlayViews) control.hidden = YES;
+                if (self->_digitalPad) self->_digitalPad.hidden = YES;
+                if (self->_padModeButton) self->_padModeButton.hidden = YES;
+                if (self->_virtualStick) self->_virtualStick.hidden = YES;
+            } else {
+                const BOOL latestIsPSP = [self->_emulatedSystemID isEqualToString:@"psp"];
+                if (self->_digitalPad) self->_digitalPad.hidden = !(latestIsPSP || self->_dpadMode);
+                if (self->_virtualStick) self->_virtualStick.hidden = !(latestIsPSP || !self->_dpadMode);
+            }
+            [self applyVirtualControlsStyle];
+        }];
+    } else {
+        [self applyVirtualControlsStyle];
+    }
     [self layoutScreens];
 }
 
@@ -2914,30 +3019,24 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     _brumMenuButton.accessibilityValue = multiScreen ? @"Duas telas" : (_screenFillsDisplay ? @"Preencher tela" : @"Mostrar imagem inteira");
 }
 
+- (BOOL)supportsSaveStates {
+    return (self.capabilities & BrumBackendSaveState) != 0;
+}
+
 - (NSString *)statePathForSlot:(NSInteger)slot {
     return [_saveDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.slot%ld.state", _contentSHA256, (long)slot]];
 }
 
 - (void)showStateMenu {
     if (!_gameLoaded || _stopped) { [self finishMenuPause]; return; }
+    if ([_pausePresentationController isKindOfClass:BrumQuickMenuViewController.class]) {
+        [(BrumQuickMenuViewController *)_pausePresentationController navigateToPage:BrumQuickMenuPageStates animated:YES];
+        return;
+    }
     if ([self activePresentedController]) return;
     if (!(self.capabilities & BrumBackendSaveState)) { [self finishMenuPause]; [self showStateStatus:@"ESTADO RÁPIDO INDISPONÍVEL" error:YES]; return; }
-    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"ESTADOS RÁPIDOS"
-                                                                   message:@"O save normal continua separado. Escolha um dos três slots locais."
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-    for (NSInteger slot = 1; slot <= 3; slot++) {
-        NSInteger selected = slot;
-        [menu addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Salvar no slot %ld", (long)slot]
-                                                 style:UIAlertActionStyleDefault
-                                               handler:^(__unused UIAlertAction *action) { [self saveStateAtSlot:selected]; [self finishMenuPause]; }]];
-        UIAlertAction *load = [UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Carregar slot %ld", (long)slot]
-                                                       style:UIAlertActionStyleDefault
-                                                     handler:^(__unused UIAlertAction *action) { [self loadStateAtSlot:selected]; [self finishMenuPause]; }];
-        load.enabled = [NSFileManager.defaultManager fileExistsAtPath:[self statePathForSlot:slot]];
-        [menu addAction:load];
-    }
-    [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) { [self finishMenuPause]; }]];
-    [self configurePopoverAnchorForController:menu];
+    const BOOL hasStateExports = _core.serializeSize != nullptr && _core.serialize != nullptr && _core.unserialize != nullptr;
+    BrumQuickMenuViewController *menu = [[BrumQuickMenuViewController alloc] initWithHost:self initialPage:BrumQuickMenuPageStates hasStateExports:hasStateExports];
     [self presentPausedController:menu];
 }
 
@@ -3016,164 +3115,101 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 - (void)showStateStatus:(NSString *)text error:(BOOL)error {
     _statusLabel.text = [NSString stringWithFormat:@"  %@  ", text ?: @""];
     _statusLabel.textColor = error ? UIColor.systemRedColor : [UIColor colorWithRed:0.62 green:1 blue:0.23 alpha:1];
-    _statusLabel.hidden = NO;
-    _statusLabel.alpha = 1;
+    const BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    if (_statusLabel.hidden) {
+        _statusLabel.alpha = 0;
+        _statusLabel.hidden = NO;
+        if (!reduceMotion) _statusLabel.transform = CGAffineTransformMakeTranslation(0, -4);
+    }
+    [UIView animateWithDuration:(reduceMotion ? 0.10 : 0.18) delay:0 options:(UIViewAnimationOptions)(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction) animations:^{
+        self->_statusLabel.alpha = 1;
+        self->_statusLabel.transform = CGAffineTransformIdentity;
+    } completion:nil];
     const NSUInteger token = ++_statusToastToken;
     __weak BrumLibretroViewController *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         BrumLibretroViewController *strongSelf = weakSelf;
         if (!strongSelf || strongSelf->_stopped || strongSelf->_statusToastToken != token) return;
         if (!strongSelf->_performanceHUDEnabled && !strongSelf->_startupError) {
-            strongSelf->_statusLabel.alpha = 0;
-            strongSelf->_statusLabel.hidden = YES;
+            const BOOL rm = UIAccessibilityIsReduceMotionEnabled();
+            [UIView animateWithDuration:(rm ? 0.10 : 0.22) delay:0 options:(UIViewAnimationOptions)(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionAllowUserInteraction) animations:^{
+                strongSelf->_statusLabel.alpha = 0;
+                if (!rm) strongSelf->_statusLabel.transform = CGAffineTransformMakeTranslation(0, -4);
+            } completion:^(BOOL finished) {
+                if (finished && strongSelf->_statusToastToken == token && !strongSelf->_performanceHUDEnabled && !strongSelf->_startupError) {
+                    strongSelf->_statusLabel.hidden = YES;
+                    strongSelf->_statusLabel.transform = CGAffineTransformIdentity;
+                }
+            }];
         }
     });
 }
 
+- (void)brumMenuTouchDown:(UIButton *)sender {
+    const BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    [UIView animateWithDuration:(reduceMotion ? 0.08 : 0.14) delay:0 options:(UIViewAnimationOptions)(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction) animations:^{
+        sender.alpha = 0.96;
+        sender.layer.borderColor = [UIColor colorWithRed:0.62 green:1 blue:0.23 alpha:0.9].CGColor;
+        sender.layer.shadowColor = [UIColor colorWithRed:0.62 green:1 blue:0.23 alpha:1].CGColor;
+        sender.layer.shadowRadius = 10;
+        sender.layer.shadowOpacity = 0.65;
+        sender.layer.shadowOffset = CGSizeZero;
+        if (!reduceMotion) sender.transform = CGAffineTransformMakeScale(0.92, 0.92);
+    } completion:nil];
+}
+
+- (void)brumMenuTouchUp:(UIButton *)sender {
+    const BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    void (^animations)(void) = ^{
+        sender.alpha = 0.50;
+        sender.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.26].CGColor;
+        sender.layer.shadowOpacity = 0;
+        sender.transform = CGAffineTransformIdentity;
+    };
+    if (reduceMotion) {
+        [UIView animateWithDuration:0.08 delay:0 options:(UIViewAnimationOptions)(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction) animations:animations completion:nil];
+    } else {
+        [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.75 initialSpringVelocity:0.3 options:(UIViewAnimationOptions)(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction) animations:animations completion:nil];
+    }
+}
+
 - (void)showBrumQuickMenu {
     if (_stopped || [self activePresentedController]) return;
-    NSString *displayCore = _coreDisplayName.length ? _coreDisplayName : @"BRUM CORE";
-    NSString *title = _gameTitle.length ? _gameTitle : displayCore;
-    NSString *menuMessage = _raStatusSummary.length
-        ? [NSString stringWithFormat:@"BRUM CORE · %@\n%@", displayCore, _raStatusSummary]
-        : [NSString stringWithFormat:@"BRUM CORE · %@", displayCore];
-    UIAlertController *menu = [UIAlertController alertControllerWithTitle:title
-                                                                   message:menuMessage
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-    NSString *padLabel = _manualControlsHidden ? @"Mostrar controles na tela" : @"Ocultar controles na tela";
-    [menu addAction:[UIAlertAction actionWithTitle:padLabel style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [self toggleControlsVisibility];
-        [self finishMenuPause];
-    }]];
-    if (_padModeButton) {
-        NSString *stickLabel = _dpadMode ? @"Controle esquerdo: Analógico" : @"Controle esquerdo: D-Pad";
-        [menu addAction:[UIAlertAction actionWithTitle:stickLabel style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            [self toggleAnalogPadMode];
-            [self finishMenuPause];
-        }]];
+    if (_virtualHapticsEnabled) {
+        [_virtualFeedback impactOccurred];
+        [_virtualFeedback prepare];
     }
-    [menu addAction:[UIAlertAction actionWithTitle:@"Ajuste de controles" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [self continueMenuAfterDismissal:^{ [self showControlsAdjustmentMenu]; }];
-    }]];
-    UIAlertAction *slotsAction = [UIAlertAction actionWithTitle:@"Estados rápidos (Slots)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [self continueMenuAfterDismissal:^{ [self showStateMenu]; }];
-    }];
     // Avoid calling _core.serializeSize() while opening the logo menu unpaused
     // without a bound GL context; validate exports here and probe only if the
     // user actually opens the save state submenu while paused.
     const BOOL hasStateExports = _core.serializeSize != nullptr && _core.serialize != nullptr && _core.unserialize != nullptr;
-    slotsAction.enabled = _gameLoaded && _sessionFrames > 0 && hasStateExports && (!_hasCachedSerializeSize || (_cachedSerializeSize > 0 && _cachedSerializeSize <= 64 * 1024 * 1024));
-    [menu addAction:slotsAction];
-
-    if (_screenManager.screens.size() > 1) {
-        [menu addAction:[UIAlertAction actionWithTitle:@"Dimensão e layout das telas" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            [self continueMenuAfterDismissal:^{ [self showScreenMenu]; }];
-        }]];
-    } else {
-        NSString *displayTitle = _screenFillsDisplay
-            ? @"Dimensão de tela: Mostrar imagem inteira"
-            : @"Dimensão de tela: Preencher tela";
-        [menu addAction:[UIAlertAction actionWithTitle:displayTitle style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            if (self->_screenFillsDisplay) {
-                self->_screenFillsDisplay = NO;
-                [self updateDisplayModeButton];
-                [self layoutScreens];
-            } else {
-                [self toggleDisplayMode];
-            }
-            [self finishMenuPause];
-        }]];
-    }
-    [menu addAction:[UIAlertAction actionWithTitle:@"Gráficos e filtros (ao vivo)" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [self continueMenuAfterDismissal:^{ [self showVideoFilterMenu]; }];
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:(_fastForwardEnabled ? @"Avanço rápido (5×): Desativar" : @"Avanço rápido (5×): Ativar")
-                                             style:UIAlertActionStyleDefault
-                                           handler:^(__unused UIAlertAction *action) {
-        [self toggleFastForward];
-        [self finishMenuPause];
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Diagnóstico da sessão" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [self continueMenuAfterDismissal:^{ [self shareDiagnostics]; }];
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Sair do jogo" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
-        [self closeEmulator];
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Voltar ao jogo" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
-        [self finishMenuPause];
-        [self resume];
-    }]];
-    [self configurePopoverAnchorForController:menu];
+    const BOOL slotsAvailable = _gameLoaded && _sessionFrames > 0 && hasStateExports && (!_hasCachedSerializeSize || (_cachedSerializeSize > 0 && _cachedSerializeSize <= 64 * 1024 * 1024));
+    BrumQuickMenuViewController *menu = [[BrumQuickMenuViewController alloc] initWithHost:self initialPage:BrumQuickMenuPageRoot hasStateExports:slotsAvailable];
     [self presentPausedController:menu];
 }
 
 - (void)showControlsAdjustmentMenu {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"AJUSTE DE CONTROLES"
-                                                                    message:@"Opacidade e escala aplicadas imediatamente na tela."
-                                                             preferredStyle:UIAlertControllerStyleActionSheet];
-    NSArray<NSDictionary *> *opacities = @[
-        @{@"label": @"Opacidade 25% (bem discreta)", @"val": @0.25},
-        @{@"label": @"Opacidade 45% (equilibrada)", @"val": @0.45},
-        @{@"label": @"Opacidade 70%", @"val": @0.70},
-        @{@"label": @"Opacidade 90%", @"val": @0.90}
-    ];
-    for (NSDictionary *item in opacities) {
-        double v = [item[@"val"] doubleValue];
-        [sheet addAction:[UIAlertAction actionWithTitle:item[@"label"] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            [defaults setDouble:v forKey:@"BrumVirtualControlsOpacity"];
-            [self applyVirtualControlsStyle];
-            [self finishMenuPause];
-        }]];
+    if (_stopped) return;
+    if ([_pausePresentationController isKindOfClass:BrumQuickMenuViewController.class]) {
+        [(BrumQuickMenuViewController *)_pausePresentationController navigateToPage:BrumQuickMenuPageControls animated:YES];
+        return;
     }
-    NSArray<NSDictionary *> *scales = @[
-        @{@"label": @"Tamanho compacto (85%)", @"val": @0.85},
-        @{@"label": @"Tamanho padrão (100%)", @"val": @1.00},
-        @{@"label": @"Tamanho ampliado (115%)", @"val": @1.15}
-    ];
-    for (NSDictionary *item in scales) {
-        double v = [item[@"val"] doubleValue];
-        [sheet addAction:[UIAlertAction actionWithTitle:item[@"label"] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            [defaults setDouble:v forKey:@"BrumVirtualControlsScale"];
-            [self applyVirtualControlsStyle];
-            [self finishMenuPause];
-        }]];
-    }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Voltar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
-        [self finishMenuPause];
-    }]];
-    [self configurePopoverAnchorForController:sheet];
-    [self presentPausedController:sheet];
+    if ([self activePresentedController]) return;
+    const BOOL hasStateExports = _core.serializeSize != nullptr && _core.serialize != nullptr && _core.unserialize != nullptr;
+    BrumQuickMenuViewController *menu = [[BrumQuickMenuViewController alloc] initWithHost:self initialPage:BrumQuickMenuPageControls hasStateExports:hasStateExports];
+    [self presentPausedController:menu];
 }
 
 - (void)showVideoFilterMenu {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"GRÁFICOS E FILTROS"
-                                                                    message:@"Aplicado instantaneamente sem reiniciar o jogo."
-                                                             preferredStyle:UIAlertControllerStyleActionSheet];
-    NSArray<NSDictionary *> *filters = @[
-        @{@"title": @"Original (Pixel nítido)", @"mode": @"none"},
-        @{@"title": @"Sharp Bilinear (Nitidez equilibrada)", @"mode": @"sharp_bilinear"},
-        @{@"title": @"Bilinear sutil (Suave)", @"mode": @"bilinear_subtle"},
-        @{@"title": @"CAS Sharpen (Realce fino)", @"mode": @"cas_sharpen"},
-        @{@"title": @"Edge Upscale 2×", @"mode": @"edge_upscale_2x"},
-        @{@"title": @"Scanlines CRT", @"mode": @"crt_scanlines"},
-        @{@"title": @"Grade LCD portátil", @"mode": @"lcd_grid"}
-    ];
-    for (NSDictionary *entry in filters) {
-        NSString *mode = entry[@"mode"];
-        NSString *label = [_videoFilterMode isEqualToString:mode] ? [NSString stringWithFormat:@"✓ %@", entry[@"title"]] : entry[@"title"];
-        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            self.videoFilterMode = mode;
-            [self refreshVideoFilterPresentation];
-            [self showStateStatus:[NSString stringWithFormat:@"FILTRO: %@", entry[@"title"]] error:NO];
-            [self finishMenuPause];
-        }]];
+    if (_stopped) return;
+    if ([_pausePresentationController isKindOfClass:BrumQuickMenuViewController.class]) {
+        [(BrumQuickMenuViewController *)_pausePresentationController navigateToPage:BrumQuickMenuPageVideoFilters animated:YES];
+        return;
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Voltar" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
-        [self finishMenuPause];
-    }]];
-    [self configurePopoverAnchorForController:sheet];
-    [self presentPausedController:sheet];
+    if ([self activePresentedController]) return;
+    const BOOL hasStateExports = _core.serializeSize != nullptr && _core.serialize != nullptr && _core.unserialize != nullptr;
+    BrumQuickMenuViewController *menu = [[BrumQuickMenuViewController alloc] initWithHost:self initialPage:BrumQuickMenuPageVideoFilters hasStateExports:hasStateExports];
+    [self presentPausedController:menu];
 }
 
 - (BOOL)startCore:(NSError **)error {
@@ -3516,7 +3552,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
 
     NSString *userAgent = BrumMobileUserAgent();
     brum::RetroAchievementsCallbacks cb;
-    cb.userAgent = userAgent.UTF8String ?: "BRUMCLASSICSMobile/0.49.1";
+    cb.userAgent = userAgent.UTF8String ?: "BRUMCLASSICSMobile/0.49.2";
     cb.httpPost = [userAgent](const std::string &urlStr,
                               const std::string &postData,
                               const std::string &contentType,
@@ -4008,6 +4044,485 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     if (_coreHandle) dlclose(_coreHandle);
     if (_rgbColorSpace) { CGColorSpaceRelease(_rgbColorSpace); _rgbColorSpace = NULL; }
     free(_audioRing);
+}
+
+@end
+
+@implementation BrumQuickMenuViewController {
+    __weak BrumLibretroViewController *_host;
+    BrumQuickMenuPage _page;
+    BOOL _hasStateExports;
+    UIView *_backdropView;
+    UIView *_cardView;
+    UIButton *_backButton;
+    UILabel *_titleLabel;
+    UILabel *_subtitleLabel;
+    UIScrollView *_scrollView;
+    UIStackView *_stackView;
+    UIImpactFeedbackGenerator *_menuFeedback;
+}
+
+- (instancetype)initWithHost:(BrumLibretroViewController *)host initialPage:(BrumQuickMenuPage)page hasStateExports:(BOOL)hasStateExports {
+    self = [super initWithNibName:nil bundle:nil];
+    if (!self) return nil;
+    _host = host;
+    _page = page;
+    _hasStateExports = hasStateExports;
+    self.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.clearColor;
+    _menuFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [_menuFeedback prepare];
+
+    _backdropView = [[UIView alloc] init];
+    _backdropView.translatesAutoresizingMaskIntoConstraints = NO;
+    _backdropView.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.58];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleBackdropTap)];
+    [_backdropView addGestureRecognizer:tap];
+    [self.view addSubview:_backdropView];
+
+    _cardView = [[UIView alloc] init];
+    _cardView.translatesAutoresizingMaskIntoConstraints = NO;
+    _cardView.backgroundColor = [UIColor colorWithRed:0.067 green:0.075 blue:0.090 alpha:0.98];
+    _cardView.layer.cornerRadius = 18;
+    _cardView.layer.borderWidth = 1.0;
+    _cardView.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.13].CGColor;
+    _cardView.clipsToBounds = YES;
+    [self.view addSubview:_cardView];
+
+    _backButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _backButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_backButton setTitle:@"← Voltar" forState:UIControlStateNormal];
+    [_backButton setTitleColor:[UIColor colorWithRed:0.616 green:1.0 blue:0.231 alpha:1.0] forState:UIControlStateNormal];
+    _backButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    [_backButton addTarget:self action:@selector(handleBack) forControlEvents:UIControlEventTouchUpInside];
+
+    UIButton *closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    closeButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [closeButton setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
+    closeButton.tintColor = [UIColor colorWithRed:0.459 green:0.482 blue:0.525 alpha:1.0];
+    closeButton.accessibilityLabel = @"Voltar ao jogo";
+    [closeButton addTarget:self action:@selector(handleBackdropTap) forControlEvents:UIControlEventTouchUpInside];
+
+    _titleLabel = [[UILabel alloc] init];
+    _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBlack];
+    _titleLabel.textColor = [UIColor colorWithRed:0.961 green:0.965 blue:0.973 alpha:1.0];
+    _titleLabel.numberOfLines = 1;
+
+    _subtitleLabel = [[UILabel alloc] init];
+    _subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _subtitleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+    _subtitleLabel.textColor = [UIColor colorWithRed:0.459 green:0.482 blue:0.525 alpha:1.0];
+    _subtitleLabel.numberOfLines = 2;
+
+    UIView *header = [[UIView alloc] init];
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:_backButton];
+    [header addSubview:_titleLabel];
+    [header addSubview:_subtitleLabel];
+    [header addSubview:closeButton];
+    [_cardView addSubview:header];
+
+    UIView *divider = [[UIView alloc] init];
+    divider.translatesAutoresizingMaskIntoConstraints = NO;
+    divider.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    [_cardView addSubview:divider];
+
+    _scrollView = [[UIScrollView alloc] init];
+    _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    _scrollView.showsVerticalScrollIndicator = YES;
+    [_cardView addSubview:_scrollView];
+
+    _stackView = [[UIStackView alloc] init];
+    _stackView.translatesAutoresizingMaskIntoConstraints = NO;
+    _stackView.axis = UILayoutConstraintAxisVertical;
+    _stackView.spacing = 8;
+    _stackView.alignment = UIStackViewAlignmentFill;
+    [_scrollView addSubview:_stackView];
+
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *preferredHeight = [_cardView.heightAnchor constraintLessThanOrEqualToAnchor:safe.heightAnchor constant:-28];
+    NSLayoutConstraint *preferredWidth = [_cardView.widthAnchor constraintEqualToConstant:420];
+    preferredWidth.priority = UILayoutPriorityDefaultHigh;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_backdropView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_backdropView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_backdropView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [_backdropView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+
+        [_cardView.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [_cardView.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+        [_cardView.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:16],
+        [_cardView.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-16],
+        preferredWidth,
+        preferredHeight,
+
+        [header.topAnchor constraintEqualToAnchor:_cardView.topAnchor constant:14],
+        [header.leadingAnchor constraintEqualToAnchor:_cardView.leadingAnchor constant:16],
+        [header.trailingAnchor constraintEqualToAnchor:_cardView.trailingAnchor constant:-16],
+
+        [_backButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
+        [_backButton.topAnchor constraintEqualToAnchor:header.topAnchor],
+
+        [closeButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
+        [closeButton.topAnchor constraintEqualToAnchor:header.topAnchor],
+        [closeButton.widthAnchor constraintEqualToConstant:30],
+        [closeButton.heightAnchor constraintEqualToConstant:30],
+
+        [_titleLabel.topAnchor constraintEqualToAnchor:_backButton.bottomAnchor constant:4],
+        [_titleLabel.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
+        [_titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:closeButton.leadingAnchor constant:-8],
+
+        [_subtitleLabel.topAnchor constraintEqualToAnchor:_titleLabel.bottomAnchor constant:2],
+        [_subtitleLabel.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
+        [_subtitleLabel.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
+        [_subtitleLabel.bottomAnchor constraintEqualToAnchor:header.bottomAnchor],
+
+        [divider.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:12],
+        [divider.leadingAnchor constraintEqualToAnchor:_cardView.leadingAnchor],
+        [divider.trailingAnchor constraintEqualToAnchor:_cardView.trailingAnchor],
+        [divider.heightAnchor constraintEqualToConstant:1],
+
+        [_scrollView.topAnchor constraintEqualToAnchor:divider.bottomAnchor],
+        [_scrollView.leadingAnchor constraintEqualToAnchor:_cardView.leadingAnchor],
+        [_scrollView.trailingAnchor constraintEqualToAnchor:_cardView.trailingAnchor],
+        [_scrollView.bottomAnchor constraintEqualToAnchor:_cardView.bottomAnchor],
+
+        [_stackView.topAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.topAnchor constant:12],
+        [_stackView.leadingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.leadingAnchor constant:14],
+        [_stackView.trailingAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.trailingAnchor constant:-14],
+        [_stackView.bottomAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.bottomAnchor constant:-14],
+        [_stackView.widthAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.widthAnchor constant:-28]
+    ]];
+
+    NSLayoutConstraint *fitHeight = [_scrollView.heightAnchor constraintEqualToAnchor:_stackView.heightAnchor constant:26];
+    fitHeight.priority = UILayoutPriorityDefaultLow;
+    fitHeight.active = YES;
+
+    [self rebuildPage:_page];
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    BrumLibretroViewController *host = _host;
+    return host ? [host supportedInterfaceOrientations] : UIInterfaceOrientationMaskAllButUpsideDown;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        _cardView.transform = CGAffineTransformMakeScale(0.96, 0.96);
+        _cardView.alpha = 0;
+        [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.84 initialSpringVelocity:0.3 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            self->_cardView.transform = CGAffineTransformIdentity;
+            self->_cardView.alpha = 1;
+        } completion:nil];
+    }
+}
+
+- (void)triggerTapHaptic {
+    BrumLibretroViewController *host = _host;
+    if (host && host->_virtualHapticsEnabled) {
+        [_menuFeedback impactOccurred];
+        [_menuFeedback prepare];
+    }
+}
+
+- (void)dismissMenuWithCompletion:(dispatch_block_t)completion {
+    BrumLibretroViewController *host = _host;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (completion) completion();
+        else if (host) [host finishMenuPause];
+    }];
+}
+
+- (void)handleBackdropTap {
+    [self triggerTapHaptic];
+    BrumLibretroViewController *host = _host;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (host) {
+            [host finishMenuPause];
+            [host resume];
+        }
+    }];
+}
+
+- (void)handleBack {
+    [self triggerTapHaptic];
+    [self navigateToPage:BrumQuickMenuPageRoot animated:YES];
+}
+
+- (void)navigateToPage:(BrumQuickMenuPage)page animated:(BOOL)animated {
+    if (page == BrumQuickMenuPageStates) {
+        BrumLibretroViewController *host = _host;
+        if (!host || ![host supportsSaveStates]) {
+            [self dismissMenuWithCompletion:^{
+                if (host) {
+                    [host finishMenuPause];
+                    [host showStateStatus:@"ESTADO RÁPIDO INDISPONÍVEL" error:YES];
+                }
+            }];
+            return;
+        }
+    }
+    _page = page;
+    if (!animated || UIAccessibilityIsReduceMotionEnabled()) {
+        [self rebuildPage:page];
+        return;
+    }
+    [UIView transitionWithView:_scrollView duration:0.18 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:^{
+        [self rebuildPage:page];
+    } completion:nil];
+}
+
+- (UIButton *)menuRowWithTitle:(NSString *)title
+                      selected:(BOOL)selected
+                       enabled:(BOOL)enabled
+                   destructive:(BOOL)destructive
+                        action:(dispatch_block_t)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    button.enabled = enabled;
+    UIColor *neon = [UIColor colorWithRed:0.616 green:1.0 blue:0.231 alpha:1.0];
+    UIColor *baseBg = destructive
+        ? [UIColor colorWithRed:0.25 green:0.07 blue:0.07 alpha:0.9]
+        : (selected ? [neon colorWithAlphaComponent:0.16] : [UIColor colorWithRed:0.090 green:0.102 blue:0.122 alpha:1.0]);
+    button.backgroundColor = baseBg;
+    button.layer.cornerRadius = 11;
+    button.layer.borderWidth = 1.0;
+    button.layer.borderColor = (destructive ? [UIColor.systemRedColor colorWithAlphaComponent:0.35] : (selected ? [neon colorWithAlphaComponent:0.55] : [UIColor colorWithWhite:1 alpha:0.10])).CGColor;
+    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    button.contentEdgeInsets = UIEdgeInsetsMake(12, 14, 12, 14);
+    NSString *displayTitle = selected && ![title hasPrefix:@"✓ "] ? [NSString stringWithFormat:@"✓ %@", title] : title;
+    [button setTitle:displayTitle forState:UIControlStateNormal];
+    [button setTitleColor:(destructive ? UIColor.systemRedColor : (selected ? neon : [UIColor colorWithRed:0.961 green:0.965 blue:0.973 alpha:1.0])) forState:UIControlStateNormal];
+    [button setTitleColor:[UIColor colorWithWhite:0.5 alpha:0.5] forState:UIControlStateDisabled];
+    button.titleLabel.font = [UIFont systemFontOfSize:14 weight:(selected || destructive) ? UIFontWeightBold : UIFontWeightSemibold];
+    button.titleLabel.numberOfLines = 2;
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+
+    __weak BrumQuickMenuViewController *weakSelf = self;
+    [button addAction:[UIAction actionWithHandler:^(__unused UIAction *uiAction) {
+        [weakSelf triggerTapHaptic];
+        if (action) action();
+    }] forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)addSectionCaption:(NSString *)caption {
+    UILabel *label = [[UILabel alloc] init];
+    label.text = caption.uppercaseString;
+    label.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
+    label.textColor = [UIColor colorWithRed:0.459 green:0.482 blue:0.525 alpha:1.0];
+    [_stackView addArrangedSubview:label];
+}
+
+- (void)rebuildPage:(BrumQuickMenuPage)page {
+    for (UIView *child in [_stackView.arrangedSubviews copy]) {
+        [_stackView removeArrangedSubview:child];
+        [child removeFromSuperview];
+    }
+    [_scrollView setContentOffset:CGPointZero animated:NO];
+    BrumLibretroViewController *host = _host;
+    if (!host) return;
+
+    _backButton.hidden = (page == BrumQuickMenuPageRoot);
+    __weak BrumQuickMenuViewController *weakSelf = self;
+
+    switch (page) {
+        case BrumQuickMenuPageRoot: {
+            NSString *displayCore = host->_coreDisplayName.length ? host->_coreDisplayName : @"BRUM CORE";
+            _titleLabel.text = host->_gameTitle.length ? host->_gameTitle : displayCore;
+            _subtitleLabel.text = host->_raStatusSummary.length
+                ? [NSString stringWithFormat:@"BRUM CORE · %@\n%@", displayCore, host->_raStatusSummary]
+                : [NSString stringWithFormat:@"BRUM CORE · %@", displayCore];
+
+            NSString *padLabel = host->_manualControlsHidden ? @"Mostrar controles na tela" : @"Ocultar controles na tela";
+            [_stackView addArrangedSubview:[self menuRowWithTitle:padLabel selected:NO enabled:YES destructive:NO action:^{
+                [host toggleControlsVisibility];
+                [weakSelf dismissMenuWithCompletion:^{ [host finishMenuPause]; }];
+            }]];
+
+            if (host->_padModeButton) {
+                NSString *stickLabel = host->_dpadMode ? @"Controle esquerdo: Analógico" : @"Controle esquerdo: D-Pad";
+                [_stackView addArrangedSubview:[self menuRowWithTitle:stickLabel selected:NO enabled:YES destructive:NO action:^{
+                    [host toggleAnalogPadMode];
+                    [weakSelf dismissMenuWithCompletion:^{ [host finishMenuPause]; }];
+                }]];
+            }
+
+            [_stackView addArrangedSubview:[self menuRowWithTitle:@"Ajuste de controles" selected:NO enabled:YES destructive:NO action:^{
+                [weakSelf navigateToPage:BrumQuickMenuPageControls animated:YES];
+            }]];
+
+            [_stackView addArrangedSubview:[self menuRowWithTitle:@"Estados rápidos (Slots)" selected:NO enabled:_hasStateExports destructive:NO action:^{
+                [weakSelf navigateToPage:BrumQuickMenuPageStates animated:YES];
+            }]];
+
+            if (host->_screenManager.screens.size() > 1) {
+                [_stackView addArrangedSubview:[self menuRowWithTitle:@"Dimensão e layout das telas" selected:NO enabled:YES destructive:NO action:^{
+                    [weakSelf navigateToPage:BrumQuickMenuPageScreens animated:YES];
+                }]];
+            } else {
+                NSString *displayTitle = host->_screenFillsDisplay
+                    ? @"Dimensão de tela: Mostrar imagem inteira"
+                    : @"Dimensão de tela: Preencher tela";
+                [_stackView addArrangedSubview:[self menuRowWithTitle:displayTitle selected:NO enabled:YES destructive:NO action:^{
+                    if (host->_screenFillsDisplay) {
+                        host->_screenFillsDisplay = NO;
+                        [host updateDisplayModeButton];
+                        [host layoutScreens];
+                    } else {
+                        [host toggleDisplayMode];
+                    }
+                    [weakSelf dismissMenuWithCompletion:^{ [host finishMenuPause]; }];
+                }]];
+            }
+
+            [_stackView addArrangedSubview:[self menuRowWithTitle:@"Gráficos e filtros (ao vivo)" selected:NO enabled:YES destructive:NO action:^{
+                [weakSelf navigateToPage:BrumQuickMenuPageVideoFilters animated:YES];
+            }]];
+
+            NSString *ffTitle = host->_fastForwardEnabled ? @"Avanço rápido (5×): Desativar" : @"Avanço rápido (5×): Ativar";
+            [_stackView addArrangedSubview:[self menuRowWithTitle:ffTitle selected:host->_fastForwardEnabled enabled:YES destructive:NO action:^{
+                [host toggleFastForward];
+                [weakSelf dismissMenuWithCompletion:^{ [host finishMenuPause]; }];
+            }]];
+
+            [_stackView addArrangedSubview:[self menuRowWithTitle:@"Diagnóstico da sessão" selected:NO enabled:YES destructive:NO action:^{
+                [weakSelf dismissMenuWithCompletion:^{
+                    [host finishMenuPause];
+                    [host shareDiagnostics];
+                }];
+            }]];
+
+            [_stackView addArrangedSubview:[self menuRowWithTitle:@"Sair do jogo" selected:NO enabled:YES destructive:YES action:^{
+                [weakSelf dismissMenuWithCompletion:^{ [host closeEmulator]; }];
+            }]];
+
+            [_stackView addArrangedSubview:[self menuRowWithTitle:@"Voltar ao jogo" selected:NO enabled:YES destructive:NO action:^{
+                [weakSelf handleBackdropTap];
+            }]];
+            break;
+        }
+        case BrumQuickMenuPageControls: {
+            _titleLabel.text = @"AJUSTE DE CONTROLES";
+            _subtitleLabel.text = @"Opacidade e escala aplicadas imediatamente na tela.";
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            id opacityPref = [defaults objectForKey:@"BrumVirtualControlsOpacity"];
+            const double currentOpacity = opacityPref ? [defaults doubleForKey:@"BrumVirtualControlsOpacity"] : 0.85;
+            id scalePref = [defaults objectForKey:@"BrumVirtualControlsScale"];
+            const double currentScale = scalePref ? [defaults doubleForKey:@"BrumVirtualControlsScale"] : 1.0;
+
+            [self addSectionCaption:@"Opacidade"];
+            NSArray<NSDictionary *> *opacities = @[
+                @{@"label": @"Opacidade 25% (bem discreta)", @"val": @0.25},
+                @{@"label": @"Opacidade 45% (equilibrada)", @"val": @0.45},
+                @{@"label": @"Opacidade 70%", @"val": @0.70},
+                @{@"label": @"Opacidade 90%", @"val": @0.90}
+            ];
+            for (NSDictionary *item in opacities) {
+                double v = [item[@"val"] doubleValue];
+                BOOL isSel = fabs(currentOpacity - v) < 0.05;
+                [_stackView addArrangedSubview:[self menuRowWithTitle:item[@"label"] selected:isSel enabled:YES destructive:NO action:^{
+                    [defaults setDouble:v forKey:@"BrumVirtualControlsOpacity"];
+                    [host applyVirtualControlsStyle];
+                    [weakSelf rebuildPage:BrumQuickMenuPageControls];
+                }]];
+            }
+
+            [self addSectionCaption:@"Tamanho"];
+            NSArray<NSDictionary *> *scales = @[
+                @{@"label": @"Tamanho compacto (85%)", @"val": @0.85},
+                @{@"label": @"Tamanho padrão (100%)", @"val": @1.00},
+                @{@"label": @"Tamanho ampliado (115%)", @"val": @1.15}
+            ];
+            for (NSDictionary *item in scales) {
+                double v = [item[@"val"] doubleValue];
+                BOOL isSel = fabs(currentScale - v) < 0.04;
+                [_stackView addArrangedSubview:[self menuRowWithTitle:item[@"label"] selected:isSel enabled:YES destructive:NO action:^{
+                    [defaults setDouble:v forKey:@"BrumVirtualControlsScale"];
+                    [host applyVirtualControlsStyle];
+                    [weakSelf rebuildPage:BrumQuickMenuPageControls];
+                }]];
+            }
+            break;
+        }
+        case BrumQuickMenuPageStates: {
+            _titleLabel.text = @"ESTADOS RÁPIDOS";
+            _subtitleLabel.text = @"O save normal continua separado. Escolha um dos três slots locais.";
+            for (NSInteger slot = 1; slot <= 3; slot++) {
+                NSInteger selected = slot;
+                [_stackView addArrangedSubview:[self menuRowWithTitle:[NSString stringWithFormat:@"Salvar no slot %ld", (long)slot] selected:NO enabled:YES destructive:NO action:^{
+                    [host saveStateAtSlot:selected];
+                    [weakSelf dismissMenuWithCompletion:^{ [host finishMenuPause]; }];
+                }]];
+                BOOL hasSlot = [NSFileManager.defaultManager fileExistsAtPath:[host statePathForSlot:slot]];
+                [_stackView addArrangedSubview:[self menuRowWithTitle:[NSString stringWithFormat:@"Carregar slot %ld", (long)slot] selected:NO enabled:hasSlot destructive:NO action:^{
+                    [host loadStateAtSlot:selected];
+                    [weakSelf dismissMenuWithCompletion:^{ [host finishMenuPause]; }];
+                }]];
+            }
+            break;
+        }
+        case BrumQuickMenuPageScreens: {
+            _titleLabel.text = @"TELAS";
+            _subtitleLabel.text = @"Layout, rotação e escala das telas.";
+            NSArray<NSString *> *titles = @[@"Superior em cima", @"Inferior em cima", @"Superior à esquerda", @"Inferior à esquerda", @"Somente superior", @"Somente inferior", @"Superior em destaque", @"Inferior em destaque"];
+            const NSUInteger activeLayout = static_cast<NSUInteger>(host->_screenManager.layout);
+            for (NSUInteger i = 0; i < titles.count; i++) {
+                [_stackView addArrangedSubview:[self menuRowWithTitle:titles[i] selected:(i == activeLayout) enabled:YES destructive:NO action:^{
+                    host->_screenManager.layout = static_cast<brum::Layout>(i);
+                    host->_layoutManuallyChosen = YES;
+                    host->_pointerPressed = NO;
+                    host->_pointerLatchFrames = 0;
+                    [host layoutScreens];
+                    [weakSelf dismissMenuWithCompletion:^{ [host finishMenuPause]; }];
+                }]];
+            }
+            [_stackView addArrangedSubview:[self menuRowWithTitle:@"Girar telas 90°" selected:NO enabled:YES destructive:NO action:^{
+                host->_screenManager.quarterTurns = (host->_screenManager.quarterTurns + 1) % 4;
+                [host layoutScreens];
+                [weakSelf dismissMenuWithCompletion:^{ [host finishMenuPause]; }];
+            }]];
+            [_stackView addArrangedSubview:[self menuRowWithTitle:@"Alternar escala 75% / 100%" selected:NO enabled:YES destructive:NO action:^{
+                host->_screenManager.scale = host->_screenManager.scale == 1 ? 0.75 : 1;
+                [host layoutScreens];
+                [weakSelf dismissMenuWithCompletion:^{ [host finishMenuPause]; }];
+            }]];
+            break;
+        }
+        case BrumQuickMenuPageVideoFilters: {
+            _titleLabel.text = @"GRÁFICOS E FILTROS";
+            _subtitleLabel.text = @"Aplicado instantaneamente sem reiniciar o jogo.";
+            NSArray<NSDictionary *> *filters = @[
+                @{@"title": @"Original (Pixel nítido)", @"mode": @"none"},
+                @{@"title": @"Sharp Bilinear (Nitidez equilibrada)", @"mode": @"sharp_bilinear"},
+                @{@"title": @"Bilinear sutil (Suave)", @"mode": @"bilinear_subtle"},
+                @{@"title": @"CAS Sharpen (Realce fino)", @"mode": @"cas_sharpen"},
+                @{@"title": @"Edge Upscale 2×", @"mode": @"edge_upscale_2x"},
+                @{@"title": @"Scanlines CRT", @"mode": @"crt_scanlines"},
+                @{@"title": @"Grade LCD portátil", @"mode": @"lcd_grid"}
+            ];
+            for (NSDictionary *entry in filters) {
+                NSString *mode = entry[@"mode"];
+                BOOL isSel = [host.videoFilterMode isEqualToString:mode];
+                [_stackView addArrangedSubview:[self menuRowWithTitle:entry[@"title"] selected:isSel enabled:YES destructive:NO action:^{
+                    host.videoFilterMode = mode;
+                    [host refreshVideoFilterPresentation];
+                    [host showStateStatus:[NSString stringWithFormat:@"FILTRO: %@", entry[@"title"]] error:NO];
+                    [weakSelf rebuildPage:BrumQuickMenuPageVideoFilters];
+                }]];
+            }
+            break;
+        }
+    }
 }
 
 @end

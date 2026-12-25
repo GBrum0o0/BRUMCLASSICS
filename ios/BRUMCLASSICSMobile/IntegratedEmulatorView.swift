@@ -82,6 +82,7 @@ struct IntegratedEmulatorView: View {
     @EnvironmentObject private var pocket: PocketClassicsStore
     @EnvironmentObject private var launcher: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let rom: ROMFolderGame
     let returnsToPortrait: Bool
     let virtualPadPort: Int
@@ -97,12 +98,19 @@ struct IntegratedEmulatorView: View {
         self.virtualPadPort = virtualPadPort
     }
 
+    private var viewStateKey: String {
+        if launch != nil { return "running" }
+        if !failure.isEmpty { return "error" }
+        return "loading"
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let launch {
                 BrumLibretroController(launch: launch, virtualPadPort: virtualPadPort, onReady: beginPlay, onExit: finish)
                     .ignoresSafeArea()
+                    .transition(.opacity)
             } else if !failure.isEmpty {
                 VStack(spacing: 18) {
                     Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.orange)
@@ -111,7 +119,9 @@ struct IntegratedEmulatorView: View {
                     Button("VOLTAR") { dismiss() }.buttonStyle(PrimaryButtonStyle()).frame(maxWidth: 240)
                     Button("REAUTORIZAR PASTA") { choosingROMFolder = true }
                         .font(.caption.bold()).foregroundStyle(BrumTheme.primary)
-                }.padding(30)
+                }
+                .padding(30)
+                .transition(.opacity)
             } else {
                 VStack(spacing: 14) {
                     ProgressView().tint(BrumTheme.primary).scaleEffect(1.25)
@@ -119,10 +129,16 @@ struct IntegratedEmulatorView: View {
                     Text(pocket.pspSaveTransferActive ? "Comparando a partida deste aparelho com o computador…" : "Carregando os arquivos do jogo neste aparelho…")
                         .font(.caption).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.62)).frame(maxWidth: 440)
                 }
+                .transition(.opacity)
             }
         }
-        .onAppear { GamingOrientation.request(GamingOrientation.gameplayMask(for: IntegratedEmulatorSupport.system(for: rom))) }
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeInOut(duration: 0.24), value: viewStateKey)
+        .onAppear {
+            launcher.suspendForGameplay()
+            GamingOrientation.request(GamingOrientation.gameplayMask(for: IntegratedEmulatorSupport.system(for: rom)))
+        }
         .onDisappear {
+            launcher.resumeAfterGameplay()
             GamingOrientation.request(returnsToPortrait ? .portrait : .landscape)
         }
         .statusBarHidden(true)
@@ -152,6 +168,7 @@ struct IntegratedEmulatorView: View {
         finishing = true
         // Native onExit is delivered only after the core has stopped and its
         // saves are flushed. Network work belongs to the queue, not this view.
+        launcher.resumeAfterGameplay()
         dismiss()
         Task {
             if let startingSession {

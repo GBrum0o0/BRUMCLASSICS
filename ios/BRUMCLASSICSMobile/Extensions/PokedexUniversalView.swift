@@ -512,6 +512,7 @@ final class PokedexUniversalCoordinator: ObservableObject {
 
 struct PokedexGamingExtensionView: View {
     @EnvironmentObject private var appStore: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var coordinator = PokedexUniversalCoordinator.shared
     @State private var showBackupSheet = false
     @State private var showToolsSheet = false
@@ -521,6 +522,7 @@ struct PokedexGamingExtensionView: View {
     @State private var ledStage: Int = 0
     @State private var openingPulse: Bool = false
     @State private var screenPowerOn: Bool = false
+    @State private var deviceTransitionTask: Task<Void, Never>?
 
     private let hardwareClick: UIImpactFeedbackGenerator = {
         let generator = UIImpactFeedbackGenerator(style: .light)
@@ -536,7 +538,7 @@ struct PokedexGamingExtensionView: View {
                 closedKantoPokedexDevice
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 6)
-                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
             } else {
                 openKantoPokedexView
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -553,6 +555,10 @@ struct PokedexGamingExtensionView: View {
             if appStore.connection == .online {
                 Task { await coordinator.syncWithLauncher(appStore) }
             }
+        }
+        .onDisappear {
+            deviceTransitionTask?.cancel()
+            deviceTransitionTask = nil
         }
         .sheet(isPresented: $showToolsSheet) {
             pokedexToolsSheet
@@ -571,12 +577,27 @@ struct PokedexGamingExtensionView: View {
 
     private func openPokedexDevice() {
         triggerHardwareFeedback(chime: 1114)
-        openingPulse = true
-        withAnimation(.easeOut(duration: 0.12)) { ledStage = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            withAnimation(.easeOut(duration: 0.12)) { ledStage = 2 }
+        deviceTransitionTask?.cancel()
+        if reduceMotion {
+            openingPulse = false
+            ledStage = 3
+            lidOpenProgress = 1.0
+            withAnimation(.easeOut(duration: 0.12)) {
+                coordinator.isDeviceOpen = true
+                screenPowerOn = true
+            }
+            return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+        withAnimation(.easeInOut(duration: 0.24)) {
+            openingPulse = true
+            ledStage = 1
+        }
+        deviceTransitionTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.12)) { ledStage = 2 }
+            try? await Task.sleep(nanoseconds: 70_000_000)
+            guard !Task.isCancelled else { return }
             lidOpenProgress = 0.18
             screenPowerOn = false
             withAnimation(.spring(response: 0.44, dampingFraction: 0.78)) {
@@ -586,17 +607,27 @@ struct PokedexGamingExtensionView: View {
                 lidOpenProgress = 1.0
                 ledStage = 3
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.22)) {
                 openingPulse = false
-                withAnimation(.easeIn(duration: 0.22)) {
-                    screenPowerOn = true
-                }
+                screenPowerOn = true
             }
         }
     }
 
     private func closePokedexDevice() {
         triggerHardwareFeedback(chime: 1105)
+        deviceTransitionTask?.cancel()
+        if reduceMotion {
+            withAnimation(.easeOut(duration: 0.12)) {
+                screenPowerOn = false
+                coordinator.isDeviceOpen = false
+                ledStage = 0
+                lidOpenProgress = 0
+            }
+            return
+        }
         withAnimation(.easeOut(duration: 0.14)) {
             screenPowerOn = false
             ledStage = 1
@@ -604,7 +635,9 @@ struct PokedexGamingExtensionView: View {
         withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
             lidOpenProgress = 0.05
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+        deviceTransitionTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
             withAnimation(.easeInOut(duration: 0.18)) {
                 coordinator.isDeviceOpen = false
                 ledStage = 0
@@ -746,7 +779,7 @@ struct PokedexGamingExtensionView: View {
             rightKantoFlipCover
                 .frame(maxWidth: .infinity)
                 .rotation3DEffect(
-                    .degrees((1.0 - lidOpenProgress) * -76.0),
+                    .degrees(reduceMotion ? 0 : (1.0 - lidOpenProgress) * -76.0),
                     axis: (x: 0, y: 1, z: 0),
                     anchor: .leading,
                     perspective: 0.42
@@ -1039,6 +1072,9 @@ struct PokedexGamingExtensionView: View {
                     }
                     .padding(8)
                 }
+                .id(entry.nationalDexNumber)
+                .transition(.opacity)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: entry.nationalDexNumber)
                 .opacity(screenPowerOn ? 1 : 0)
             } else {
                 Text("Nenhuma espécie")
@@ -1139,7 +1175,7 @@ struct PokedexGamingExtensionView: View {
                                 }
                             }
                             .onChange(of: coordinator.selectedDexNumber) { nextDex in
-                                withAnimation(.easeInOut(duration: 0.18)) {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                                     proxy.scrollTo(nextDex, anchor: .center)
                                 }
                             }
@@ -1220,7 +1256,12 @@ struct PokedexGamingExtensionView: View {
 
     private func kantoRegionButton(scope: String, title: String) -> some View {
         let selected = coordinator.selectedScope == scope
-        return Button { coordinator.selectScope(scope) } label: {
+        return Button {
+            triggerHardwareFeedback(chime: 1104)
+            withAnimation(reduceMotion ? .easeOut(duration: 0.1) : .easeInOut(duration: 0.18)) {
+                coordinator.selectScope(scope)
+            }
+        } label: {
             Text(title.uppercased())
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(selected ? Color.white : Color(red: 0.55, green: 0.72, blue: 0.64))
@@ -1228,7 +1269,7 @@ struct PokedexGamingExtensionView: View {
                 .padding(.vertical, 6)
                 .background(selected ? Color(red: 0.12, green: 0.23, blue: 0.20) : Color.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 4))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KantoTactileButtonStyle())
         .accessibilityIdentifier("pokedex-region-\(scope)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -1274,6 +1315,8 @@ struct PokedexGamingExtensionView: View {
             Text(value)
                 .font(.system(size: 11, weight: .black, design: .monospaced))
                 .foregroundStyle(tint)
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: value)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -1700,10 +1743,13 @@ private struct KantoSteppedCornerStroke: Shape {
 }
 
 private struct KantoTactileButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .offset(y: configuration.isPressed ? 1.5 : 0)
-            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
+            .offset(y: configuration.isPressed && !reduceMotion ? 1.5 : 0)
+            .opacity(configuration.isPressed ? 0.90 : 1.0)
+            .animation(reduceMotion ? .easeOut(duration: 0.06) : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }

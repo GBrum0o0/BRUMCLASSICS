@@ -16,6 +16,7 @@ enum AchievementGameSearch {
 struct AchievementsView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var pocket: PocketClassicsStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var closestFirst = true
     @State private var searchText = ""
     private var games: [Game] {
@@ -41,18 +42,23 @@ struct AchievementsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 PageHeader(kicker: "PROGRESSO", title: "Conquistas", subtitle: "Modernos e CLASSICS em uma só jornada")
-                Toggle("Mais perto de 100% primeiro", isOn: $closestFirst).font(.subheadline.bold()).tint(BrumTheme.primary).padding(.vertical, 8)
+                Toggle("Mais perto de 100% primeiro", isOn: $closestFirst)
+                    .font(.subheadline.bold())
+                    .tint(BrumTheme.primary)
+                    .padding(.vertical, 8)
+                    .onChange(of: closestFirst) { _ in AppHaptics.select() }
                 if !pocketGames.isEmpty {
                     BrumSectionLabel(text: "CLASSICS NO IPHONE · RETROACHIEVEMENTS")
                     ForEach(pocketGames) { game in
                         if let progress = game.progress {
                             NavigationLink { PocketGameView(id: game.id) } label: { SettingsRow(icon: "trophy", title: progress.title, detail: "\(progress.unlocked)/\(progress.achievements.count) · \(progress.username)") }
+                                .buttonStyle(BrumCardButtonStyle())
                         }
                     }
                     Text("Progresso da conta, compartilhado entre dispositivos. Os cartões abaixo representam a biblioteca do PC; não somamos as duas listas.").font(.caption).foregroundStyle(BrumTheme.muted)
                 }
                 ForEach(games) { game in
-                    Button { store.selectedGame = game } label: {
+                    Button { AppHaptics.select(); store.selectedGame = game } label: {
                         BrumCard {
                             HStack(spacing: 14) {
                                 GameCoverView(game: game, cornerRadius: 7).frame(width: 70, height: 98)
@@ -65,7 +71,7 @@ struct AchievementsView: View {
                                 }
                             }
                         }
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(BrumCardButtonStyle())
                 }
                 if !hasResults {
                     BrumCard {
@@ -77,6 +83,7 @@ struct AchievementsView: View {
                     }
                 }
             }
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.86), value: "\(closestFirst)|\(searchText)")
             .padding(.horizontal, 20)
             .padding(.top, 20)
             .padding(.bottom, 36)

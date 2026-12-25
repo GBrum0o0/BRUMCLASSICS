@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LibraryView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var scope = "Todos"
     @State private var installedOnly = false
@@ -25,6 +26,10 @@ struct LibraryView: View {
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    private var filterSignature: String {
+        "\(scope)|\(installedOnly)|\(platform)|\(genre)|\(status)|\(progress)|\(query)"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -44,6 +49,7 @@ struct LibraryView: View {
                 if games.isEmpty { VStack(spacing: 12) { Image(systemName: "magnifyingglass").font(.largeTitle).foregroundStyle(BrumTheme.muted); Text("Nenhum jogo encontrado").font(.headline).foregroundStyle(BrumTheme.text); Text("Altere os filtros ou sincronize novamente.").font(.subheadline).foregroundStyle(BrumTheme.muted) }.frame(maxWidth: .infinity).padding(.vertical, 70) }
                 else { LazyVGrid(columns: columns, spacing: 22) { ForEach(games) { GameTile(game: $0) } } }
             }
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.86), value: filterSignature)
             .padding(.horizontal, 20)
             .padding(.top, 20)
             .padding(.bottom, 36)
@@ -56,11 +62,30 @@ struct LibraryView: View {
 }
 
 struct FilterChip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String; let selected: Bool; let action: () -> Void
-    var body: some View { Button(action: action) { Text(title.uppercased()).font(.caption.bold()).padding(.horizontal, 16).padding(.vertical, 11).foregroundStyle(selected ? Color.black : BrumTheme.text).background(selected ? BrumTheme.primary : BrumTheme.surface).clipShape(Capsule()).overlay(Capsule().stroke(selected ? Color.clear : BrumTheme.line)) }.buttonStyle(.plain) }
+    var body: some View {
+        Button {
+            AppHaptics.select()
+            withAnimation(reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.24, dampingFraction: 0.82)) {
+                action()
+            }
+        } label: {
+            Text(title.uppercased())
+                .font(.caption.bold())
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .foregroundStyle(selected ? Color.black : BrumTheme.text)
+                .background(selected ? BrumTheme.primary : BrumTheme.surface)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(selected ? Color.clear : BrumTheme.line))
+        }
+        .buttonStyle(BrumPressButtonStyle())
+    }
 }
 
 struct PageHeader: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let kicker: String; let title: String; let subtitle: String
     var showsProfileButton: Bool = true
     var body: some View {
@@ -72,7 +97,12 @@ struct PageHeader: View {
             }
             Text(title).font(.system(size: 36, weight: .black)).foregroundStyle(BrumTheme.text).padding(.top, 18)
             HStack {
-                Text(subtitle.uppercased()).font(.caption.bold()).tracking(1).foregroundStyle(BrumTheme.muted)
+                Text(subtitle.uppercased())
+                    .font(.caption.bold())
+                    .tracking(1)
+                    .foregroundStyle(BrumTheme.muted)
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: subtitle)
                 Spacer()
                 Text(kicker).font(.caption2.bold()).tracking(1.7).foregroundStyle(BrumTheme.muted)
             }

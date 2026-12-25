@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 struct GamingModeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var pocket: PocketClassicsStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var sectionTabNamespace
+    @Namespace private var consoleChipNamespace
     @Binding var selection: Int
     @State private var selectedGame: Game?
     @State private var selectedROM: ROMFolderGame?
@@ -22,6 +25,11 @@ struct GamingModeView: View {
     @State private var driveActionError = ""
     @State private var searchQuery = ""
     @State private var selectedConsole = "all"
+    @State private var focusedEntryID: String?
+    @State private var hasConnectedController = false
+    @State private var lastControllerMoveUptime: TimeInterval = 0
+    @State private var lastControllerAButton = false
+    @State private var lastControllerYButton = false
     private let columns = [GridItem(.adaptive(minimum: 135), spacing: 16)]
     private var favoriteIDs: Set<String> {
         guard let data = favoritesJSON.data(using: .utf8),
@@ -57,6 +65,15 @@ struct GamingModeView: View {
     private var hasActiveFilters: Bool {
         !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedConsole != "all"
     }
+    private var focusedEntry: GamingCatalogEntry? {
+        if let focusedEntryID, let match = filteredEntries.first(where: { $0.id == focusedEntryID }) {
+            return match
+        }
+        return filteredEntries.first
+    }
+    private var hasPresentedOverlay: Bool {
+        selectedGame != nil || selectedROM != nil || selectedDriveItem != nil || quickRemoteTarget != nil
+    }
 
     private func refreshCatalog() {
         catalogSnapshot = GamingModeCatalog.buildSnapshot(
@@ -83,111 +100,147 @@ struct GamingModeView: View {
     var body: some View {
         VStack(spacing: 0) {
             GamingHeader {
-                Button { GamingOrientation.request(.portrait); selection = 0 } label: {
+                Button {
+                    AppHaptics.select()
+                    GamingOrientation.request(.portrait)
+                    selection = 0
+                } label: {
                     HStack(spacing: 10) {
                         BrumLogo(compact: true)
                         Text("BRUMCLASSICS+").font(.caption.bold()).tracking(1.2)
                     }.foregroundStyle(BrumTheme.text)
-                }.buttonStyle(.plain).accessibilityIdentifier("gaming-mode-exit")
+                }.buttonStyle(BrumPressButtonStyle()).accessibilityIdentifier("gaming-mode-exit")
             }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            libraryTab("JOGADOS RECENTEMENTE", selected: activeSection == .recent) { activeSection = .recent }
-                                .accessibilityIdentifier("gaming-mode-recent")
-                            libraryTab("BIBLIOTECA", selected: activeSection == .library) { activeSection = .library }
-                                .accessibilityIdentifier("gaming-mode-library")
-                            libraryTab("EXTENSÕES", selected: activeSection == .extensions) { activeSection = .extensions }
-                                .accessibilityIdentifier("gaming-mode-extensions")
-                        }
-                    }
-                    if let activeRemote = store.activeRemoteGamepadSession {
-                        BrumCard {
+            ZStack(alignment: .top) {
+                if activeSection != .extensions, let backdropEntry = focusedEntry {
+                    GamingBackdropStrip(artwork: artwork(for: backdropEntry), entryID: backdropEntry.id)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
-                                Image(systemName: "gamecontroller.fill")
-                                    .font(.title3)
-                                    .foregroundStyle(BrumTheme.primary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Sessão ativa no PC pareado (P\(activeRemote.playerNumber))")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(BrumTheme.primary)
-                                    Text(activeRemote.gameTitle.isEmpty ? "Jogo em execução no computador" : activeRemote.gameTitle)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(BrumTheme.text)
-                                }
-                                Spacer()
-                                Button("CONECTAR GAMEPAD") {
-                                    quickRemoteTarget = activeRemote
-                                }.buttonStyle(PrimaryButtonStyle())
+                                libraryTab("JOGADOS RECENTEMENTE", id: "recent", selected: activeSection == .recent) { activeSection = .recent }
+                                    .accessibilityIdentifier("gaming-mode-recent")
+                                libraryTab("BIBLIOTECA", id: "library", selected: activeSection == .library) { activeSection = .library }
+                                    .accessibilityIdentifier("gaming-mode-library")
+                                libraryTab("EXTENSÕES", id: "extensions", selected: activeSection == .extensions) { activeSection = .extensions }
+                                    .accessibilityIdentifier("gaming-mode-extensions")
                             }
                         }
-                    }
-                    if activeSection == .extensions {
-                        PokedexGamingExtensionView()
-                    } else if activeBaseEntries.isEmpty {
-                        BrumCard {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Nenhum jogo pronto").font(.headline).foregroundStyle(BrumTheme.text)
-                                Text("Toque na engrenagem acima para selecionar uma pasta de ROMs ou instale um jogo no computador.")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    } else {
-                        gamingSearchAndFilterBar
-                        if !driveActionError.isEmpty {
-                            Text(driveActionError).font(.caption).foregroundStyle(.orange)
-                        }
-                        if let featured = filteredEntries.first {
-                            let driveOption = featuredDriveItem(for: featured)
-                            GamingHero(title: featured.title, platform: platform(for: featured), artwork: artwork(for: featured)) {
-                                HStack(spacing: 10) {
-                                    Button("VER DETALHES") { open(featured) }
-                                        .buttonStyle(PrimaryButtonStyle()).frame(maxWidth: 180)
-                                    if let driveOption {
-                                        let busy = downloadingDriveIDs.contains(driveOption.id)
-                                        Button {
-                                            startOrCancelDriveDownload(driveOption)
-                                        } label: {
-                                            Label(busy ? "BAIXANDO…" : "BAIXAR", systemImage: busy ? "xmark.circle.fill" : "arrow.down.circle.fill")
-                                                .font(.caption.bold())
-                                                .padding(.horizontal, 14)
-                                                .frame(minHeight: 44)
-                                        }
-                                        .buttonStyle(.borderedProminent)
-                                        .tint(busy ? .orange : .cyan)
-                                        .foregroundStyle(.black)
-                                        .accessibilityIdentifier("gaming-hero-drive-download")
-                                    }
-                                }
-                            }
-                            let title = (activeSection == .library || recentEntries.isEmpty) ? "Biblioteca" : "Jogos recentes e favoritos"
-                            gameSection(title: title) { ForEach(filteredEntries) { entryTile($0) } }
-                        } else {
+                        if let activeRemote = store.activeRemoteGamepadSession {
                             BrumCard {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("Nenhum jogo encontrado").font(.headline).foregroundStyle(BrumTheme.text)
-                                    Text("Nenhum clássico corresponde à pesquisa ou ao console selecionado.")
-                                        .font(.subheadline).foregroundStyle(.secondary)
-                                    if hasActiveFilters {
-                                        Button("Limpar pesquisa e filtros") {
-                                            searchQuery = ""
-                                            selectedConsole = "all"
-                                        }
-                                        .buttonStyle(PrimaryButtonStyle())
-                                        .frame(maxWidth: 240)
+                                HStack(spacing: 12) {
+                                    Image(systemName: "gamecontroller.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(BrumTheme.primary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Sessão ativa no PC pareado (P\(activeRemote.playerNumber))")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(BrumTheme.primary)
+                                        Text(activeRemote.gameTitle.isEmpty ? "Jogo em execução no computador" : activeRemote.gameTitle)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(BrumTheme.text)
                                     }
+                                    Spacer()
+                                    Button("CONECTAR GAMEPAD") {
+                                        AppHaptics.impact(.medium)
+                                        quickRemoteTarget = activeRemote
+                                    }.buttonStyle(PrimaryButtonStyle())
+                                }
+                            }
+                        }
+                        if activeSection == .extensions {
+                            PokedexGamingExtensionView()
+                        } else if activeBaseEntries.isEmpty {
+                            BrumCard {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Nenhum jogo pronto").font(.headline).foregroundStyle(BrumTheme.text)
+                                    Text("Toque na engrenagem acima para selecionar uma pasta de ROMs ou instale um jogo no computador.")
+                                        .font(.subheadline).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             }
+                        } else {
+                            gamingSearchAndFilterBar
+                            if !driveActionError.isEmpty {
+                                Text(driveActionError).font(.caption).foregroundStyle(.orange)
+                            }
+                            if let featured = focusedEntry {
+                                let driveOption = featuredDriveItem(for: featured)
+                                GamingHero(title: featured.title, platform: platform(for: featured), artwork: artwork(for: featured)) {
+                                    HStack(spacing: 10) {
+                                        Button("VER DETALHES") {
+                                            AppHaptics.select()
+                                            open(featured)
+                                        }
+                                        .buttonStyle(PrimaryButtonStyle()).frame(maxWidth: 180)
+                                        if let driveOption {
+                                            let busy = downloadingDriveIDs.contains(driveOption.id)
+                                            Button {
+                                                AppHaptics.select()
+                                                startOrCancelDriveDownload(driveOption)
+                                            } label: {
+                                                Label(busy ? "BAIXANDO…" : "BAIXAR", systemImage: busy ? "xmark.circle.fill" : "arrow.down.circle.fill")
+                                                    .font(.caption.bold())
+                                                    .padding(.horizontal, 14)
+                                                    .frame(minHeight: 44)
+                                            }
+                                            .buttonStyle(.borderedProminent)
+                                            .tint(busy ? .orange : .cyan)
+                                            .foregroundStyle(.black)
+                                            .accessibilityIdentifier("gaming-hero-drive-download")
+                                        }
+                                    }
+                                }
+                                .id(featured.id)
+                                .transition(.opacity)
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: featured.id)
+
+                                let title = (activeSection == .library || recentEntries.isEmpty) ? "Biblioteca" : "Jogos recentes e favoritos"
+                                gameSection(title: title) { ForEach(filteredEntries) { entryTile($0) } }
+                            } else {
+                                BrumCard {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text("Nenhum jogo encontrado").font(.headline).foregroundStyle(BrumTheme.text)
+                                        Text("Nenhum clássico corresponde à pesquisa ou ao console selecionado.")
+                                            .font(.subheadline).foregroundStyle(.secondary)
+                                        if hasActiveFilters {
+                                            Button("Limpar pesquisa e filtros") {
+                                                AppHaptics.select()
+                                                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.84)) {
+                                                    searchQuery = ""
+                                                    selectedConsole = "all"
+                                                }
+                                            }
+                                            .buttonStyle(PrimaryButtonStyle())
+                                            .frame(maxWidth: 240)
+                                        }
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
                         }
-                    }
-                }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 32).frame(maxWidth: 1200, alignment: .leading).frame(maxWidth: .infinity)
+                    }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 32).frame(maxWidth: 1200, alignment: .leading).frame(maxWidth: .infinity)
+                }
             }
         }
         .background(BrumTheme.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             refreshCatalog()
+            hasConnectedController = !GCController.controllers().filter { !$0.isSnapshot }.isEmpty
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect).receive(on: RunLoop.main)) { _ in
+            hasConnectedController = !GCController.controllers().filter { !$0.isSnapshot }.isEmpty
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidDisconnect).receive(on: RunLoop.main)) { _ in
+            hasConnectedController = !GCController.controllers().filter { !$0.isSnapshot }.isEmpty
+        }
+        .task(id: hasConnectedController && !hasPresentedOverlay && activeSection != .extensions) {
+            guard hasConnectedController && !hasPresentedOverlay && activeSection != .extensions else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                if Task.isCancelled { return }
+                pollControllerFocusNavigation()
+            }
         }
         .task {
             GamingOrientation.request(.landscape)
@@ -249,14 +302,18 @@ struct GamingModeView: View {
 
                 if hasActiveFilters {
                     Button("Limpar filtros") {
-                        searchQuery = ""
-                        selectedConsole = "all"
+                        AppHaptics.select()
+                        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.84)) {
+                            searchQuery = ""
+                            selectedConsole = "all"
+                        }
                     }
                     .font(.caption.bold())
                     .foregroundStyle(BrumTheme.primary)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 42)
                     .background(BrumTheme.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    .buttonStyle(BrumPressButtonStyle())
                     .accessibilityIdentifier("gaming-mode-clear-filters")
                 }
             }
@@ -267,17 +324,30 @@ struct GamingModeView: View {
                         ForEach(consoleOptions) { option in
                             let selected = selectedConsole == option.id
                             Button {
-                                selectedConsole = option.id
+                                guard selectedConsole != option.id else { return }
+                                AppHaptics.select()
+                                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.84)) {
+                                    selectedConsole = option.id
+                                }
                             } label: {
                                 Text(option.id == "all" ? option.label : "\(option.label) (\(option.count))")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(selected ? Color.black : BrumTheme.text)
                                     .padding(.horizontal, 12)
                                     .frame(minHeight: 34)
-                                    .background(selected ? BrumTheme.primary : BrumTheme.surface, in: Capsule())
+                                    .background {
+                                        if selected {
+                                            Capsule()
+                                                .fill(BrumTheme.primary)
+                                                .matchedGeometryEffect(id: "gamingConsoleChip", in: consoleChipNamespace)
+                                        } else {
+                                            Capsule()
+                                                .fill(BrumTheme.surface)
+                                        }
+                                    }
                                     .overlay(Capsule().stroke(selected ? BrumTheme.primary : Color.white.opacity(0.1), lineWidth: 1))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(BrumPressButtonStyle())
                             .accessibilityIdentifier("gaming-mode-console-\(option.id)")
                         }
                     }
@@ -286,20 +356,64 @@ struct GamingModeView: View {
         }
     }
 
-    private func libraryTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func libraryTab(_ title: String, id: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            AppHaptics.select()
+            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.82)) {
+                action()
+            }
+        } label: {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(selected ? BrumTheme.primary : BrumTheme.text)
                 .padding(.horizontal, 12).frame(minHeight: 44)
-                .background(selected ? BrumTheme.primary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-        }.buttonStyle(.plain)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(BrumTheme.primary.opacity(0.12))
+                            .matchedGeometryEffect(id: "gamingSectionIndicator", in: sectionTabNamespace)
+                    }
+                }
+        }.buttonStyle(BrumPressButtonStyle())
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func pollControllerFocusNavigation() {
+        guard let pad = GCController.controllers().first(where: { !$0.isSnapshot })?.extendedGamepad,
+              !filteredEntries.isEmpty else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let aPressed = pad.buttonA.isPressed
+        let yPressed = pad.buttonY.isPressed
+        defer {
+            lastControllerAButton = aPressed
+            lastControllerYButton = yPressed
+        }
+
+        let dx = pad.dpad.right.isPressed ? 1 : (pad.dpad.left.isPressed ? -1 : (pad.leftThumbstick.xAxis.value > 0.55 ? 1 : (pad.leftThumbstick.xAxis.value < -0.55 ? -1 : 0)))
+        if dx != 0 && (now - lastControllerMoveUptime) >= 0.18 {
+            lastControllerMoveUptime = now
+            let currentIdx = focusedEntryID.flatMap { id in filteredEntries.firstIndex(where: { $0.id == id }) } ?? 0
+            let nextIdx = max(0, min(filteredEntries.count - 1, currentIdx + dx))
+            if nextIdx != currentIdx || focusedEntryID == nil {
+                AppHaptics.select()
+                withAnimation(reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.24, dampingFraction: 0.82)) {
+                    focusedEntryID = filteredEntries[nextIdx].id
+                }
+            }
+        }
+        if aPressed && !lastControllerAButton, let target = focusedEntry {
+            AppHaptics.impact(.light)
+            open(target)
+        }
+        if yPressed && !lastControllerYButton, let target = focusedEntry {
+            toggleFavorite(target)
+        }
+    }
+
     private func open(_ entry: GamingCatalogEntry) {
+        focusedEntryID = entry.id
         switch entry {
         case .local(let rom, _): selectedROM = rom
         case .computer(let game):
@@ -393,6 +507,7 @@ struct GamingModeView: View {
 
     @ViewBuilder private func entryTile(_ entry: GamingCatalogEntry) -> some View {
         let fav = isFavorite(entry)
+        let isFocused = focusedEntryID == entry.id
         ZStack(alignment: .topTrailing) {
             switch entry {
             case .local(let rom, _):
@@ -407,7 +522,10 @@ struct GamingModeView: View {
                     platformLabel: platform(for: entry),
                     isPlayableOnPhone: playable,
                     opensDetails: true
-                ) { selectedROM = rom }
+                ) {
+                    focusedEntryID = entry.id
+                    selectedROM = rom
+                }
             case .computer(let game):
                 GamingGameTile(
                     game: game,
@@ -427,21 +545,29 @@ struct GamingModeView: View {
                     platformLabel: platform(for: entry),
                     isDownloading: downloadingDriveIDs.contains(item.id) || item.downloadStatus == "downloading",
                     progress: driveProgressByID[item.id],
-                    openDetails: { selectedDriveItem = item },
+                    openDetails: {
+                        focusedEntryID = entry.id
+                        selectedDriveItem = item
+                    },
                     onDownload: { startOrCancelDriveDownload(item) }
                 )
             }
-            Button { toggleFavorite(entry) } label: {
-                Image(systemName: fav ? "star.fill" : "star")
-                    .font(.headline).foregroundStyle(BrumTheme.primary)
-                    .padding(9).background(BrumTheme.surface).clipShape(Circle())
+            GamingFavoriteStarButton(isFavorite: fav, title: entry.title) {
+                toggleFavorite(entry)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(fav ? "Remover \(entry.title) dos favoritos" : "Favoritar \(entry.title)")
         }
+        .padding(4)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(isFocused ? BrumTheme.primary : Color.clear, lineWidth: isFocused ? 2 : 0)
+        )
+        .shadow(color: isFocused ? BrumTheme.primary.opacity(0.28) : .clear, radius: isFocused ? 10 : 0)
+        .scaleEffect(isFocused && !reduceMotion ? 1.02 : 1.0)
+        .animation(reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.26, dampingFraction: 0.8), value: isFocused)
     }
 
     private func toggleFavorite(_ entry: GamingCatalogEntry) {
+        AppHaptics.impact(.light)
         var next = favoriteIDs
         let canonicalKey = catalogSnapshot.canonicalIDByEntryID[entry.id].map { "canon:\($0)" }
         let currentlyFavorite = isFavorite(entry)
@@ -457,6 +583,65 @@ struct GamingModeView: View {
         }
         guard let data = try? JSONEncoder().encode(next.sorted()), let text = String(data: data, encoding: .utf8) else { return }
         favoritesJSON = text
+    }
+}
+
+private struct GamingBackdropStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let artwork: GamingArtwork
+    let entryID: String
+
+    var body: some View {
+        ZStack {
+            artwork
+                .id(entryID)
+                .blur(radius: 28)
+                .opacity(0.22)
+                .scaleEffect(1.06)
+                .transition(.opacity)
+            LinearGradient(
+                colors: [BrumTheme.background.opacity(0.25), BrumTheme.background.opacity(0.86), BrumTheme.background],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .frame(height: 210)
+        .clipped()
+        .drawingGroup()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.30), value: entryID)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct GamingFavoriteStarButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isFavorite: Bool
+    let title: String
+    let action: () -> Void
+    @State private var pulsing = false
+
+    var body: some View {
+        Button {
+            action()
+            guard !reduceMotion else { return }
+            pulsing = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                pulsing = false
+            }
+        } label: {
+            Image(systemName: isFavorite ? "star.fill" : "star")
+                .font(.headline)
+                .foregroundStyle(BrumTheme.primary)
+                .scaleEffect(pulsing ? 1.26 : 1.0)
+                .padding(9)
+                .background(BrumTheme.surface)
+                .clipShape(Circle())
+                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.56), value: pulsing)
+                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: isFavorite)
+        }
+        .buttonStyle(BrumPressButtonStyle(pressedScale: 0.90, pressedOpacity: 0.88))
+        .accessibilityLabel(isFavorite ? "Remover \(title) dos favoritos" : "Favoritar \(title)")
     }
 }
 
@@ -1875,12 +2060,18 @@ private struct GamingGameTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
-                Button(action: openDetails) {
+                Button {
+                    AppHaptics.select()
+                    openDetails()
+                } label: {
                     GameCoverView(game: game, cornerRadius: 11).aspectRatio(0.72, contentMode: .fit)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BrumCardButtonStyle())
                 if let driveItem {
-                    Button(action: onDownload) {
+                    Button {
+                        AppHaptics.select()
+                        onDownload()
+                    } label: {
                         ZStack {
                             Circle().fill(BrumTheme.background.opacity(0.9))
                             Circle().stroke((isDownloading ? Color.orange : Color.cyan).opacity(0.75), lineWidth: 1)
@@ -1894,13 +2085,16 @@ private struct GamingGameTile: View {
                         }
                         .frame(width: 34, height: 34)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BrumPressButtonStyle())
                     .padding(8)
                     .accessibilityLabel(isDownloading ? "Baixando \(driveItem.title)" : "Baixar \(driveItem.title) do Google Drive")
                     .accessibilityIdentifier("gaming-pc-drive-download-\(driveItem.id)")
                 }
             }
-            Button(action: openDetails) {
+            Button {
+                AppHaptics.select()
+                openDetails()
+            } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(game.platform.uppercased()).font(.caption2.bold()).tracking(1).foregroundStyle(BrumTheme.muted)
                     Text(game.title).font(.subheadline.bold()).foregroundStyle(BrumTheme.text).lineLimit(2).multilineTextAlignment(.leading)
@@ -1911,7 +2105,7 @@ private struct GamingGameTile: View {
                         .foregroundStyle(isDownloading ? Color.orange : (driveItem != nil ? Color.cyan : BrumTheme.muted))
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(BrumCardButtonStyle())
         }
     }
 }
@@ -1932,7 +2126,10 @@ private struct GamingDriveTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
-                Button(action: openDetails) {
+                Button {
+                    AppHaptics.select()
+                    openDetails()
+                } label: {
                     if let matchedPC, !matchedPC.artworkPath.isEmpty {
                         GameCoverView(game: matchedPC, cornerRadius: 11).aspectRatio(0.72, contentMode: .fit)
                     } else {
@@ -1951,11 +2148,14 @@ private struct GamingDriveTile: View {
                             }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BrumCardButtonStyle())
                 .accessibilityLabel("Ver detalhes de \(item.title)")
 
                 if supportedOnDevice {
-                    Button(action: onDownload) {
+                    Button {
+                        AppHaptics.select()
+                        onDownload()
+                    } label: {
                         ZStack {
                             Circle().fill(BrumTheme.background.opacity(0.9))
                             Circle().stroke((isDownloading ? Color.orange : Color.cyan).opacity(0.75), lineWidth: 1)
@@ -1969,14 +2169,17 @@ private struct GamingDriveTile: View {
                         }
                         .frame(width: 34, height: 34)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BrumPressButtonStyle())
                     .padding(8)
                     .accessibilityLabel(isDownloading ? "Cancelar download de \(item.title)" : "Baixar \(item.title) do Google Drive")
                     .accessibilityIdentifier("gaming-drive-download-\(item.id)")
                 }
             }
 
-            Button(action: openDetails) {
+            Button {
+                AppHaptics.select()
+                openDetails()
+            } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(platformLabel).font(.caption2.bold()).tracking(1).foregroundStyle(BrumTheme.muted)
                     Text(item.title).font(.subheadline.bold()).foregroundStyle(BrumTheme.text).lineLimit(2).multilineTextAlignment(.leading)
@@ -1996,7 +2199,7 @@ private struct GamingDriveTile: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(BrumCardButtonStyle())
         }
     }
 }
