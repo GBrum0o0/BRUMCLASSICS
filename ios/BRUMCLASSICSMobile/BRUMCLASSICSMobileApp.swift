@@ -175,14 +175,12 @@ struct RootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeInOut(duration: 0.18), value: selection)
 
             if selection != 2 {
                 GamingTabBar(selection: $selection)
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.30, dampingFraction: 0.86), value: selection == 2)
         .onChange(of: selection) { next in
             if next != 2 {
                 mountedTabs.insert(next)

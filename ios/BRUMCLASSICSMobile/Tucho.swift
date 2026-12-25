@@ -38,6 +38,7 @@ struct TuchoPreferencesSection: View {
                     Text(mode.label).tag(mode)
                 }
             }
+            .pickerStyle(.navigationLink)
             .accessibilityIdentifier("tucho-presence")
             Toggle("Silenciar reações", isOn: $muted)
                 .accessibilityIdentifier("tucho-mute")
@@ -212,7 +213,6 @@ private struct TuchoPanel: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var pocket: PocketClassicsStore
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var presentedGame: Game?
 
@@ -232,7 +232,6 @@ private struct TuchoPanel: View {
                     .accessibilityIdentifier("tucho-search")
                 if !search.isEmpty {
                     searchResults
-                        .transition(.opacity)
                 }
                 if let open {
                     Button("Abrir biblioteca") { AppHaptics.select(); open(.tab(1)) }
@@ -250,7 +249,6 @@ private struct TuchoPanel: View {
                 NavigationLink("Diagnóstico de sincronização") { MobileDiagnosticsView() }
             }
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.1) : .easeInOut(duration: 0.18), value: search)
         .scrollContentBackground(.hidden)
         .background(BrumTheme.background)
         .navigationTitle("Tucho")
