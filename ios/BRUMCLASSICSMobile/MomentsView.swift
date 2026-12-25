@@ -8,6 +8,7 @@ struct MomentsView: View {
     }
 
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: BrumMoment?
     @State private var filter: Filter = .all
     private let columns = [GridItem(.adaptive(minimum: 155), spacing: 12)]
@@ -31,8 +32,10 @@ struct MomentsView: View {
                         }
                         Spacer()
                         Text("\(visibleMoments.count)")
-                            .font(.caption.bold())
+                            .font(.caption.bold().monospacedDigit())
                             .foregroundStyle(BrumTheme.muted)
+                            .contentTransition(.numericText())
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: visibleMoments.count)
                     }
                     .padding(.horizontal, 16)
                 }
@@ -60,13 +63,19 @@ struct MomentsView: View {
                 } else {
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(visibleMoments) { moment in
-                            MomentTile(moment: moment)
-                                .onTapGesture { selected = moment }
+                            Button {
+                                AppHaptics.select()
+                                selected = moment
+                            } label: {
+                                MomentTile(moment: moment)
+                            }
+                            .buttonStyle(BrumCardButtonStyle())
                         }
                     }
                     .padding(.horizontal, 16)
                 }
             }
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.86), value: filter)
             .padding(.top, 14)
             .padding(.bottom, 32)
         }
@@ -78,6 +87,7 @@ struct MomentsView: View {
 
 struct MomentTile: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let moment: BrumMoment
     @State private var image: UIImage?
 
@@ -87,11 +97,12 @@ struct MomentTile: View {
                 ZStack {
                     BrumTheme.elevated
                     if let image {
-                        Image(uiImage: image).resizable().scaledToFill()
+                        Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
                     } else {
                         Image(systemName: "photo").foregroundStyle(BrumTheme.muted)
                     }
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: image != nil)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .clipped()
@@ -229,9 +240,13 @@ struct MomentEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Salvar") { Task { await store.updateMoment(value); dismiss() } }
+                    Button("Salvar") {
+                        AppHaptics.success()
+                        Task { await store.updateMoment(value); dismiss() }
+                    }
                 }
             }
+            .onChange(of: value.favorite) { _ in AppHaptics.select() }
             .task { image = await store.momentImage(value) }
         }
     }

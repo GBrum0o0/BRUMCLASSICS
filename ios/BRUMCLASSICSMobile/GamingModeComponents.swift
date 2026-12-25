@@ -143,9 +143,12 @@ struct TopControlAndSettingsActions: View {
     }
 
     private func icon(_ name: String, label: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            AppHaptics.select()
+            action()
+        } label: {
             TopBarIconBadge(systemName: name, highlighted: highlighted)
-        }.buttonStyle(.plain).accessibilityLabel(label)
+        }.buttonStyle(BrumPressButtonStyle()).accessibilityLabel(label)
     }
 
     private var controllerList: some View {
@@ -250,6 +253,7 @@ struct GamingHeader<Leading: View>: View {
 
 struct GamingArtwork: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var game: Game? = nil
     var rom: ROMFolderGame? = nil
     @State private var image: UIImage?
@@ -261,8 +265,10 @@ struct GamingArtwork: View {
                     .resizable().scaledToFill()
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
                     .clipped()
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: image != nil)
         .task(id: [game?.id, game?.artworkPath, rom?.id].compactMap { $0 }.joined(separator: "|")) {
             image = nil
             if let game, !game.artworkPath.isEmpty, let picture = await store.image(for: game) {
@@ -300,6 +306,7 @@ struct GamingHero<Content: View>: View {
                 LinearGradient(colors: [.clear, BrumTheme.background.opacity(0.9)],
                                startPoint: .top, endPoint: .bottom)
             }
+            .drawingGroup()
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }

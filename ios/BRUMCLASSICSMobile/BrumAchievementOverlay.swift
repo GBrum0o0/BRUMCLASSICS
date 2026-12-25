@@ -4,7 +4,7 @@ import UIKit
 enum BrumOverlayClientMetadata {
     static var userAgent: String {
         let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
-            .flatMap { $0.isEmpty ? nil : $0 } ?? "0.49.1"
+            .flatMap { $0.isEmpty ? nil : $0 } ?? "0.49.2"
         return "BRUMCLASSICSMobile/\(version)"
     }
 }
@@ -259,6 +259,10 @@ final class BrumAchievementOverlayCoordinator: ObservableObject {
         guard activeTask == nil, !queue.isEmpty else { return }
         let next = queue.removeFirst()
         current = next
+        if AppHaptics.isEmulationHapticsEnabled {
+            if next.isShinyDiscovery { AppHaptics.impact(.medium) }
+            AppHaptics.success()
+        }
         activeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4.2))
             guard !Task.isCancelled, let self else { return }
@@ -684,6 +688,10 @@ final class BrumAchievementCardView: UIView {
         cardView.layer.zPosition = 1000
         cardView.configure(with: next)
         cardView.isHidden = false
+        if AppHaptics.isEmulationHapticsEnabled {
+            if next.isShinyDiscovery { AppHaptics.impact(.medium) }
+            AppHaptics.success()
+        }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         cardView.alpha = 0
         cardView.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 24, y: -4).scaledBy(x: 0.98, y: 0.98)
@@ -729,6 +737,7 @@ final class BrumAchievementCardView: UIView {
 
 struct BrumAchievementOverlayContainer: View {
     @ObservedObject var coordinator = BrumAchievementOverlayCoordinator.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack {
@@ -737,7 +746,7 @@ struct BrumAchievementOverlayContainer: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 10)
                     .transition(
-                        UIAccessibility.isReduceMotionEnabled
+                        reduceMotion
                             ? .opacity
                             : .asymmetric(
                                 insertion: .move(edge: .trailing).combined(with: .opacity).combined(with: .scale(scale: 0.98)),
@@ -748,7 +757,7 @@ struct BrumAchievementOverlayContainer: View {
             Spacer()
         }
         .animation(
-            UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.86),
+            reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.86),
             value: coordinator.current?.eventID
         )
         .allowsHitTesting(false)

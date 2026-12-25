@@ -115,6 +115,7 @@ private struct TuchoHomeButton: View {
 
     var body: some View {
         Button {
+            AppHaptics.impact(.light)
             opened = true
             clearReaction()
         } label: {
@@ -132,7 +133,7 @@ private struct TuchoHomeButton: View {
             .background(BrumTheme.elevated, in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BrumCardButtonStyle())
         .accessibilityLabel("Tucho, assistente Brum Classics")
         .accessibilityValue(status.message)
         .accessibilityIdentifier("tucho-home-access")
@@ -211,6 +212,7 @@ private struct TuchoPanel: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var pocket: PocketClassicsStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var presentedGame: Game?
 
@@ -230,16 +232,17 @@ private struct TuchoPanel: View {
                     .accessibilityIdentifier("tucho-search")
                 if !search.isEmpty {
                     searchResults
+                        .transition(.opacity)
                 }
                 if let open {
-                    Button("Abrir biblioteca") { open(.tab(1)) }
+                    Button("Abrir biblioteca") { AppHaptics.select(); open(.tab(1)) }
                         .accessibilityIdentifier("tucho-open-library")
                 }
             }
             Section("Atalhos") {
                 if let open {
-                    Button("Abrir Gaming Mode") { open(.tab(2)) }
-                    Button("Abrir Companion") { open(.tab(4)) }
+                    Button("Abrir Gaming Mode") { AppHaptics.select(); open(.tab(2)) }
+                    Button("Abrir Companion") { AppHaptics.select(); open(.tab(4)) }
                         .accessibilityIdentifier("tucho-open-companion")
                     NavigationLink("Configurações") { MobileSettingsView() }
                 }
@@ -247,6 +250,7 @@ private struct TuchoPanel: View {
                 NavigationLink("Diagnóstico de sincronização") { MobileDiagnosticsView() }
             }
         }
+        .animation(reduceMotion ? .easeOut(duration: 0.1) : .easeInOut(duration: 0.18), value: search)
         .scrollContentBackground(.hidden)
         .background(BrumTheme.background)
         .navigationTitle("Tucho")
@@ -303,7 +307,15 @@ private struct TuchoSprite: View {
     }
 
     private var canAnimate: Bool { animated && !reduceMotion }
-    private static let atlas = UIImage(named: "BrumMascotAtlas")?.cgImage
+    private static let cachedFrames: [[CGImage]] = {
+        guard let atlas = UIImage(named: "BrumMascotAtlas")?.cgImage,
+              atlas.width == 156, atlas.height == 392 else { return [] }
+        return (0..<14).map { row in
+            (0..<6).compactMap { col in
+                atlas.cropping(to: CGRect(x: col * 26, y: row * 28, width: 26, height: 28))
+            }
+        }
+    }()
 
     var body: some View {
         Group {
@@ -340,8 +352,10 @@ private struct TuchoSprite: View {
     }
 
     private func frame(_ pose: TuchoPose, index: Int) -> CGImage? {
-        guard let atlas = Self.atlas, atlas.width == 156, atlas.height == 392 else { return nil }
-        return atlas.cropping(to: CGRect(x: index * 26, y: pose.rawValue * 28, width: 26, height: 28))
+        guard pose.rawValue < Self.cachedFrames.count else { return nil }
+        let row = Self.cachedFrames[pose.rawValue]
+        guard index >= 0 && index < row.count else { return nil }
+        return row[index]
     }
 
     private func playFrames(_ pose: TuchoPose) async throws {

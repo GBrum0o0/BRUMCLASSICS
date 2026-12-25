@@ -4,14 +4,18 @@ struct HomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var pocket: PocketClassicsStore
     @Binding var selection: Int
+    private static let isoFractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let isoFormatter = ISO8601DateFormatter()
     private var lastPlayed: Game? { store.snapshot.games.filter { !$0.lastPlayedAt.isEmpty || ($0.playtimeMinutes ?? 0) > 0 }.sorted { $0.lastPlayedAt > $1.lastPlayedAt }.first }
     private var lastPocketGame: PocketClassic? { pocket.games.filter { $0.lastPlayedAt != nil }.sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }.first }
     private var showPocketAsLatest: Bool {
         guard let pocketDate = lastPocketGame?.lastPlayedAt else { return false }
         guard let stamp = lastPlayed?.lastPlayedAt, !stamp.isEmpty else { return true }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let remoteDate = fractional.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp) ?? .distantPast
+        let remoteDate = Self.isoFractionalFormatter.date(from: stamp) ?? Self.isoFormatter.date(from: stamp) ?? .distantPast
         return pocketDate > remoteDate
     }
     private var favorites: [Game] { Array(store.snapshot.games.filter(\.favorite).prefix(8)) }
@@ -29,7 +33,7 @@ struct HomeView: View {
                     } label: {
                         TopBarIconBadge(systemName: "person.crop.circle")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BrumPressButtonStyle())
                     .accessibilityLabel("Perfil")
                     .accessibilityIdentifier("profile-home-link")
                     TopControlAndSettingsActions(identifierPrefix: "home")
@@ -43,14 +47,15 @@ struct HomeView: View {
                     NavigationLink { NotificationsView() } label: {
                         SettingsRow(icon: "bell.fill", title: "NOTIFICAÇÕES", detail: notificationDetail)
                     }
+                    .buttonStyle(BrumCardButtonStyle())
                 }
                 if let active = store.activeGame, store.connection == .online {
-                    Button { selection = 4 } label: { CompanionCard(game: active) }.buttonStyle(.plain)
+                    Button { AppHaptics.select(); selection = 4 } label: { CompanionCard(game: active) }.buttonStyle(BrumCardButtonStyle())
                 }
                 if showPocketAsLatest, let lastPocketGame {
                     NavigationLink { PocketGameView(id: lastPocketGame.id) } label: {
                         PocketFeaturedGameCard(game: lastPocketGame, launcherGame: store.snapshot.games.first { $0.id == lastPocketGame.launcherGameID })
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(BrumCardButtonStyle())
                 } else if let lastPlayed { FeaturedGameCard(game: lastPlayed) }
                 RecentAchievementsStrip(items: Array(store.snapshot.recentAchievements.prefix(8)))
                 GameStrip(title: "FAVORITOS", games: favorites, empty: "Marque jogos como favoritos no launcher ou no perfil do jogo.")
@@ -201,7 +206,7 @@ struct FeaturedGameCard: View {
     @EnvironmentObject private var store: AppStore
     let game: Game
     var body: some View {
-        Button { store.selectedGame = game } label: {
+        Button { AppHaptics.select(); store.selectedGame = game } label: {
             BrumCard {
                 HStack(spacing: 18) {
                     GameCoverView(game: game, cornerRadius: 8).frame(width: 112, height: 158)
@@ -214,7 +219,7 @@ struct FeaturedGameCard: View {
                     }
                 }
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(BrumCardButtonStyle())
     }
 }
 
@@ -230,6 +235,7 @@ struct GameStrip: View {
 }
 
 struct JourneyCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let games: [Game]
     var body: some View {
         BrumCard {
@@ -239,7 +245,17 @@ struct JourneyCard: View {
             }
         }
     }
-    private func metric(_ label: String, _ value: String) -> some View { VStack(alignment: .leading, spacing: 5) { Text(value).font(.title2.bold()).foregroundStyle(BrumTheme.text); Text(label).font(.caption2.bold()).foregroundStyle(BrumTheme.muted) }.frame(maxWidth: .infinity, alignment: .leading) }
+    private func metric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(value)
+                .font(.title2.bold().monospacedDigit())
+                .foregroundStyle(BrumTheme.text)
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: value)
+            Text(label).font(.caption2.bold()).foregroundStyle(BrumTheme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 struct CompanionCard: View {

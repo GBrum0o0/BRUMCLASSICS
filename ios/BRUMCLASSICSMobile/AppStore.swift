@@ -35,6 +35,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var activeRemoteGamepadSession: MurbRemoteLaunchTarget?
     @Published private(set) var remoteInputEnabled = false
     @Published private(set) var remoteInputStatusMessage: String?
+    @Published private(set) var isGameplayActive = false
     @Published var selectedGame: Game?
     @Published var message: String?
 
@@ -56,6 +57,7 @@ final class AppStore: ObservableObject {
     private var artworkSignature = ""
     private var flushing = false
     private var appActive = true
+    private var deferredRefreshWhileInGameplay = false
     private static let configurationKey = "brum_pairing_configuration"
     private static let tokenAccount = "launcher-token"
     private static let localLaunchesKey = "brum_local_game_launches_v1"
@@ -524,6 +526,23 @@ final class AppStore: ObservableObject {
         if connection == .online { connection = .offline }
     }
 
+    func suspendForGameplay() {
+        guard !isGameplayActive else { return }
+        isGameplayActive = true
+    }
+
+    func resumeAfterGameplay() {
+        guard isGameplayActive else { return }
+        isGameplayActive = false
+        let shouldRefresh = deferredRefreshWhileInGameplay
+        deferredRefreshWhileInGameplay = false
+        if shouldRefresh && appActive && isPaired && connection == .online {
+            Task { [weak self] in
+                await self?.refresh()
+            }
+        }
+    }
+
     private func startPathMonitor() {
         guard pathMonitor == nil, isPaired else { return }
         let monitor = NWPathMonitor()
@@ -849,6 +868,7 @@ final class AppStore: ObservableObject {
         wsReconnectDelaySeconds = 0.5
         realtimeWarning = nil
         if event["type"] as? String == "performance_changed" {
+            guard !isGameplayActive else { return }
             if let payload = event["performance"], let data = try? JSONSerialization.data(withJSONObject: payload), let value = try? JSONDecoder().decode(PerformanceState.self, from: data) {
                 if value.sampledAt != snapshot.performance?.sampledAt { performanceReceivedUptime = value.active ? ProcessInfo.processInfo.systemUptime : nil }
                 snapshot.performance = value
@@ -858,6 +878,10 @@ final class AppStore: ObservableObject {
         if event["type"] as? String == "achievement_unlocked" {
             if let payload = BrumAchievementOverlayPayload.fromBridgeEvent(event) {
                 BrumAchievementOverlayCoordinator.shared.enqueuePreferringActiveEmulator(payload)
+            }
+            if isGameplayActive {
+                deferredRefreshWhileInGameplay = true
+                return
             }
             await refresh()
             return
@@ -894,6 +918,10 @@ final class AppStore: ObservableObject {
             return
         }
         if event["type"] as? String == "pokedex_synced" {
+            if isGameplayActive {
+                deferredRefreshWhileInGameplay = true
+                return
+            }
             _ = await syncPokedexWithLauncher(profileID: "primary")
             return
         }
@@ -949,10 +977,18 @@ final class AppStore: ObservableObject {
             if Self.shouldSkipReadyRefresh(connection: connection, snapshotGamesEmpty: snapshot.games.isEmpty, currentRevision: snapshot.revision, remoteRevision: remoteRevision) {
                 return
             }
+            if isGameplayActive {
+                deferredRefreshWhileInGameplay = true
+                return
+            }
             await refresh()
             return
         }
         guard ["library_changed", "companion_changed", "install_changed", "notes_changed", "library_state_changed", "collections_changed", "activity_changed", "profile_changed", "notifications_changed"].contains(eventType) else { return }
+        if isGameplayActive {
+            deferredRefreshWhileInGameplay = true
+            return
+        }
         await refresh()
     }
 }

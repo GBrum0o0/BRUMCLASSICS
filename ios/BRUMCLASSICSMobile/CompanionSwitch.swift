@@ -64,6 +64,7 @@ struct CompanionSwitchResult: Decodable, Equatable {
 struct CompanionGamePicker: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var initialGame: Game? = nil
     @State private var search = ""
     @State private var scope: CompanionSwitchScope = .all
@@ -134,6 +135,7 @@ struct CompanionGamePicker: View {
                                 }
                             }
                         }
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -161,6 +163,7 @@ struct CompanionGamePicker: View {
                         ForEach(games) { game in
                             let isRunning = store.activeGame?.id == game.id
                             Button {
+                                AppHaptics.select()
                                 send(.init(action: .prepare, gameId: game.id))
                             } label: {
                                 BrumCard {
@@ -203,12 +206,13 @@ struct CompanionGamePicker: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(BrumCardButtonStyle())
                             .disabled(busy || !store.canSwitchCompanionGame)
                             .accessibilityIdentifier("companion-switch-game-\(game.id)")
                         }
                     }
                 }
+                .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.84), value: "\(notice)|\(tracking)|\(scope.rawValue)")
                 .padding(20)
             }
             .background(BrumTheme.background.ignoresSafeArea())
@@ -252,7 +256,12 @@ struct CompanionGamePicker: View {
     private func apply(_ result: CompanionSwitchResult) {
         operation = result
         notice = result.message
-        if result.launched { Task { await store.refresh() } }
+        if result.launched {
+            AppHaptics.success()
+            Task { await store.refresh() }
+        } else if result.needsConfirmation {
+            AppHaptics.warning()
+        }
         if !result.isWorking { pendingStatusID = nil }
     }
 

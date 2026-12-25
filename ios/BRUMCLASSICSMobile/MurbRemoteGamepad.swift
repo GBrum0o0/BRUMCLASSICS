@@ -854,6 +854,7 @@ private struct MurbTargetBox: Identifiable {
 
 struct MurbRemoteGamepadView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var session: MurbRemoteSession
     private let gameTitle: String
     private let playerNumber: Int
@@ -901,6 +902,7 @@ struct MurbRemoteGamepadView: View {
             VStack {
                 HStack(spacing: 10) {
                     Button {
+                        AppHaptics.select()
                         session.stop()
                         dismiss()
                     } label: {
@@ -909,7 +911,7 @@ struct MurbRemoteGamepadView: View {
                             .padding(.horizontal, 12).frame(height: 36)
                             .background(BrumTheme.surface.opacity(0.9), in: Capsule())
                             .overlay(Capsule().stroke(BrumTheme.line))
-                    }.foregroundStyle(BrumTheme.text)
+                    }.foregroundStyle(BrumTheme.text).buttonStyle(BrumPressButtonStyle())
 
                     HStack(spacing: 6) {
                         Circle()
@@ -931,6 +933,7 @@ struct MurbRemoteGamepadView: View {
                     Spacer()
 
                     Button {
+                        AppHaptics.select()
                         showPokedexSheet = true
                     } label: {
                         Label("Pokédex", systemImage: "circle.circle.fill")
@@ -940,10 +943,12 @@ struct MurbRemoteGamepadView: View {
                             .overlay(Capsule().stroke(BrumTheme.primary.opacity(0.45)))
                     }
                     .foregroundStyle(BrumTheme.primary)
+                    .buttonStyle(BrumPressButtonStyle())
                     .accessibilityIdentifier("murb-gamepad-pokedex")
 
                     if p2Payload != nil {
                         Button {
+                            AppHaptics.select()
                             showP2Invite = true
                         } label: {
                             Text("P2 QR")
@@ -951,32 +956,39 @@ struct MurbRemoteGamepadView: View {
                                 .padding(.horizontal, 10).frame(height: 36)
                                 .background(BrumTheme.surface.opacity(0.9), in: Capsule())
                                 .overlay(Capsule().stroke(BrumTheme.line))
-                        }.foregroundStyle(BrumTheme.primary)
+                        }.foregroundStyle(BrumTheme.primary).buttonStyle(BrumPressButtonStyle())
                     }
 
                     if isDualScreen {
                         Button {
-                            fillScreen.toggle()
+                            AppHaptics.select()
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.84)) {
+                                fillScreen.toggle()
+                            }
                         } label: {
                             Text(fillScreen ? (MurbProtocol.normalizeSystem(session.activeSystem) == "wiiu" ? "16:9" : "4:3") : "Tela cheia")
                                 .font(.caption2.bold())
                                 .padding(.horizontal, 10).frame(height: 36)
                                 .background(BrumTheme.surface.opacity(0.9), in: Capsule())
                                 .overlay(Capsule().stroke(BrumTheme.line))
-                        }.foregroundStyle(BrumTheme.text)
+                        }.foregroundStyle(BrumTheme.text).buttonStyle(BrumPressButtonStyle())
 
                         Button {
-                            showControls.toggle()
+                            AppHaptics.select()
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.84)) {
+                                showControls.toggle()
+                            }
                         } label: {
                             Text(showControls ? "Touch puro" : "Controles")
                                 .font(.caption2.bold())
                                 .padding(.horizontal, 10).frame(height: 36)
                                 .background(showControls ? BrumTheme.surface.opacity(0.9) : BrumTheme.primary, in: Capsule())
                                 .foregroundStyle(showControls ? BrumTheme.text : Color.black)
-                        }
+                        }.buttonStyle(BrumPressButtonStyle())
                     }
 
                     Button {
+                        AppHaptics.impact(.light)
                         session.reconnectNow()
                     } label: {
                         Image(systemName: "arrow.clockwise")
@@ -984,7 +996,7 @@ struct MurbRemoteGamepadView: View {
                             .frame(width: 36, height: 36)
                             .background(BrumTheme.surface.opacity(0.9), in: Circle())
                             .overlay(Circle().stroke(BrumTheme.line))
-                    }.foregroundStyle(BrumTheme.text).accessibilityLabel("Reconectar")
+                    }.foregroundStyle(BrumTheme.text).buttonStyle(BrumPressButtonStyle()).accessibilityLabel("Reconectar")
                 }
                 .padding(.horizontal, 14).padding(.top, 8)
                 Spacer()
@@ -1187,11 +1199,13 @@ private final class MurbRemotePadUIView: UIView {
     private var lastTouchRipple: CGPoint?
 
     private let haptics = UIImpactFeedbackGenerator(style: .light)
+    private var hapticsEnabled: Bool { AppHaptics.isEmulationHapticsEnabled }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         backgroundColor = UIColor(red: 0.02, green: 0.024, blue: 0.03, alpha: 1)
+        haptics.prepare()
         videoHostView.frame = bounds
         videoHostView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         videoHostView.layer.addSublayer(screenLayer)
@@ -1456,6 +1470,7 @@ private final class MurbRemotePadUIView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if hapticsEnabled { haptics.prepare() }
         for touch in touches {
             let point = touch.location(in: self)
             let id = ObjectIdentifier(touch)
@@ -1463,6 +1478,7 @@ private final class MurbRemotePadUIView: UIView {
                 useStickForAnalog.toggle()
                 dpadTouchID = nil; dpadMask = 0
                 stickTouchID = nil; stickVector = .zero
+                if hapticsEnabled { haptics.impactOccurred(); haptics.prepare() }
                 rebuildZones()
                 overlayView.setNeedsDisplay()
                 emit()
@@ -1470,17 +1486,17 @@ private final class MurbRemotePadUIView: UIView {
             }
             if showControls, let matched = zones.first(where: { $0.rect.insetBy(dx: -6, dy: -6).contains(point) }) {
                 activeButtonTouches[id] = matched.bit
-                haptics.impactOccurred()
+                if hapticsEnabled { haptics.impactOccurred(); haptics.prepare() }
                 continue
             }
             if showControls && !dpadRect.isEmpty && dpadRect.insetBy(dx: -10, dy: -10).contains(point) {
                 dpadTouchID = id
                 updateDPad(at: point)
-                haptics.impactOccurred()
                 continue
             }
             if showControls && !stickRect.isEmpty && stickRect.insetBy(dx: -10, dy: -10).contains(point) {
                 stickTouchID = id
+                if hapticsEnabled { haptics.impactOccurred(); haptics.prepare() }
                 updateStick(at: point)
                 continue
             }
@@ -1541,6 +1557,10 @@ private final class MurbRemotePadUIView: UIView {
         if dx > threshold { mask |= MurbProtocol.buttonRight }
         if dy < -threshold { mask |= MurbProtocol.buttonUp }
         if dy > threshold { mask |= MurbProtocol.buttonDown }
+        if mask != dpadMask && mask != 0 && hapticsEnabled {
+            haptics.impactOccurred()
+            haptics.prepare()
+        }
         dpadMask = mask
     }
 
@@ -1724,6 +1744,7 @@ final class MyBrumControlStore: ObservableObject {
 }
 
 struct MyBrumControlView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var controlStore = MyBrumControlStore()
     @State private var codeInput = ""
     @State private var showManualFields = false
@@ -1769,7 +1790,10 @@ struct MyBrumControlView: View {
                         .accessibilityIdentifier("mybrumcontrol-scan-qr")
 
                         Button {
-                            withAnimation { showManualFields.toggle() }
+                            AppHaptics.select()
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.82)) {
+                                showManualFields.toggle()
+                            }
                         } label: {
                             Text(showManualFields ? "Ocultar IP/Token" : "IP / Porta / Token")
                                 .frame(maxWidth: .infinity, minHeight: 44)

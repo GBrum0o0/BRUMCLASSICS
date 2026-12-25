@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CompanionTrackpadView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var ephemeralText = ""
     @State private var lastDragLocation: CGPoint?
     @State private var dragStartLocation: CGPoint?
@@ -9,6 +10,8 @@ struct CompanionTrackpadView: View {
     @State private var pendingDx: Double = 0
     @State private var pendingDy: Double = 0
     @State private var dragLockActive = false
+    @State private var touchHaloPoint: CGPoint?
+    @State private var touchHaloActive = false
 
     private let sensitivity: Double = 1.65
 
@@ -55,11 +58,13 @@ struct CompanionTrackpadView: View {
 
                 HStack(spacing: 10) {
                     Button("ESQUERDO") {
+                        AppHaptics.impact(.light)
                         Task { await store.sendRemoteInput(["op": "click", "button": "left", "action": "tap"]) }
                     }
                     .buttonStyle(PrimaryButtonStyle())
 
                     Button(dragLockActive ? "SOLTAR ARRASTO" : "ARRASTAR") {
+                        AppHaptics.impact(.medium)
                         let next = !dragLockActive
                         dragLockActive = next
                         Task {
@@ -73,6 +78,7 @@ struct CompanionTrackpadView: View {
                     .buttonStyle(SecondaryButtonStyle())
 
                     Button("DIREITO") {
+                        AppHaptics.impact(.light)
                         Task { await store.sendRemoteInput(["op": "click", "button": "right", "action": "tap"]) }
                     }
                     .buttonStyle(SecondaryButtonStyle())
@@ -167,12 +173,35 @@ struct CompanionTrackpadView: View {
                     .tracking(0.8)
                     .foregroundStyle(BrumTheme.muted)
             }
+            if let haloPoint = touchHaloPoint, touchHaloActive {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [BrumTheme.primary.opacity(0.36), BrumTheme.primary.opacity(0.10), .clear],
+                            center: .center,
+                            startRadius: 4,
+                            endRadius: 42
+                        )
+                    )
+                    .frame(width: 84, height: 84)
+                    .overlay(Circle().stroke(BrumTheme.primary.opacity(0.45), lineWidth: 1))
+                    .position(haloPoint)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
         .frame(height: 224)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
+                    touchHaloPoint = value.location
+                    if !touchHaloActive {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                            touchHaloActive = true
+                        }
+                    }
                     if dragStartLocation == nil {
                         dragStartLocation = value.location
                         lastDragLocation = value.location
@@ -196,9 +225,13 @@ struct CompanionTrackpadView: View {
                     let totalDist = hypot(value.location.x - start.x, value.location.y - start.y)
                     dragStartLocation = nil
                     lastDragLocation = nil
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                        touchHaloActive = false
+                    }
                     if totalDist < 6 {
                         pendingDx = 0
                         pendingDy = 0
+                        AppHaptics.impact(.light)
                         Task { await store.sendRemoteInput(["op": "click", "button": "left", "action": "tap"]) }
                     } else {
                         flushMove(now: ProcessInfo.processInfo.systemUptime)
@@ -220,6 +253,7 @@ struct CompanionTrackpadView: View {
 
     private func scrollButton(_ label: String, dx: Int, dy: Int) -> some View {
         Button(label) {
+            AppHaptics.select()
             Task { await store.sendRemoteInput(["op": "scroll", "dx": dx, "dy": dy], preferWebSocket: true) }
         }
         .buttonStyle(SecondaryButtonStyle())
@@ -227,6 +261,7 @@ struct CompanionTrackpadView: View {
 
     private func keyButton(_ label: String, key: String) -> some View {
         Button(label) {
+            AppHaptics.impact(.light)
             Task { await store.sendRemoteInput(["op": "key", "key": key]) }
         }
         .buttonStyle(SecondaryButtonStyle())
@@ -236,6 +271,7 @@ struct CompanionTrackpadView: View {
         let payloadText = String(ephemeralText.prefix(256))
         ephemeralText = ""
         guard !payloadText.isEmpty else { return }
+        AppHaptics.success()
         Task { await store.sendRemoteInput(["op": "text", "text": payloadText]) }
     }
 }

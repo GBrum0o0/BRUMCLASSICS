@@ -1841,7 +1841,10 @@ struct ROMFolderGameTile: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: play) {
+            Button {
+                AppHaptics.select()
+                play()
+            } label: {
                 VStack(alignment: .leading, spacing: 8) {
                     if let launcherGame, !launcherGame.artworkPath.isEmpty {
                         GameCoverView(game: launcherGame, cornerRadius: 11).aspectRatio(0.72, contentMode: .fit)
@@ -1855,7 +1858,7 @@ struct ROMFolderGameTile: View {
                     Text(resolvedPlatformLabel).font(.caption2.bold()).tracking(1).foregroundStyle(BrumTheme.muted)
                     Text(displayedTitle).font(.subheadline.bold()).foregroundStyle(BrumTheme.text).lineLimit(2).multilineTextAlignment(.leading)
                 }
-            }.buttonStyle(.plain).accessibilityLabel("\(opensDetails ? "Ver detalhes de" : "Jogar") \(displayedTitle)")
+            }.buttonStyle(BrumCardButtonStyle()).accessibilityLabel("\(opensDetails ? "Ver detalhes de" : "Jogar") \(displayedTitle)")
             Text(availabilityText)
                 .font(.caption2.bold()).foregroundStyle(availabilityColor)
         }.task(id: rom.id + (launcherGame?.artworkPath ?? "")) {
@@ -1875,13 +1878,16 @@ struct RetroArchGameTile: View {
     let play: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: play) {
+            Button {
+                AppHaptics.select()
+                play()
+            } label: {
                 VStack(alignment: .leading, spacing: 8) {
                 if let launcherGame { GameCoverView(game: launcherGame).aspectRatio(0.72, contentMode: .fit) }
                 else { RoundedRectangle(cornerRadius: 12).fill(BrumTheme.surface).aspectRatio(0.72, contentMode: .fit).overlay(Image(systemName: "gamecontroller.fill").font(.largeTitle).foregroundStyle(BrumTheme.primary)) }
                 Text(game.titleName).font(.system(size: 15, weight: .bold)).foregroundStyle(BrumTheme.text).lineLimit(2).multilineTextAlignment(.leading)
                 }
-            }.buttonStyle(.plain).accessibilityLabel("Jogar \(game.titleName)")
+            }.buttonStyle(BrumCardButtonStyle()).accessibilityLabel("Jogar \(game.titleName)")
             HStack {
                 Text(GamingModePresentation.commonCardAvailabilityLabel(isAvailableOnPhone: true))
                     .font(.system(size: 10, weight: .bold))

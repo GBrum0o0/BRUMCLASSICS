@@ -22,13 +22,17 @@ struct NotificationsView: View {
                     }
                     Spacer(minLength: 12)
                     if center.unread > 0 {
-                        Text("\(center.unread)").font(.headline.bold()).foregroundStyle(Color.black)
+                        Text("\(center.unread)").font(.headline.bold().monospacedDigit()).foregroundStyle(Color.black)
                             .frame(minWidth: 34, minHeight: 34).background(BrumTheme.primary).clipShape(Circle())
+                            .contentTransition(.numericText())
                     }
                 }
 
                 if center.unread > 0 {
-                    Button { Task { await store.markAllNotificationsRead() } } label: {
+                    Button {
+                        AppHaptics.success()
+                        Task { await store.markAllNotificationsRead() }
+                    } label: {
                         Text("MARCAR TODAS COMO LIDAS").font(.caption.bold()).tracking(1.1)
                             .frame(maxWidth: .infinity).padding(.vertical, 13)
                     }
@@ -60,9 +64,16 @@ struct NotificationsView: View {
 private struct NotificationCard: View {
     @EnvironmentObject private var store: AppStore
     let item: MobileNotification
+    private static let isoFractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let isoFormatter = ISO8601DateFormatter()
 
     var body: some View {
         Button {
+            AppHaptics.select()
             Task {
                 await store.markNotificationRead(item)
                 if !item.gameId.isEmpty, let game = store.snapshot.games.first(where: { $0.id == item.gameId }) { store.selectedGame = game }
@@ -84,7 +95,7 @@ private struct NotificationCard: View {
                     }
                 }.opacity(item.isRead ? 0.68 : 1)
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(BrumCardButtonStyle())
     }
 
     private var color: Color {
@@ -108,8 +119,7 @@ private struct NotificationCard: View {
     }
 
     private var dateLabel: String {
-        let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = fractional.date(from: item.createdAt) ?? ISO8601DateFormatter().date(from: item.createdAt) else { return item.gameTitle }
+        guard let date = Self.isoFractionalFormatter.date(from: item.createdAt) ?? Self.isoFormatter.date(from: item.createdAt) else { return item.gameTitle }
         let formatted = date.formatted(date: .abbreviated, time: .shortened)
         return item.gameTitle.isEmpty ? formatted : "\(item.gameTitle) · \(formatted)"
     }

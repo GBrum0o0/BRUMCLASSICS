@@ -44,13 +44,56 @@ struct BrumCard<Content: View>: View {
     var body: some View { content.padding(16).background(BrumTheme.surface).overlay(RoundedRectangle(cornerRadius: 14).stroke(BrumTheme.line)).clipShape(RoundedRectangle(cornerRadius: 14)) }
 }
 
-struct PrimaryButtonStyle: ButtonStyle {
+struct BrumPressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var pressedScale: CGFloat = 0.97
+    var pressedOpacity: Double = 0.92
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 13, weight: .black)).tracking(1).foregroundStyle(Color.black).frame(maxWidth: .infinity).padding(.vertical, 14).background(BrumTheme.primary.opacity(configuration.isPressed ? 0.72 : 1)).clipShape(RoundedRectangle(cornerRadius: 10))
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1)
+            .opacity(configuration.isPressed ? pressedOpacity : 1)
+            .animation(reduceMotion ? .easeOut(duration: 0.08) : .spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+struct BrumCardButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var pressedScale: CGFloat = 0.97
+    var pressedOpacity: Double = 0.92
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1)
+            .opacity(configuration.isPressed ? pressedOpacity : 1)
+            .animation(reduceMotion ? .easeOut(duration: 0.08) : .spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .black))
+            .tracking(1)
+            .foregroundStyle(Color.black)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(BrumTheme.primary.opacity(configuration.isPressed ? 0.78 : (isEnabled ? 1 : 0.45)))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.92 : 1)
+            .animation(reduceMotion ? .easeOut(duration: 0.08) : .spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
 
 struct SecondaryButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .bold))
@@ -61,5 +104,8 @@ struct SecondaryButtonStyle: ButtonStyle {
             .background(configuration.isPressed ? BrumTheme.elevated : BrumTheme.surface)
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(BrumTheme.line))
             .clipShape(RoundedRectangle(cornerRadius: 10))
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.92 : (isEnabled ? 1 : 0.55))
+            .animation(reduceMotion ? .easeOut(duration: 0.08) : .spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }

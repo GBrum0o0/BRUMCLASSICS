@@ -159,11 +159,18 @@ enum CompanionNoteTab: String, CaseIterable, Identifiable {
 
 struct CompanionView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var workspaceTab: CompanionWorkspaceTab = .control
     @State private var telemetryExpanded = false
     @State private var gamePickerOpen = false
     @State private var activeMurbTarget: MurbRemoteLaunchTarget?
     @State private var selectedMoment: BrumMoment?
+    @State private var telemetryNowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+
+    private var isTelemetryTickerActive: Bool {
+        scenePhase == .active && store.connection == .online && activeMurbTarget == nil
+    }
 
     private var recentNotes: [Game] {
         Array(store.snapshot.games.filter { $0.notes.hasContent }.sorted { $0.notes.updatedAt > $1.notes.updatedAt }.prefix(4))
@@ -191,10 +198,11 @@ struct CompanionView: View {
     }
 
     var body: some View {
-        ScrollView {
-            ZStack(alignment: .top) {
-                CompanionAmbientBackdrop(game: store.activeGame, online: store.connection == .online)
+        ZStack(alignment: .top) {
+            CompanionAmbientBackdrop(game: store.activeGame, online: store.connection == .online)
+                .ignoresSafeArea(edges: .top)
 
+            ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     PageHeader(
                         kicker: "BRUMCOMPANION",
@@ -214,6 +222,7 @@ struct CompanionView: View {
                         online: store.connection == .online,
                         syncState: store.syncIndicatorState,
                         pendingCount: store.pendingCount,
+                        nowUptime: telemetryNowUptime,
                         telemetryExpanded: $telemetryExpanded,
                         onOpenSwitch: { gamePickerOpen = true }
                     )
@@ -237,10 +246,21 @@ struct CompanionView: View {
                 .padding(.top, 20)
                 .padding(.bottom, 36)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .scrollDismissesKeyboard(.interactively)
         .background(BrumTheme.background.ignoresSafeArea())
         .refreshable { await store.refresh() }
+        .task(id: isTelemetryTickerActive) {
+            telemetryNowUptime = ProcessInfo.processInfo.systemUptime
+            guard isTelemetryTickerActive else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+                telemetryNowUptime = ProcessInfo.processInfo.systemUptime
+            }
+        }
+        .onChange(of: store.performanceReceivedUptime) { _ in
+            telemetryNowUptime = ProcessInfo.processInfo.systemUptime
+        }
         .sheet(isPresented: $gamePickerOpen) { CompanionGamePicker() }
         .sheet(item: $selectedMoment) { MomentEditor(moment: $0) }
         .fullScreenCover(item: $activeMurbTarget) { target in
@@ -258,7 +278,8 @@ struct CompanionView: View {
         commandDeck
 
         if telemetryExpanded {
-            PerformancePanel()
+            PerformancePanel(nowUptime: telemetryNowUptime)
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
         }
 
         if let game = store.activeGame {
@@ -304,10 +325,10 @@ struct CompanionView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 12)], spacing: 14) {
                     ForEach(previewMoments) { moment in
-                        Button { selectedMoment = moment } label: {
+                        Button { AppHaptics.select(); selectedMoment = moment } label: {
                             MomentTile(moment: moment)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(BrumCardButtonStyle())
                     }
                 }
             }
@@ -322,8 +343,11 @@ struct CompanionView: View {
         let activeSession = store.activeGame?.id == game.id
 
         return Button {
+            AppHaptics.select()
             if activeSession {
-                workspaceTab = .notes
+                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.84)) {
+                    workspaceTab = .notes
+                }
             } else {
                 store.selectedGame = game
             }
@@ -363,7 +387,7 @@ struct CompanionView: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BrumCardButtonStyle())
         .accessibilityIdentifier("companion-quick-note-card")
     }
 
@@ -420,7 +444,7 @@ struct CompanionView: View {
             if showSwitch || showTrackpad || remoteTarget != nil {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     if showSwitch {
-                        Button { gamePickerOpen = true } label: {
+                        Button { AppHaptics.select(); gamePickerOpen = true } label: {
                             CompanionQuickTile(
                                 icon: "rectangle.2.swap",
                                 title: "TROCAR JOGO",
@@ -429,7 +453,7 @@ struct CompanionView: View {
                                 badgeAccent: true
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(BrumCardButtonStyle())
                         .accessibilityIdentifier("companion-switch-open")
                     }
 
@@ -443,12 +467,12 @@ struct CompanionView: View {
                                 badgeAccent: store.remoteInputEnabled
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(BrumCardButtonStyle())
                         .accessibilityIdentifier("companion-trackpad-link")
                     }
 
                     if let remoteTarget {
-                        Button { activeMurbTarget = remoteTarget } label: {
+                        Button { AppHaptics.impact(.medium); activeMurbTarget = remoteTarget } label: {
                             CompanionQuickTile(
                                 icon: "gamecontroller.fill",
                                 title: "GAMEPAD REMOTO",
@@ -457,7 +481,7 @@ struct CompanionView: View {
                                 badgeAccent: true
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(BrumCardButtonStyle())
                         .accessibilityIdentifier("companion-remote-gamepad")
                     }
                 }
@@ -481,7 +505,7 @@ struct CompanionView: View {
                 }
             } else {
                 ForEach(recentNotes) { game in
-                    Button { store.selectedGame = game } label: {
+                    Button { AppHaptics.select(); store.selectedGame = game } label: {
                         BrumCard {
                             HStack(spacing: 12) {
                                 GameCoverView(game: game, cornerRadius: 8)
@@ -516,7 +540,7 @@ struct CompanionView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BrumCardButtonStyle())
                 }
             }
         }
@@ -538,11 +562,11 @@ struct CompanionView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
                         ForEach(previewMoments) { moment in
-                            Button { selectedMoment = moment } label: {
+                            Button { AppHaptics.select(); selectedMoment = moment } label: {
                                 MomentTile(moment: moment)
                                     .frame(width: 176)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(BrumCardButtonStyle())
                         }
                     }
                 }
@@ -562,11 +586,13 @@ struct CompanionView: View {
                     : "Ver galeria completa (\(store.moments.count) offline)"
             )
         }
+        .buttonStyle(BrumCardButtonStyle())
         .accessibilityIdentifier("companion-moments-link")
     }
 }
 
 private struct CompanionAmbientBackdrop: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let game: Game?
     let online: Bool
 
@@ -574,9 +600,11 @@ private struct CompanionAmbientBackdrop: View {
         ZStack {
             if let game {
                 GamingArtwork(game: game)
+                    .id(game.id)
                     .blur(radius: 26)
                     .opacity(online ? 0.24 : 0.14)
                     .scaleEffect(1.08)
+                    .transition(.opacity)
             } else {
                 RadialGradient(
                     colors: [BrumTheme.primary.opacity(online ? 0.11 : 0.05), .clear],
@@ -584,6 +612,7 @@ private struct CompanionAmbientBackdrop: View {
                     startRadius: 10,
                     endRadius: 240
                 )
+                .transition(.opacity)
             }
             LinearGradient(
                 colors: [BrumTheme.background.opacity(0.18), BrumTheme.background.opacity(0.84), BrumTheme.background],
@@ -593,11 +622,16 @@ private struct CompanionAmbientBackdrop: View {
         }
         .frame(height: 220)
         .clipped()
+        .drawingGroup()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: game?.id)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: online)
         .allowsHitTesting(false)
     }
 }
 
 private struct CompanionModeBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var modeBarNamespace
     @Binding var selected: CompanionWorkspaceTab
     let notesBadge: String?
     let momentsBadge: String?
@@ -614,7 +648,13 @@ private struct CompanionModeBar: View {
         HStack(spacing: 0) {
             ForEach(CompanionWorkspaceTab.allCases) { tab in
                 let isSelected = selected == tab
-                Button { selected = tab } label: {
+                Button {
+                    guard selected != tab else { return }
+                    AppHaptics.select()
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.82)) {
+                        selected = tab
+                    }
+                } label: {
                     VStack(spacing: 9) {
                         HStack(spacing: 5) {
                             Image(systemName: tab.icon)
@@ -633,14 +673,20 @@ private struct CompanionModeBar: View {
                         }
                         .foregroundStyle(isSelected ? BrumTheme.text : BrumTheme.muted)
 
-                        Rectangle()
-                            .fill(isSelected ? BrumTheme.primary : Color.clear)
-                            .frame(height: 2)
+                        ZStack {
+                            Color.clear.frame(height: 2)
+                            if isSelected {
+                                Rectangle()
+                                    .fill(BrumTheme.primary)
+                                    .frame(height: 2)
+                                    .matchedGeometryEffect(id: "companionModeIndicator", in: modeBarNamespace)
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BrumPressButtonStyle(pressedScale: 0.96, pressedOpacity: 0.90))
                 .accessibilityIdentifier("companion-mode-\(tab.rawValue)")
             }
         }
@@ -656,6 +702,7 @@ private struct CompanionSessionStage: View {
     let online: Bool
     let syncState: AppStore.SyncIndicatorState
     let pendingCount: Int
+    let nowUptime: TimeInterval
     @Binding var telemetryExpanded: Bool
     let onOpenSwitch: () -> Void
 
@@ -755,20 +802,26 @@ private struct CompanionSessionStage: View {
                             .font(.caption)
                             .foregroundStyle(BrumTheme.muted)
                         if store.canSwitchCompanionGame {
-                            Button("ESCOLHER JOGO NO PC", action: onOpenSwitch)
-                                .font(.caption2.bold())
-                                .tracking(0.8)
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(BrumTheme.primary, in: Capsule())
-                                .padding(.top, 2)
+                            Button {
+                                AppHaptics.select()
+                                onOpenSwitch()
+                            } label: {
+                                Text("ESCOLHER JOGO NO PC")
+                                    .font(.caption2.bold())
+                                    .tracking(0.8)
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(BrumTheme.primary, in: Capsule())
+                            }
+                            .buttonStyle(BrumPressButtonStyle())
+                            .padding(.top, 2)
                         }
                     }
                 }
             }
 
-            CompanionPulseStrip(telemetryExpanded: $telemetryExpanded)
+            CompanionPulseStrip(nowUptime: nowUptime, telemetryExpanded: $telemetryExpanded)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -800,50 +853,54 @@ private struct CompanionSessionStage: View {
 
 private struct CompanionPulseStrip: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let nowUptime: TimeInterval
     @Binding var telemetryExpanded: Bool
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 2)) { _ in
-            let value = store.snapshot.performance
-            let live = value?.isLive(
-                gameID: store.snapshot.companion?.gameId,
-                connected: store.connection == .online,
-                receivedUptime: store.performanceReceivedUptime,
-                nowUptime: ProcessInfo.processInfo.systemUptime
-            ) == true
+        let value = store.snapshot.performance
+        let live = value?.isLive(
+            gameID: store.snapshot.companion?.gameId,
+            connected: store.connection == .online,
+            receivedUptime: store.performanceReceivedUptime,
+            nowUptime: nowUptime
+        ) == true
 
-            let fpsText = live && value?.fps.available == true ? String(format: "%.0f", value?.fps.value ?? 0) : "—"
-            let cpuText = live && value?.cpu.available == true ? String(format: "%.0f%%", value?.cpu.usagePercent ?? 0) : "—"
-            let gpuText = live && value?.gpu.available == true ? String(format: "%.0f%%", value?.gpu.usagePercent ?? 0) : "—"
-            let tempText = live && value?.gpu.available == true ? String(format: "%.0f°", value?.gpu.temperatureC ?? 0) : "—"
+        let fpsText = live && value?.fps.available == true ? String(format: "%.0f", value?.fps.value ?? 0) : "—"
+        let cpuText = live && value?.cpu.available == true ? String(format: "%.0f%%", value?.cpu.usagePercent ?? 0) : "—"
+        let gpuText = live && value?.gpu.available == true ? String(format: "%.0f%%", value?.gpu.usagePercent ?? 0) : "—"
+        let tempText = live && value?.gpu.available == true ? String(format: "%.0f°", value?.gpu.temperatureC ?? 0) : "—"
 
-            HStack(spacing: 8) {
-                pulsePill(label: "FPS", value: fpsText, highlight: live && value?.fps.available == true)
-                pulsePill(label: "CPU", value: cpuText, highlight: false)
-                pulsePill(label: "GPU", value: gpuText, highlight: false)
-                pulsePill(label: "TEMP", value: tempText, highlight: false)
+        HStack(spacing: 8) {
+            pulsePill(label: "FPS", value: fpsText, highlight: live && value?.fps.available == true)
+            pulsePill(label: "CPU", value: cpuText, highlight: false)
+            pulsePill(label: "GPU", value: gpuText, highlight: false)
+            pulsePill(label: "TEMP", value: tempText, highlight: false)
 
-                Button {
+            Button {
+                AppHaptics.select()
+                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.30, dampingFraction: 0.84)) {
                     telemetryExpanded.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("HUD")
-                            .font(.caption2.bold())
-                            .tracking(0.8)
-                        Image(systemName: telemetryExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundStyle(telemetryExpanded ? .black : BrumTheme.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(telemetryExpanded ? BrumTheme.primary : BrumTheme.elevated, in: Capsule())
-                    .overlay(Capsule().stroke(telemetryExpanded ? Color.clear : BrumTheme.primary.opacity(0.35), lineWidth: 1))
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("companion-hud-toggle")
+            } label: {
+                HStack(spacing: 4) {
+                    Text("HUD")
+                        .font(.caption2.bold())
+                        .tracking(0.8)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(telemetryExpanded ? 180 : 0))
+                }
+                .foregroundStyle(telemetryExpanded ? .black : BrumTheme.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(telemetryExpanded ? BrumTheme.primary : BrumTheme.elevated, in: Capsule())
+                .overlay(Capsule().stroke(telemetryExpanded ? Color.clear : BrumTheme.primary.opacity(0.35), lineWidth: 1))
             }
-            .padding(.top, 2)
+            .buttonStyle(BrumPressButtonStyle())
+            .accessibilityIdentifier("companion-hud-toggle")
         }
+        .padding(.top, 2)
     }
 
     private func pulsePill(label: String, value: String, highlight: Bool) -> some View {
@@ -856,6 +913,8 @@ private struct CompanionPulseStrip: View {
                 .font(.caption.bold().monospacedDigit())
                 .foregroundStyle(highlight ? BrumTheme.primary : BrumTheme.text)
                 .lineLimit(1)
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: value)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9)
@@ -912,6 +971,8 @@ private struct CompanionQuickTile: View {
 
 struct CompanionNotesForm: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var noteTabNamespace
     let game: Game
     @State private var draft: Game.Notes
     @State private var baseGame: Game
@@ -968,7 +1029,13 @@ struct CompanionNotesForm: View {
                     ForEach(CompanionNoteTab.allCases) { tab in
                         let selected = activeTab == tab
                         let filled = tab.hasContent(in: draft)
-                        Button { activeTab = tab } label: {
+                        Button {
+                            guard activeTab != tab else { return }
+                            AppHaptics.select()
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.82)) {
+                                activeTab = tab
+                            }
+                        } label: {
                             VStack(spacing: 7) {
                                 HStack(spacing: 5) {
                                     Image(systemName: tab.icon)
@@ -984,12 +1051,18 @@ struct CompanionNotesForm: View {
                                 }
                                 .foregroundStyle(selected ? BrumTheme.text : BrumTheme.muted)
 
-                                Rectangle()
-                                    .fill(selected ? BrumTheme.primary : Color.clear)
-                                    .frame(height: 2)
+                                ZStack {
+                                    Color.clear.frame(height: 2)
+                                    if selected {
+                                        Rectangle()
+                                            .fill(BrumTheme.primary)
+                                            .frame(height: 2)
+                                            .matchedGeometryEffect(id: "companionNoteTabIndicator", in: noteTabNamespace)
+                                    }
+                                }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(BrumPressButtonStyle(pressedScale: 0.96, pressedOpacity: 0.90))
                         .accessibilityIdentifier("companion-note-tab-\(tab.rawValue)")
                     }
                 }
@@ -1001,6 +1074,7 @@ struct CompanionNotesForm: View {
             HStack(spacing: 8) {
                 ForEach(CompanionNoteStamp.allCases) { stamp in
                     Button {
+                        AppHaptics.select()
                         let next = CompanionNoteStamp.append(stamp, to: activeTab.value(in: draft))
                         activeTab.setValue(next, in: &draft)
                     } label: {
@@ -1017,7 +1091,7 @@ struct CompanionNotesForm: View {
                         .background(BrumTheme.surface, in: Capsule())
                         .overlay(Capsule().stroke(BrumTheme.line, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BrumPressButtonStyle())
                     .accessibilityIdentifier("companion-note-stamp-\(stamp.rawValue)")
                 }
                 Spacer(minLength: 0)
@@ -1063,7 +1137,12 @@ struct CompanionNotesForm: View {
                     HStack(spacing: 8) {
                         ForEach(otherFilled) { tab in
                             if let line = tab.singleLinePreview(in: draft) {
-                                Button { activeTab = tab } label: {
+                                Button {
+                                    AppHaptics.select()
+                                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.26, dampingFraction: 0.82)) {
+                                        activeTab = tab
+                                    }
+                                } label: {
                                     HStack(spacing: 5) {
                                         Text(tab.shortTitle)
                                             .font(.caption2.bold())
@@ -1079,7 +1158,7 @@ struct CompanionNotesForm: View {
                                     .background(BrumTheme.surface, in: Capsule())
                                     .overlay(Capsule().stroke(BrumTheme.line, lineWidth: 1))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(BrumPressButtonStyle())
                             }
                         }
                     }
@@ -1124,11 +1203,18 @@ struct CompanionNotesForm: View {
         Task {
             if await store.saveNotes(game: baseGame, notes: draft, force: force) {
                 baseline = draft
-                status = store.noteConflicts.contains(game.id)
-                    ? "Conflito: seu rascunho está preservado no iPhone."
-                    : store.pendingGameIDs.contains(game.id)
-                        ? "Salvo no iPhone · envio pendente."
-                        : "Sincronizado com o launcher."
+                if store.noteConflicts.contains(game.id) {
+                    status = "Conflito: seu rascunho está preservado no iPhone."
+                    AppHaptics.warning()
+                } else if store.pendingGameIDs.contains(game.id) {
+                    status = "Salvo no iPhone · envio pendente."
+                    AppHaptics.success()
+                } else {
+                    status = "Sincronizado com o launcher."
+                    AppHaptics.success()
+                }
+            } else {
+                AppHaptics.error()
             }
             saving = false
         }
@@ -1137,79 +1223,85 @@ struct CompanionNotesForm: View {
 
 struct PerformancePanel: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("performance_detailed") private var detailed = false
+    var nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 2)) { _ in
-            let value = store.snapshot.performance
-            let live = value?.isLive(
-                gameID: store.snapshot.companion?.gameId,
-                connected: store.connection == .online,
-                receivedUptime: store.performanceReceivedUptime,
-                nowUptime: ProcessInfo.processInfo.systemUptime
-            ) == true
+        let value = store.snapshot.performance
+        let live = value?.isLive(
+            gameID: store.snapshot.companion?.gameId,
+            connected: store.connection == .online,
+            receivedUptime: store.performanceReceivedUptime,
+            nowUptime: nowUptime
+        ) == true
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    BrumSectionLabel(text: "DESEMPENHO")
-                    Text(live ? "● AO VIVO" : store.connection != .online ? "OFFLINE" : "OCIOSO")
-                        .font(.caption2.bold())
-                        .foregroundStyle(live ? BrumTheme.primary : BrumTheme.muted)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background((live ? BrumTheme.primary : BrumTheme.muted).opacity(0.14), in: Capsule())
-                    Spacer()
-                    Button(detailed ? "VISÃO SIMPLES" : "DETALHES") { detailed.toggle() }
-                        .font(.caption2.bold())
-                        .foregroundStyle(BrumTheme.primary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                BrumSectionLabel(text: "DESEMPENHO")
+                Text(live ? "● AO VIVO" : store.connection != .online ? "OFFLINE" : "OCIOSO")
+                    .font(.caption2.bold())
+                    .foregroundStyle(live ? BrumTheme.primary : BrumTheme.muted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background((live ? BrumTheme.primary : BrumTheme.muted).opacity(0.14), in: Capsule())
+                Spacer()
+                Button(detailed ? "VISÃO SIMPLES" : "DETALHES") {
+                    AppHaptics.select()
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.84)) {
+                        detailed.toggle()
+                    }
                 }
+                .font(.caption2.bold())
+                .foregroundStyle(BrumTheme.primary)
+                .buttonStyle(BrumPressButtonStyle())
+            }
 
-                if !live {
-                    Text(store.connection != .online
-                         ? "OFFLINE · conecte ao launcher para receber as medições."
-                         : store.activeGame == nil
-                            ? "AGUARDANDO JOGO · inicie uma sessão pelo launcher."
-                            : "AGUARDANDO MEDIÇÕES · confira o monitor em Configurações → MÓVEL.")
+            if !live {
+                Text(store.connection != .online
+                     ? "OFFLINE · conecte ao launcher para receber as medições."
+                     : store.activeGame == nil
+                        ? "AGUARDANDO JOGO · inicie uma sessão pelo launcher."
+                        : "AGUARDANDO MEDIÇÕES · confira o monitor em Configurações → MÓVEL.")
+                    .font(.caption)
+                    .foregroundStyle(BrumTheme.muted)
+            }
+
+            LazyVGrid(columns: columns, spacing: 10) {
+                TelemetryCell(label: "CPU", value: live && value?.cpu.available == true ? value?.cpu.usagePercent : nil, suffix: "%", loadFraction: live && value?.cpu.available == true ? (value?.cpu.usagePercent).map { $0 / 100.0 } : nil, live: live)
+                TelemetryCell(label: "TEMP. GPU", value: live && value?.gpu.available == true ? value?.gpu.temperatureC : nil, suffix: " °C", loadFraction: nil, live: live)
+                TelemetryCell(label: "USO GPU", value: live && value?.gpu.available == true ? value?.gpu.usagePercent : nil, suffix: "%", loadFraction: live && value?.gpu.available == true ? (value?.gpu.usagePercent).map { $0 / 100.0 } : nil, live: live)
+                TelemetryCell(label: "FPS", value: live && value?.fps.available == true ? value?.fps.value : nil, suffix: "", loadFraction: nil, live: live)
+
+                if detailed {
+                    TelemetryCell(label: "RAM", value: live && value?.memory.available == true ? value?.memory.usedBytes.map { $0 / 1_073_741_824 } : nil, suffix: " GB", loadFraction: nil, live: live)
+                    TelemetryCell(label: "VRAM", value: live && value?.gpu.available == true ? value?.gpu.memoryUsedBytes.map { $0 / 1_073_741_824 } : nil, suffix: " GB", loadFraction: nil, live: live)
+                    TelemetryCell(label: "CPU DO JOGO", value: live && value?.process?.available == true ? value?.process?.cpuPercent : nil, suffix: "%", loadFraction: nil, live: live)
+                    TelemetryCell(label: "RAM DO JOGO", value: live && value?.process?.available == true ? value?.process?.ramBytes.map { $0 / 1_073_741_824 } : nil, suffix: " GB", loadFraction: nil, live: live)
+                    TelemetryCell(label: "TEMP. CPU", value: live ? value?.cpu.temperatureC : nil, suffix: " °C", loadFraction: nil, live: live)
+                }
+            }
+
+            if live, let value {
+                if !value.fps.available {
+                    Text("FPS · " + PerformanceState.reasonLabel(value.fps.reason))
                         .font(.caption)
                         .foregroundStyle(BrumTheme.muted)
                 }
-
-                LazyVGrid(columns: columns, spacing: 10) {
-                    TelemetryCell(label: "CPU", value: live && value?.cpu.available == true ? value?.cpu.usagePercent : nil, suffix: "%", loadFraction: live && value?.cpu.available == true ? (value?.cpu.usagePercent).map { $0 / 100.0 } : nil, live: live)
-                    TelemetryCell(label: "TEMP. GPU", value: live && value?.gpu.available == true ? value?.gpu.temperatureC : nil, suffix: " °C", loadFraction: nil, live: live)
-                    TelemetryCell(label: "USO GPU", value: live && value?.gpu.available == true ? value?.gpu.usagePercent : nil, suffix: "%", loadFraction: live && value?.gpu.available == true ? (value?.gpu.usagePercent).map { $0 / 100.0 } : nil, live: live)
-                    TelemetryCell(label: "FPS", value: live && value?.fps.available == true ? value?.fps.value : nil, suffix: "", loadFraction: nil, live: live)
-
-                    if detailed {
-                        TelemetryCell(label: "RAM", value: live && value?.memory.available == true ? value?.memory.usedBytes.map { $0 / 1_073_741_824 } : nil, suffix: " GB", loadFraction: nil, live: live)
-                        TelemetryCell(label: "VRAM", value: live && value?.gpu.available == true ? value?.gpu.memoryUsedBytes.map { $0 / 1_073_741_824 } : nil, suffix: " GB", loadFraction: nil, live: live)
-                        TelemetryCell(label: "CPU DO JOGO", value: live && value?.process?.available == true ? value?.process?.cpuPercent : nil, suffix: "%", loadFraction: nil, live: live)
-                        TelemetryCell(label: "RAM DO JOGO", value: live && value?.process?.available == true ? value?.process?.ramBytes.map { $0 / 1_073_741_824 } : nil, suffix: " GB", loadFraction: nil, live: live)
-                        TelemetryCell(label: "TEMP. CPU", value: live ? value?.cpu.temperatureC : nil, suffix: " °C", loadFraction: nil, live: live)
-                    }
+                if !value.gpu.available {
+                    Text("GPU · " + PerformanceState.reasonLabel(value.gpu.reason))
+                        .font(.caption)
+                        .foregroundStyle(BrumTheme.muted)
                 }
-
-                if live, let value {
-                    if !value.fps.available {
-                        Text("FPS · " + PerformanceState.reasonLabel(value.fps.reason))
+                if detailed {
+                    Text("GPU · \(value.gpu.name)\nSESSÃO · \(Int(max(0, value.sessionSeconds) / 60)) min")
+                        .font(.caption)
+                        .foregroundStyle(BrumTheme.muted)
+                    if value.cpu.temperatureC == nil {
+                        Text(PerformanceState.reasonLabel(value.cpu.temperatureReason))
                             .font(.caption)
                             .foregroundStyle(BrumTheme.muted)
-                    }
-                    if !value.gpu.available {
-                        Text("GPU · " + PerformanceState.reasonLabel(value.gpu.reason))
-                            .font(.caption)
-                            .foregroundStyle(BrumTheme.muted)
-                    }
-                    if detailed {
-                        Text("GPU · \(value.gpu.name)\nSESSÃO · \(Int(max(0, value.sessionSeconds) / 60)) min")
-                            .font(.caption)
-                            .foregroundStyle(BrumTheme.muted)
-                        if value.cpu.temperatureC == nil {
-                            Text(PerformanceState.reasonLabel(value.cpu.temperatureReason))
-                                .font(.caption)
-                                .foregroundStyle(BrumTheme.muted)
-                        }
                     }
                 }
             }
@@ -1218,6 +1310,7 @@ struct PerformancePanel: View {
 }
 
 private struct TelemetryCell: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let label: String
     let value: Double?
     let suffix: String
@@ -1249,12 +1342,17 @@ private struct TelemetryCell: View {
                 .foregroundStyle(live && value != nil ? BrumTheme.text : BrumTheme.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: formattedValue)
             if let loadFraction, live {
                 GeometryReader { proxy in
                     let clamped = max(0, min(1, loadFraction))
                     ZStack(alignment: .leading) {
                         Capsule().fill(BrumTheme.elevated)
-                        Capsule().fill(loadColor).frame(width: proxy.size.width * clamped)
+                        Capsule()
+                            .fill(loadColor)
+                            .frame(width: proxy.size.width * clamped)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: clamped)
                     }
                 }
                 .frame(height: 3)
