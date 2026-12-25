@@ -245,6 +245,10 @@
       badge.textContent = state.source === 'manifest' ? 'Manifesto oficial verificado' : 'Release oficial GitHub';
       badge.setAttribute('data-state', 'verified');
     }
+    const statusPanel = typeof doc.querySelector === 'function' ? doc.querySelector('.status-panel') : null;
+    if (statusPanel) {
+      statusPanel.setAttribute('data-resolved', 'true');
+    }
 
     setText('release-version', `${state.version} (${state.tag})`);
     setText('release-channel', state.channelLabel);
@@ -330,6 +334,48 @@
     return null;
   }
 
+  function initScrollReveal(doc) {
+    if (!doc || !doc.documentElement) return;
+    const targets = doc.querySelectorAll('.section:not(.hero) .card, .section:not(.hero) .shot');
+    if (!targets || targets.length === 0) return;
+
+    const reduceMotion = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const ObserverCtor = typeof IntersectionObserver !== 'undefined'
+      ? IntersectionObserver
+      : (typeof window !== 'undefined' ? window.IntersectionObserver : null);
+
+    if (reduceMotion || typeof ObserverCtor !== 'function') {
+      return;
+    }
+
+    try {
+      const observer = new ObserverCtor((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-revealed');
+            observer.unobserve(entry.target);
+          }
+        });
+      }, { rootMargin: '0px 0px -6% 0px', threshold: 0.05 });
+
+      targets.forEach((el) => {
+        el.setAttribute('data-reveal', '1');
+        observer.observe(el);
+      });
+      doc.documentElement.classList.add('has-reveal-motion');
+
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => {
+          targets.forEach((el) => el.classList.add('is-revealed'));
+        }, 1200);
+      }
+    } catch {
+      doc.documentElement.classList.remove('has-reveal-motion');
+    }
+  }
+
   const api = {
     REPOSITORY,
     RELEASES_PAGE_URL,
@@ -345,7 +391,8 @@
     parseManifestDistribution,
     parseGitHubLatestRelease,
     applyStatusToDom,
-    loadDistributionStatus
+    loadDistributionStatus,
+    initScrollReveal
   };
 
   if (typeof module !== 'undefined' && module.exports) {
@@ -353,12 +400,14 @@
   }
 
   if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', () => {
-        loadDistributionStatus(null, document);
-      });
-    } else {
+    const boot = () => {
+      initScrollReveal(document);
       loadDistributionStatus(null, document);
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', boot);
+    } else {
+      boot();
     }
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this);
