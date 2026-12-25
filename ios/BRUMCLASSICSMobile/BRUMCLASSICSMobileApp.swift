@@ -136,38 +136,42 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                if mountedTabs.contains(0) {
-                    NavigationStack { HomeView(selection: $selection) }
-                        .opacity(selection == 0 ? 1 : 0)
-                        .allowsHitTesting(selection == 0)
-                        .accessibilityHidden(selection != 0)
-                        .zIndex(selection == 0 ? 1 : 0)
-                }
-                if mountedTabs.contains(1) {
-                    NavigationStack { LibraryView() }
-                        .opacity(selection == 1 ? 1 : 0)
-                        .allowsHitTesting(selection == 1)
-                        .accessibilityHidden(selection != 1)
-                        .zIndex(selection == 1 ? 1 : 0)
-                }
-                if mountedTabs.contains(3) {
-                    NavigationStack { AchievementsView() }
-                        .opacity(selection == 3 ? 1 : 0)
-                        .allowsHitTesting(selection == 3)
-                        .accessibilityHidden(selection != 3)
-                        .zIndex(selection == 3 ? 1 : 0)
-                }
-                if mountedTabs.contains(4) {
-                    NavigationStack { CompanionView() }
-                        .opacity(selection == 4 ? 1 : 0)
-                        .allowsHitTesting(selection == 4)
-                        .accessibilityHidden(selection != 4)
-                        .zIndex(selection == 4 ? 1 : 0)
-                }
                 if selection == 2 {
                     NavigationStack { GamingModeView(selection: $selection) }
                         .transition(.opacity)
                         .zIndex(2)
+                } else {
+                    ZStack {
+                        if mountedTabs.contains(0) {
+                            NavigationStack { HomeView(selection: $selection) }
+                                .opacity(selection == 0 ? 1 : 0)
+                                .allowsHitTesting(selection == 0)
+                                .accessibilityHidden(selection != 0)
+                                .zIndex(selection == 0 ? 1 : 0)
+                        }
+                        if mountedTabs.contains(1) {
+                            NavigationStack { LibraryView() }
+                                .opacity(selection == 1 ? 1 : 0)
+                                .allowsHitTesting(selection == 1)
+                                .accessibilityHidden(selection != 1)
+                                .zIndex(selection == 1 ? 1 : 0)
+                        }
+                        if mountedTabs.contains(3) {
+                            NavigationStack { AchievementsView() }
+                                .opacity(selection == 3 ? 1 : 0)
+                                .allowsHitTesting(selection == 3)
+                                .accessibilityHidden(selection != 3)
+                                .zIndex(selection == 3 ? 1 : 0)
+                        }
+                        if mountedTabs.contains(4) {
+                            NavigationStack { CompanionView() }
+                                .opacity(selection == 4 ? 1 : 0)
+                                .allowsHitTesting(selection == 4)
+                                .accessibilityHidden(selection != 4)
+                                .zIndex(selection == 4 ? 1 : 0)
+                        }
+                    }
+                    .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

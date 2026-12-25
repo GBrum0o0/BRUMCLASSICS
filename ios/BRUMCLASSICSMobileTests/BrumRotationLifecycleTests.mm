@@ -129,7 +129,9 @@
     XCTAssertFalse([[self.probe valueForKey:@"hasCachedSerializeSize"] boolValue]);
     XCTAssertTrue([[self.probe valueForKey:@"menuPaused"] boolValue]);
     UIViewController *quickMenu = [self.probe valueForKey:@"pausePresentationController"];
-    XCTAssertTrue([quickMenu isKindOfClass:UIAlertController.class]);
+    XCTAssertNotNil(quickMenu);
+    XCTAssertTrue([NSStringFromClass(quickMenu.class) isEqualToString:@"BrumQuickMenuViewController"] ||
+                  [quickMenu isKindOfClass:UIAlertController.class]);
     XCTAssertNotEqual(quickMenu.presentationController.delegate, (id<UIAdaptivePresentationControllerDelegate>)self.probe);
     XCTestExpectation *done = [self expectationWithDescription:@"quick menu probe settles cleanly"];
     dispatch_async(dispatch_get_main_queue(), ^{
