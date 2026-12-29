@@ -228,6 +228,10 @@ public final class MainActivity extends Activity {
     private String currentClassicId = "";
     private String classicsReturnScreen = "home";
     private String classicDetailsReturnScreen = "classics";
+    private String momentsReturnScreen = "companion";
+    private String bCardLibraryReturnScreen = "home";
+    private String bCardReturnScreen = "bcard-list";
+    private String gamingDetailsReturnScreen = "gaming";
     private String settingsReturnScreen = "home";
     private String classicSettingsReturnScreen = "settings";
     private String statsReturnScreen = "home";
@@ -742,6 +746,7 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(performanceExpiry);
         if (companionSwitchDialog != null) companionSwitchDialog.close();
         if (companionTrackpadDialog != null) companionTrackpadDialog.close();
+        if (tuchoAssistant != null) tuchoAssistant.shutdown();
         bridgeClient.close();
         handler.removeCallbacks(startupUpdateCheck);
         updateManager.close();
@@ -1041,6 +1046,10 @@ public final class MainActivity extends Activity {
             for (Game game : games) if (game.id.equals(bCardGameId)) { showBCard(game); return; }
             showBCardLibrary();
         }
+        else if ("details".equals(screen)) {
+            for (Game game : games) if (game.id.equals(currentGameId)) { showDetails(game); return; }
+            showLibrary();
+        }
         else if ("mybrumcontrol".equals(screen)) showMyBrumControl(myBrumReturnScreen);
         else showProfile();
     }
@@ -1170,6 +1179,22 @@ public final class MainActivity extends Activity {
         stageCard.addView(pulseRow);
         page.addView(stageCard, margins(-1, 16, -1, 16));
 
+        // Telemetria completa expandivel sob demanda pelo botao HUD (acima das 3 abas)
+        performancePanel = column();
+        page.addView(performancePanel, margins(-1, 0, -1, 14));
+        addPerformancePanel(performancePanel);
+        performancePanel.setVisibility(companionTelemetryExpanded ? View.VISIBLE : View.GONE);
+        hudBtn.setOnClickListener(v -> {
+            if (page.isAttachedToWindow() && animationsEnabled()) {
+                TransitionManager.beginDelayedTransition(page, new AutoTransition().setDuration(180L));
+            }
+            companionTelemetryExpanded = !companionTelemetryExpanded;
+            hudBtn.setText(companionTelemetryExpanded ? "HUD ▲" : "HUD ▼");
+            hudBtn.setTextColor(companionTelemetryExpanded ? BG : ACCENT);
+            hudBtn.setBackground(interactiveBackground(companionTelemetryExpanded ? ACCENT : RAISED, 14, companionTelemetryExpanded ? Color.TRANSPARENT : Color.argb(90, 157, 255, 59), 1, Color.argb(48, 157, 255, 59)));
+            if (performancePanel != null) performancePanel.setVisibility(companionTelemetryExpanded ? View.VISIBLE : View.GONE);
+        });
+
         // Contagem previa para barra de modos editorial (CONTROLE / CADERNO / MOMENTS)
         final List<Moment> allMoments = momentRepository.all();
         final List<Game> recentNoteGames = new ArrayList<>();
@@ -1275,22 +1300,6 @@ public final class MainActivity extends Activity {
         }
         controlPane.addView(quickActions, margins(-1, 0, -1, 14));
 
-        // Telemetria completa expandivel sob demanda pelo botao HUD
-        performancePanel = column();
-        controlPane.addView(performancePanel, margins(-1, 0, -1, 14));
-        addPerformancePanel(performancePanel);
-        performancePanel.setVisibility(companionTelemetryExpanded ? View.VISIBLE : View.GONE);
-        hudBtn.setOnClickListener(v -> {
-            if (controlPane.isAttachedToWindow() && animationsEnabled()) {
-                TransitionManager.beginDelayedTransition(controlPane, new AutoTransition().setDuration(180L));
-            }
-            companionTelemetryExpanded = !companionTelemetryExpanded;
-            hudBtn.setText(companionTelemetryExpanded ? "HUD ▲" : "HUD ▼");
-            hudBtn.setTextColor(companionTelemetryExpanded ? BG : ACCENT);
-            hudBtn.setBackground(interactiveBackground(companionTelemetryExpanded ? ACCENT : RAISED, 14, companionTelemetryExpanded ? Color.TRANSPARENT : Color.argb(90, 157, 255, 59), 1, Color.argb(48, 157, 255, 59)));
-            if (performancePanel != null) performancePanel.setVisibility(companionTelemetryExpanded ? View.VISIBLE : View.GONE);
-        });
-
         // Acesso rapido ao Caderno na aba Controle
         Game noteCardTarget = hasActiveSession ? activeGame : (recentNoteGames.isEmpty() ? null : recentNoteGames.get(0));
         if (noteCardTarget != null) {
@@ -1334,7 +1343,7 @@ public final class MainActivity extends Activity {
         galleryCtrl.setTextSize(9);
         galleryCtrl.setTextColor(TEXT);
         galleryCtrl.setBackground(interactiveBackground(SURFACE, 12, LINE, 1, Color.argb(48, 157, 255, 59)));
-        galleryCtrl.setOnClickListener(v -> showMoments());
+        galleryCtrl.setOnClickListener(v -> openMomentsFrom("companion"));
         controlPane.addView(galleryCtrl, margins(-1, 0, -1, 0, 48));
 
         // === ABA 1: CADERNO ===
@@ -1511,7 +1520,7 @@ public final class MainActivity extends Activity {
         galleryTabBtn.setTextSize(9);
         galleryTabBtn.setTextColor(TEXT);
         galleryTabBtn.setBackground(interactiveBackground(SURFACE, 12, LINE, 1, Color.argb(48, 157, 255, 59)));
-        galleryTabBtn.setOnClickListener(v -> showMoments());
+        galleryTabBtn.setOnClickListener(v -> openMomentsFrom("companion"));
         momentsPane.addView(galleryTabBtn, margins(-1, 2, -1, 0, 48));
 
         applyWorkspaceTab.run();
@@ -1705,7 +1714,7 @@ public final class MainActivity extends Activity {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 try {
                     momentRepository.save(png, metadata, location.getText().toString(), note.getText().toString(), category.getText().toString());
-                    dialog.dismiss(); Toast.makeText(this, "Momento salvo na galeria offline.", Toast.LENGTH_LONG).show(); showMoments();
+                    dialog.dismiss(); Toast.makeText(this, "Momento salvo na galeria offline.", Toast.LENGTH_LONG).show(); openMomentsFrom("companion");
                 } catch (Exception error) { note.setError("Não foi possível salvar este momento."); }
             });
         });
@@ -1781,13 +1790,18 @@ public final class MainActivity extends Activity {
         return clean.length() >= 16 ? clean.substring(0, 16) : clean;
     }
 
+    private void openMomentsFrom(String returnScreen) {
+        momentsReturnScreen = (returnScreen == null || returnScreen.isEmpty()) ? "companion" : returnScreen;
+        showMoments();
+    }
+
     private void showMoments() {
         ScrollView scroll = scroll(); LinearLayout page = page(); scroll.addView(page);
         page.addView(brandHeader("BRUMMOMENTS"));
         page.addView(text("Seus momentos, sempre com você.", 25, TEXT, true), margins(-1, 28, -1, 7));
         page.addView(text("Capturas, localizações e lembranças salvas no celular para consulta offline.", 10, MUTED, false));
         List<Moment> moments = momentRepository.all();
-        page.addView(sectionHeading(moments.size() + (moments.size() == 1 ? " MOMENTO" : " MOMENTOS"), "VOLTAR", v -> showCompanion()), margins(-1, 30, -1, 12));
+        page.addView(sectionHeading(moments.size() + (moments.size() == 1 ? " MOMENTO" : " MOMENTOS"), "VOLTAR", v -> navigate(momentsReturnScreen)), margins(-1, 30, -1, 12));
         if (moments.isEmpty()) {
             page.addView(text("Abra um jogo, entre no BRUMCOMPANION e toque em CAPTURAR MOMENTO.", 12, MUTED, false), margins(-1, 16, -1, 0));
         }
@@ -2340,6 +2354,7 @@ public final class MainActivity extends Activity {
 
     private void openGamingMode() {
         gamingOrientationLocked = true;
+        gamingDetailsReturnScreen = "gaming";
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         verifiedGamingClassics = null;
         showGamingMode();
@@ -2348,9 +2363,12 @@ public final class MainActivity extends Activity {
     private LinearLayout gamingHeader(boolean details) {
         LinearLayout header = row();
         header.setGravity(Gravity.CENTER_VERTICAL);
-        Button back = gamingAction(details ? "‹ Biblioteca" : "‹ Sair", false,
+        String backLabel = details
+                ? ("achievements".equals(gamingDetailsReturnScreen) ? "‹ Conquistas" : "‹ Biblioteca")
+                : "‹ Sair";
+        Button back = gamingAction(backLabel, false,
                 v -> {
-                    if (details) showGamingMode();
+                    if (details) navigate(gamingDetailsReturnScreen);
                     else showHome();
                 });
         header.addView(back, new LinearLayout.LayoutParams(-2, dp(40)));
@@ -2690,12 +2708,42 @@ public final class MainActivity extends Activity {
         Spinner filterSpinner = new Spinner(this);
         filterSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, filterLabels));
 
+        final int customProfileIdx = java.util.Arrays.asList(profileKeys).indexOf(GraphicsResolutionRules.PROFILE_CUSTOM);
+        final int[] expectedProfilePos = {0};
+        final int[] expectedMultPos = {0};
+        final int[] expectedScalePos = {0};
+        final int[] expectedFilterPos = {0};
+        final String hardwareTier = GraphicsResolutionPack.detectHardwareTier(this);
+
         TextView previewLabel = text("", 11, MUTED, false);
         Runnable syncUi = () -> {
             String selSys = sysIds.get(Math.max(0, sysSpinner.getSelectedItemPosition()));
             boolean isGlobal = "__global__".equals(selSys);
             String targetPreview = isGlobal ? "psp" : selSys;
-            GraphicsResolutionRules.ResolvedConfig resolved = GraphicsResolutionRules.resolve(settings, targetPreview, GraphicsResolutionPack.detectHardwareTier(this));
+            GraphicsResolutionRules.Settings previewSettings = new GraphicsResolutionRules.Settings();
+            String chosenProf = profileKeys[Math.max(0, profileSpinner.getSelectedItemPosition())];
+            int chosenMult = Math.max(1, multSpinner.getSelectedItemPosition() + 1);
+            String chosenScale = scaleKeys[Math.max(0, scaleSpinner.getSelectedItemPosition())];
+            String chosenFilter = filterKeys[Math.max(0, filterSpinner.getSelectedItemPosition())];
+            previewSettings.pspEnhancements = settings.pspEnhancements;
+            if (isGlobal) {
+                previewSettings.profile = chosenProf;
+                previewSettings.globalMultiplier = chosenMult;
+                previewSettings.globalScaleMode = chosenScale;
+                previewSettings.globalVideoFilter = chosenFilter;
+            } else {
+                previewSettings.profile = settings.profile;
+                previewSettings.globalMultiplier = settings.globalMultiplier;
+                previewSettings.globalScaleMode = settings.globalScaleMode;
+                previewSettings.globalVideoFilter = settings.globalVideoFilter;
+                GraphicsResolutionRules.SystemOverride ov = new GraphicsResolutionRules.SystemOverride();
+                ov.profile = chosenProf;
+                ov.multiplier = chosenMult;
+                ov.scaleMode = chosenScale;
+                ov.videoFilter = chosenFilter;
+                previewSettings.systems.put(selSys, ov);
+            }
+            GraphicsResolutionRules.ResolvedConfig resolved = GraphicsResolutionRules.resolve(previewSettings, targetPreview, hardwareTier);
             multSpinner.setEnabled(isGlobal || resolved.is3D);
             previewLabel.setText((isGlobal ? "Prévia PSP: " : resolved.systemId.toUpperCase(Locale.ROOT) + ": ")
                     + (resolved.is3D ? resolved.internalMultiplier + "x interno real" : "2D escala inteira / nítida")
@@ -2703,19 +2751,82 @@ public final class MainActivity extends Activity {
                     + " · Tier: " + resolved.hardwareTier);
         };
 
-        for (int i = 0; i < profileKeys.length; i++) {
-            if (profileKeys[i].equals(settings.profile)) profileSpinner.setSelection(i);
-        }
-        multSpinner.setSelection(Math.max(0, Math.min(3, settings.globalMultiplier - 1)));
-        for (int i = 0; i < scaleKeys.length; i++) {
-            if (scaleKeys[i].equals(settings.globalScaleMode)) scaleSpinner.setSelection(i);
-        }
-        for (int i = 0; i < filterKeys.length; i++) {
-            if (filterKeys[i].equals(settings.globalVideoFilter)) filterSpinner.setSelection(i);
-        }
+        Runnable loadSelectionForSystem = () -> {
+            String selSys = sysIds.get(Math.max(0, sysSpinner.getSelectedItemPosition()));
+            String prof = settings.profile;
+            int mult = settings.globalMultiplier;
+            String scale = settings.globalScaleMode;
+            String filter = settings.globalVideoFilter;
+            if (!"__global__".equals(selSys)) {
+                GraphicsResolutionRules.SystemOverride ov = settings.systems.get(selSys);
+                if (ov != null) {
+                    prof = (ov.profile != null && !ov.profile.isEmpty()) ? ov.profile : settings.profile;
+                    mult = ov.multiplier;
+                    scale = ov.scaleMode;
+                    filter = ov.videoFilter;
+                } else {
+                    GraphicsResolutionRules.ResolvedConfig resolved = GraphicsResolutionRules.resolve(settings, selSys, hardwareTier);
+                    prof = settings.profile;
+                    mult = resolved.is3D ? resolved.internalMultiplier : settings.globalMultiplier;
+                    scale = resolved.scaleMode;
+                    filter = resolved.videoFilterMode;
+                }
+            }
+            int profIdx = Math.max(0, java.util.Arrays.asList(profileKeys).indexOf(prof));
+            int multIdx = Math.max(0, Math.min(3, mult - 1));
+            int scaleIdx = Math.max(0, java.util.Arrays.asList(scaleKeys).indexOf(scale));
+            int filterIdx = Math.max(0, java.util.Arrays.asList(filterKeys).indexOf(filter));
+            expectedProfilePos[0] = profIdx;
+            expectedMultPos[0] = multIdx;
+            expectedScalePos[0] = scaleIdx;
+            expectedFilterPos[0] = filterIdx;
+            profileSpinner.setSelection(profIdx);
+            multSpinner.setSelection(multIdx);
+            scaleSpinner.setSelection(scaleIdx);
+            filterSpinner.setSelection(filterIdx);
+            syncUi.run();
+        };
+
+        loadSelectionForSystem.run();
+
+        AdapterView.OnItemSelectedListener manualChangeListener = new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                boolean changedByUser = false;
+                if (parent == multSpinner && pos != expectedMultPos[0]) {
+                    expectedMultPos[0] = pos;
+                    changedByUser = true;
+                } else if (parent == scaleSpinner && pos != expectedScalePos[0]) {
+                    expectedScalePos[0] = pos;
+                    changedByUser = true;
+                } else if (parent == filterSpinner && pos != expectedFilterPos[0]) {
+                    expectedFilterPos[0] = pos;
+                    changedByUser = true;
+                }
+                if (changedByUser && customProfileIdx >= 0 && profileSpinner.getSelectedItemPosition() != customProfileIdx) {
+                    expectedProfilePos[0] = customProfileIdx;
+                    profileSpinner.setSelection(customProfileIdx);
+                }
+                syncUi.run();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        };
+        multSpinner.setOnItemSelectedListener(manualChangeListener);
+        scaleSpinner.setOnItemSelectedListener(manualChangeListener);
+        filterSpinner.setOnItemSelectedListener(manualChangeListener);
+        profileSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos != expectedProfilePos[0]) {
+                    expectedProfilePos[0] = pos;
+                }
+                syncUi.run();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
 
         sysSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) { syncUi.run(); }
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                loadSelectionForSystem.run();
+            }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
 
@@ -3795,10 +3906,12 @@ public final class MainActivity extends Activity {
         topRow.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
 
         LinearLayout counters = row();
-        counters.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
-                this, "NORMAIS", view.normalDiscovered + "/" + view.pokemonTab.size(), mintGreen, density), margins(-2, 0, 8, 0));
-        counters.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
-                this, "✦ SHINIES", String.valueOf(view.shinyDiscovered), shinyGold, density));
+        LinearLayout headerNormalCounter = com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
+                this, "NORMAIS", view.normalDiscovered + "/" + view.pokemonTab.size(), mintGreen, density);
+        LinearLayout headerShinyCounter = com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
+                this, "✦ SHINIES", String.valueOf(view.shinyDiscovered), shinyGold, density);
+        counters.addView(headerNormalCounter, margins(-2, 0, 8, 0));
+        counters.addView(headerShinyCounter);
         topRow.addView(counters);
         headerCard.addView(topRow);
 
@@ -4422,10 +4535,21 @@ public final class MainActivity extends Activity {
             ivoryBar.getChildAt(idx).getLayoutParams().height = dp(38);
         }
 
+        LinearLayout footerNormalCounter = com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
+                this, "NORMAIS", view.normalDiscovered + "/" + view.pokemonTab.size(), mintGreen, density);
+        LinearLayout footerShinyCounter = com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
+                this, "✦ SHINIES", String.valueOf(view.shinyDiscovered), shinyGold, density);
+
         Runnable refreshPokedexContent = () -> {
             com.brumclassics.mobile.extensions.PokedexUniversalEngine.ProjectedView scopedView = pokedexStore.projectView(pokedexScope);
             currentViewHolder[0] = scopedView;
             miniLcdRegion.setText(com.brumclassics.mobile.extensions.KantoPokedexPresenter.miniLcdRegionLabel(pokedexScope));
+            String normalCountText = scopedView.normalDiscovered + "/" + scopedView.pokemonTab.size();
+            String shinyCountText = String.valueOf(scopedView.shinyDiscovered);
+            com.brumclassics.mobile.extensions.KantoPokedexUiHelper.updateCounterValue(headerNormalCounter, normalCountText);
+            com.brumclassics.mobile.extensions.KantoPokedexUiHelper.updateCounterValue(headerShinyCounter, shinyCountText);
+            com.brumclassics.mobile.extensions.KantoPokedexUiHelper.updateCounterValue(footerNormalCounter, normalCountText);
+            com.brumclassics.mobile.extensions.KantoPokedexUiHelper.updateCounterValue(footerShinyCounter, shinyCountText);
 
             boolean onPokemonTab = !"shinies".equals(pokedexActiveTab);
             pokemonTabBtn.setTextColor(onPokemonTab ? Color.rgb(28, 18, 0) : Color.rgb(15, 23, 42));
@@ -4559,10 +4683,8 @@ public final class MainActivity extends Activity {
 
         // Twin Recessed Bottom Electronic Counter Windows
         LinearLayout rightCounters = row();
-        rightCounters.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
-                this, "NORMAIS", view.normalDiscovered + "/" + view.pokemonTab.size(), mintGreen, density), weightedMargins(0, 0, 5, 0));
-        rightCounters.addView(com.brumclassics.mobile.extensions.KantoPokedexUiHelper.kantoCounterBox(
-                this, "✦ SHINIES", String.valueOf(view.shinyDiscovered), shinyGold, density), weightedMargins(5, 0, 0, 0));
+        rightCounters.addView(footerNormalCounter, weightedMargins(0, 0, 5, 0));
+        rightCounters.addView(footerShinyCounter, weightedMargins(5, 0, 0, 0));
         rightKantoHalf.addView(rightCounters);
 
         if (splitHorizontal) {
@@ -5710,7 +5832,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = page(); header.setPadding(dp(20), dp(18), dp(20), dp(12));
         header.addView(backHeader("CLASSICS EVERYWHERE", () -> navigate(classicsReturnScreen)));
         header.addView(text("Seus clássicos no Android", 26, TEXT, true), margins(-1, 20, -1, 5));
-        header.addView(text("GB, GBC, GBA, Nintendo DS, Neo Geo e PS2 compatível abrem no BRUM Core. Outros sistemas usam o RetroArch.", 10, MUTED, false));
+        header.addView(text("As ROMs compatíveis rodam localmente nos 19 núcleos integrados do BRUM Core; sistemas não integrados podem usar o RetroArch.", 10, MUTED, false));
         Button refresh = primaryButton(classicsRepository.romFolderConfigured() ? "VERIFICAR " + classicsRepository.romFolderName().toUpperCase(Locale.ROOT) : "SELECIONAR PASTA DE ROMS");
         refresh.setOnClickListener(v -> {
             if (!classicsRepository.romFolderConfigured()) { chooseTree(REQUEST_ROM_TREE); return; }
@@ -5772,7 +5894,7 @@ public final class MainActivity extends Activity {
 
         Button play = primaryButton("JOGAR"); play.setOnClickListener(v -> launchLocalClassic(game));
         page.addView(play, new LinearLayout.LayoutParams(-1, dp(50)));
-        page.addView(text("Disponível neste celular.", 8, ACCENT, true), margins(-1, 8, -1, 0));
+        page.addView(text(integratedCore != null ? "Executa no BRUM Core (" + integratedCore.displayName + ")." : "Disponível via RetroArch neste celular.", 8, ACCENT, true), margins(-1, 8, -1, 0));
 
         page.addView(sectionHeading("HORAS NO ANDROID", "ATUALIZAR", v -> syncClassic(game, true)), margins(-1, 28, -1, 10));
         long pending = Math.max(0L, game.creditedSeconds - Math.max(0L, game.acknowledgedSeconds));
@@ -5789,7 +5911,7 @@ public final class MainActivity extends Activity {
 
         List<LocalClassic.Achievement> earned = gamingRetroProgress(game);
         page.addView(sectionHeading("CONQUISTAS · " + (earned.isEmpty() ? "—" : game.unlockedCount() + "/" + earned.size()), "ATUALIZAR", v -> syncClassic(game, true)), margins(-1, 28, -1, 10));
-        if (earned.isEmpty()) page.addView(text("Informe o ID oficial e configure a Web API Key em Perfil → CLASSICS no Android.", 9, MUTED, false));
+        if (earned.isEmpty()) page.addView(text("Informe o ID oficial e configure sua conta RetroAchievements em Configurações.", 9, MUTED, false));
         int shown = 0;
         for (LocalClassic.Achievement achievement : earned) {
             if (shown++ >= 100) break;
@@ -5855,7 +5977,7 @@ public final class MainActivity extends Activity {
         page.addView(sectionHeading("4 · HORAS OFFLINE", "", null), margins(-1, 28, -1, 10));
         page.addView(text("Recomendado: no RetroArch ative Save runtime log (aggregate) e selecione abaixo a pasta Runtime Logs. Sem ela, usamos o intervalo entre sair para o emulador e voltar ao BRUMCLASSICS+.", 9, MUTED, false));
         page.addView(text(classicsRepository.runtimeFolderConfigured() ? "Autorizada: " + classicsRepository.runtimeFolderName() : "Cronômetro de contingência ativo.", 9, TEXT, true), margins(-1, 8, -1, 0));
-        Button logs = button(classicsRepository.runtimeFolderConfigured() ? "REATORIZAR PASTA DE LOGS" : "AUTORIZAR PASTA DE LOGS"); logs.setTextColor(ACCENT); logs.setBackground(background(SURFACE, 3, ACCENT, 1)); logs.setOnClickListener(v -> chooseTree(REQUEST_RUNTIME_TREE));
+        Button logs = button(classicsRepository.runtimeFolderConfigured() ? "REAUTORIZAR PASTA DE LOGS" : "AUTORIZAR PASTA DE LOGS"); logs.setTextColor(ACCENT); logs.setBackground(background(SURFACE, 3, ACCENT, 1)); logs.setOnClickListener(v -> chooseTree(REQUEST_RUNTIME_TREE));
         page.addView(logs, margins(-1, 10, -1, 0, 46)); page.addView(space(28)); setScreen("classic-settings", scroll);
     }
 
@@ -7080,12 +7202,17 @@ public final class MainActivity extends Activity {
         return frame;
     }
 
+    private void openBCardLibraryFrom(String returnScreen) {
+        bCardLibraryReturnScreen = (returnScreen == null || returnScreen.isEmpty()) ? "home" : returnScreen;
+        showBCardLibrary();
+    }
+
     private void showBCardLibrary() {
         LinearLayout root = column();
         root.setBackgroundColor(BG);
         LinearLayout header = page();
         header.setPadding(dp(20), dp(18), dp(20), dp(13));
-        header.addView(backHeader("B-CARD", this::showHome));
+        header.addView(backHeader("B-CARD", () -> navigate(bCardLibraryReturnScreen)));
         header.addView(text("Escolha um jogo instalado", 25, TEXT, true), margins(-1, 21, -1, 5));
         header.addView(text("O cartão será enviado ao computador pelo canal seguro do BRUMCOMPANION.", 9, MUTED, false));
         LinearLayout categories = row();
@@ -7167,7 +7294,7 @@ public final class MainActivity extends Activity {
                 bindCover(art, game);
                 plat.setText(game.platform.toUpperCase(Locale.ROOT));
                 ttl.setText(game.title);
-                card.setOnClickListener(v -> showBCard(game));
+                card.setOnClickListener(v -> { bCardReturnScreen = "bcard-list"; showBCard(game); });
                 return card;
             }
         });
@@ -7187,7 +7314,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout chrome = column();
         chrome.setPadding(dp(20), dp(18), dp(20), dp(18));
-        chrome.addView(backHeader("B-CARD", this::showBCardLibrary));
+        chrome.addView(backHeader("B-CARD", () -> navigate(bCardReturnScreen)));
         TextView status = text(bridgeClient.isConfigured() ? "ARRASTE O CARTÃO PARA CIMA" : "COMPUTADOR FORA DE ALCANCE", 8, bridgeClient.isConfigured() ? ACCENT : MUTED, true);
         status.setGravity(Gravity.CENTER);
         status.setLetterSpacing(.12f);
@@ -7701,7 +7828,7 @@ public final class MainActivity extends Activity {
         ), margins(-1, 4, -1, game.installed ? 8 : 16));
 
         if (game.installed) {
-            Button bcardBtn = gamingAction("ABRIR B-CARD", false, v -> showBCard(game));
+            Button bcardBtn = gamingAction("ABRIR B-CARD", false, v -> { bCardReturnScreen = "details"; showBCard(game); });
             page.addView(bcardBtn, margins(-1, 0, -1, 16, 44));
         }
 
@@ -7983,6 +8110,7 @@ public final class MainActivity extends Activity {
                     card.addView(text("ABRIR  ›", 8, ACCENT, true));
                     card.setOnClickListener(v -> {
                         gamingOrientationLocked = true;
+                        gamingDetailsReturnScreen = "achievements";
                         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                         showGamingClassicGame(classic);
                     });
@@ -8249,8 +8377,8 @@ public final class MainActivity extends Activity {
         page.addView(profileNavRow("BRUMCOMPANION", "Jogo ativo, anotações e desempenho", false, v -> showCompanion()), margins(-1, 0, -1, 10));
         page.addView(profileNavRow("CONQUISTAS", "Progresso dos jogos e CLASSICS", false, v -> showAchievements()), margins(-1, 0, -1, 10));
         page.addView(profileNavRow("ESTATÍSTICAS", "Tempo de jogo, sessões concluídas e próximo 100%", false, v -> openStatsFrom("profile")), margins(-1, 0, -1, 10));
-        page.addView(profileNavRow("B-CARD", "Envie um jogo instalado ao computador", false, v -> showBCardLibrary()), margins(-1, 0, -1, 10));
-        page.addView(profileNavRow("BRUMMOMENTS", "Galeria pessoal de capturas e locais offline", false, v -> showMoments()), margins(-1, 0, -1, 10));
+        page.addView(profileNavRow("B-CARD", "Envie um jogo instalado ao computador", false, v -> openBCardLibraryFrom("profile")), margins(-1, 0, -1, 10));
+        page.addView(profileNavRow("BRUMMOMENTS", "Galeria pessoal de capturas e locais offline", false, v -> openMomentsFrom("profile")), margins(-1, 0, -1, 10));
         String classicsSubtitle = classicsRepository.romFolderConfigured()
                 ? classicsRepository.all().size() + " ROM(s) em " + classicsRepository.romFolderName()
                 : "Autorize sua pasta local de ROMs";
@@ -8425,7 +8553,9 @@ public final class MainActivity extends Activity {
                 margins(-1, 0, -1, 8, 44));
         page.addView(offlinePreferenceToggle("CAPAS OFFLINE OTIMIZADAS", "Miniaturas menores economizam dados e armazenamento", "offline_covers", bridgeClient.offlineCovers()));
         page.addView(offlinePreferenceToggle("ATIVIDADE OFFLINE", "Sessões recentes ficam disponíveis sem o computador", "offline_activity", bridgeClient.offlineActivity()));
-        page.addView(offlinePreferenceToggle("NOTIFICAÇÕES OFFLINE", "Central útil, sem repetir avisos iguais", "offline_notifications", bridgeClient.offlineNotifications()));
+        if (MobileUiRules.SHOW_NOTIFICATION_CENTER) {
+            page.addView(offlinePreferenceToggle("NOTIFICAÇÕES OFFLINE", "Central útil, sem repetir avisos iguais", "offline_notifications", bridgeClient.offlineNotifications()));
+        }
 
         // 2. Vídeo e Resolução
         page.addView(sectionHeading("2 · VÍDEO E RESOLUÇÃO", "", null), margins(-1, 24, -1, 10));
@@ -8497,7 +8627,7 @@ public final class MainActivity extends Activity {
         page.addView(gamingAction("RetroArch e Runtime Logs (compatibilidade)", false, v -> openClassicSettingsFrom("settings")),
                 margins(-1, 0, -1, 10, 44));
         page.addView(noteCard("NÚCLEOS INTEGRADOS · BRUM CORE",
-                "19 núcleos nativos integrados no aplicativo (GB/GBC, GBA, NES, SNES, Mega Drive/Sega CD/32X, N64, NDS, 3DS/Azahar, PS1, PS2, PSP/PPSSPP, GameCube/Wii, Dreamcast, Saturn, Arcade/Neo Geo)."),
+                "19 núcleos nativos integrados no aplicativo (GB/GBC, GBA, NES, SNES, Mega Drive/Sega CD/32X, N64, NDS, 3DS/Azahar, PS1, PS2, PSP/PPSSPP, GameCube, Dreamcast, Saturn, Arcade/Neo Geo)."),
                 margins(-1, 2, -1, 6));
 
         // 5. B-CARD · Classics
@@ -8545,20 +8675,47 @@ public final class MainActivity extends Activity {
                         + "• Demais núcleos integrados: SkyEmu (MIT), Geolith (BSD-3-Clause), Play! (BSD-2-Clause), Gearsystem / BlastEm (GPL-3.0-or-later), bsnes-mercury (GPL-3.0), Nestopia / Beetle PCE Fast / Beetle WonderSwan / Mupen64Plus-Next / Beetle PSX / Beetle Saturn / Stella 2014 / Flycast / MAME 2016 / Dolphin (GPL-2.0-or-later).",
                 11, TEXT, false), margins(-1, 0, -1, 14));
 
-        String[][] bundledDocs = {
-                {"Avisos completos de terceiros", "THIRD-PARTY-NOTICES.txt"},
-                {"Licença GPL-3.0 (BRUM Core / App)", "GPL-3.0.txt"},
-                {"rcheevos (MIT)", "rcheevos-LICENSE.txt"},
-                {"PPSSPP · Terceiros e Fontes (GPLv2+)", "core-licenses/PPSSPP-THIRD-PARTY.txt"},
-                {"PPSSPP · Licença principal", "core-licenses/PPSSPP-LICENSE.txt"},
-                {"mGBA (MPL-2.0)", "core-licenses/mGBA-LICENSE.txt"},
-                {"PokéAPI (BSD-3-Clause)", "PokeAPI-LICENSE.txt"},
-                {"Pokédex · Avisos e Sprites", "POKEDEX-NOTICES.txt"}
-        };
+        LinkedHashMap<String, String> bundledDocs = new LinkedHashMap<>();
+        bundledDocs.put("THIRD-PARTY-NOTICES.txt", "Avisos completos de terceiros");
+        bundledDocs.put("GPL-3.0.txt", "Licença GPL-3.0 (BRUM Core / App)");
+        bundledDocs.put("rcheevos-LICENSE.txt", "rcheevos (MIT)");
+        bundledDocs.put("PokeAPI-LICENSE.txt", "PokéAPI (BSD-3-Clause)");
+        bundledDocs.put("POKEDEX-NOTICES.txt", "Pokédex · Avisos e Sprites");
 
-        for (String[] doc : bundledDocs) {
-            final String title = doc[0];
-            final String assetPath = doc[1];
+        Map<String, String> knownCoreTitles = new HashMap<>();
+        knownCoreTitles.put("PPSSPP-THIRD-PARTY.txt", "PPSSPP · Terceiros e Fontes (GPLv2+)");
+        knownCoreTitles.put("PPSSPP-LICENSE.txt", "PPSSPP · Licença principal");
+        knownCoreTitles.put("mGBA-LICENSE.txt", "mGBA (MPL-2.0)");
+        knownCoreTitles.put("SkyEmu-LICENSE.txt", "SkyEmu (MIT)");
+        knownCoreTitles.put("Geolith-LICENSE.txt", "Geolith (BSD-3-Clause)");
+        knownCoreTitles.put("Play-LICENSE.txt", "Play! (BSD-2-Clause)");
+
+        String[] coreLicenseFiles = null;
+        try {
+            coreLicenseFiles = getAssets().list("core-licenses");
+        } catch (Exception ignored) {}
+
+        if (coreLicenseFiles != null && coreLicenseFiles.length > 0) {
+            java.util.Arrays.sort(coreLicenseFiles, String.CASE_INSENSITIVE_ORDER);
+            for (String fileName : coreLicenseFiles) {
+                if (fileName == null || fileName.trim().isEmpty()) continue;
+                String clean = fileName.trim();
+                String label = knownCoreTitles.get(clean);
+                if (label == null) {
+                    String stem = clean.replace("-LICENSE.txt", "").replace(".txt", "").replace('-', ' ');
+                    label = stem + " (" + clean + ")";
+                }
+                bundledDocs.put("core-licenses/" + clean, label);
+            }
+        } else {
+            bundledDocs.put("core-licenses/PPSSPP-THIRD-PARTY.txt", "PPSSPP · Terceiros e Fontes (GPLv2+)");
+            bundledDocs.put("core-licenses/PPSSPP-LICENSE.txt", "PPSSPP · Licença principal");
+            bundledDocs.put("core-licenses/mGBA-LICENSE.txt", "mGBA (MPL-2.0)");
+        }
+
+        for (Map.Entry<String, String> doc : bundledDocs.entrySet()) {
+            final String assetPath = doc.getKey();
+            final String title = doc.getValue();
             Button btn = gamingAction(title, false, v -> showBundledLicenseText(title, assetPath));
             btn.setTextSize(11);
             panel.addView(btn, margins(-1, 0, -1, 8, 42));
@@ -8616,11 +8773,11 @@ public final class MainActivity extends Activity {
         } else if ("stats".equals(currentScreen)) {
             navigate(statsReturnScreen);
         } else if ("moments".equals(currentScreen)) {
-            showCompanion();
+            navigate(momentsReturnScreen);
         } else if ("bcard".equals(currentScreen)) {
-            showBCardLibrary();
+            navigate(bCardReturnScreen);
         } else if ("bcard-list".equals(currentScreen)) {
-            showHome();
+            navigate(bCardLibraryReturnScreen);
         } else if ("classic-details".equals(currentScreen)) {
             navigate(classicDetailsReturnScreen);
         } else if ("classics".equals(currentScreen)) {
@@ -8629,7 +8786,7 @@ public final class MainActivity extends Activity {
                 || "gaming-classic-details".equals(currentScreen)
                 || "gaming-unified-details".equals(currentScreen)
                 || "gaming-drive-details".equals(currentScreen)) {
-            showGamingMode();
+            navigate(gamingDetailsReturnScreen);
         } else if (currentScreen.startsWith("gaming")) {
             showHome();
         } else if ("classic-settings".equals(currentScreen)) {

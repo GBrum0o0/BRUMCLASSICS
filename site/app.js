@@ -105,6 +105,22 @@
     const releaseUrl = isAllowedHttpsUrl(portable.releaseUrl);
     if (!size || !sha256 || !portableUrl || !releaseUrl) return null;
 
+    let installer = null;
+    if (portable.installer && typeof portable.installer === 'object') {
+      const instName = typeof portable.installer.name === 'string' ? portable.installer.name.trim() : '';
+      const instSize = parseValidSize(portable.installer.size);
+      const instSha = parseSha256Hex(portable.installer.sha256);
+      const instUrl = isAllowedHttpsUrl(portable.installer.downloadUrl);
+      if (instName && instSize && instSha && instUrl) {
+        installer = {
+          name: instName,
+          size: instSize,
+          sha256: instSha,
+          downloadUrl: instUrl
+        };
+      }
+    }
+
     let modular = null;
     if (channels.desktopModular && typeof channels.desktopModular === 'object') {
       const modVersion = parseStrictSemver(channels.desktopModular.version);
@@ -138,6 +154,7 @@
         sha256,
         downloadUrl: portableUrl
       },
+      installer,
       modular,
       mobile: { android, ios, sidestoreUrl }
     };
@@ -183,7 +200,7 @@
 
     const installerAsset = assets.find((item) =>
       item &&
-      item.name === 'Brum Classics Installer.exe' &&
+      (item.name === 'Brum-Classics-Installer.exe' || item.name === 'Brum Classics Installer.exe') &&
       (item.state === undefined || item.state === 'uploaded')
     );
     const installerDownloadUrl = installerAsset
@@ -275,15 +292,37 @@
     }
 
     if (state.mobile) {
-      const mobileLines = [];
-      if (state.mobile.android) {
-        mobileLines.push(`Android: v${state.mobile.android.version}`);
-      }
-      if (state.mobile.ios) {
-        mobileLines.push(`iOS: v${state.mobile.ios.version}`);
-      }
-      if (mobileLines.length > 0) {
-        setText('mobile-release-status', `Versões oficiais no manifesto: ${mobileLines.join(' · ')}.`);
+      const mobileEl = doc.getElementById('mobile-release-status');
+      const android = state.mobile.android;
+      const ios = state.mobile.ios;
+      const sidestoreUrl = isAllowedHttpsUrl(state.mobile.sidestoreUrl);
+      if (mobileEl && (android || ios || sidestoreUrl)) {
+        if (typeof doc.createElement === 'function' && typeof mobileEl.replaceChildren === 'function') {
+          const nodes = [doc.createTextNode('Versões oficiais no manifesto: ')];
+          const appendLink = (label, rawUrl) => {
+            const safe = isAllowedHttpsUrl(rawUrl, { allowRedirectHosts: true });
+            if (!safe) return;
+            if (nodes.length > 1) nodes.push(doc.createTextNode(' · '));
+            const link = doc.createElement('a');
+            link.setAttribute('href', safe);
+            link.setAttribute('target', '_blank');
+            link.setAttribute('rel', 'noopener noreferrer');
+            link.textContent = label;
+            nodes.push(link);
+          };
+          if (android) appendLink(`APK Android v${android.version}`, android.downloadUrl);
+          if (ios) appendLink(`IPA iOS v${ios.version}`, ios.downloadUrl);
+          if (sidestoreUrl) appendLink('Fonte SideStore', sidestoreUrl);
+          appendLink('Releases', RELEASES_PAGE_URL);
+          mobileEl.replaceChildren(...nodes);
+        } else {
+          const mobileLines = [];
+          if (android) mobileLines.push(`Android: v${android.version}`);
+          if (ios) mobileLines.push(`iOS: v${ios.version}`);
+          if (mobileLines.length > 0) {
+            mobileEl.textContent = `Versões oficiais no manifesto: ${mobileLines.join(' · ')}.`;
+          }
+        }
       }
     }
   }

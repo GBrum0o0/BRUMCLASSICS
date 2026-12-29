@@ -140,6 +140,11 @@ public final class TuchoAssistant {
         if (foreground && state.react(event, SystemClock.uptimeMillis()) && attached != null) attached.refresh();
     }
 
+    public void shutdown() {
+        mainHandler.removeCallbacksAndMessages(null);
+        decodeExecutor.shutdownNow();
+    }
+
     public String modeLabel() { return state.mode().label; }
 
     public void showPreferences(Runnable changed, Runnable open) {

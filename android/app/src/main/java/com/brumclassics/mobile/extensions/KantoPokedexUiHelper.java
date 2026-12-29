@@ -250,4 +250,10 @@ public final class KantoPokedexUiHelper {
         box.addView(val);
         return box;
     }
+
+    public static void updateCounterValue(LinearLayout box, String value) {
+        if (box != null && box.getChildCount() >= 2 && box.getChildAt(1) instanceof TextView) {
+            ((TextView) box.getChildAt(1)).setText(value);
+        }
+    }
 }

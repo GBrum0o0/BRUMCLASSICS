@@ -39,6 +39,11 @@ public final class SecureSecretStore {
         } catch (Exception ignored) { return ""; }
     }
 
+    public synchronized void remove(String name) {
+        if (name == null || name.isEmpty()) return;
+        preferences.edit().remove(name + "_iv").remove(name + "_data").commit();
+    }
+
     private SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore"); store.load(null);
         java.security.Key existing = store.getKey(ALIAS, null);
