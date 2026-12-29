@@ -193,6 +193,41 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: saveURL), originalSave)
     }
 
+    func testSaveMigrationBackupIncludesPokedexAndMomentsWhenPresent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("brum-backup-ext-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let support = root.appendingPathComponent("AppSupport", isDirectory: true)
+        let exports = root.appendingPathComponent("Exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: support.appendingPathComponent("Extensions/brum.ext.pokedex/profiles/primary", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: support.appendingPathComponent("BRUMCLASSICS/moments", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+
+        let pokedexFile = support.appendingPathComponent("Extensions/brum.ext.pokedex/profiles/primary/collection-v1.json")
+        let momentsIndex = support.appendingPathComponent("BRUMCLASSICS/moments/index.json")
+        let pokedexData = Data(#"{"schemaVersion":1}"#.utf8)
+        let momentsData = Data("[]".utf8)
+        try pokedexData.write(to: pokedexFile)
+        try momentsData.write(to: momentsIndex)
+
+        let exported = try SaveMigrationBackupService.exportBackup(
+            from: support,
+            to: exports,
+            appVersion: "0.49.3",
+            appBuild: 87
+        )
+        XCTAssertEqual(exported.manifest.files.count, 2)
+        XCTAssertTrue(exported.manifest.files.contains { $0.relativePath == "Extensions/brum.ext.pokedex/profiles/primary/collection-v1.json" })
+        XCTAssertTrue(exported.manifest.files.contains { $0.relativePath == "BRUMCLASSICS/moments/index.json" })
+
+        try Data("{}".utf8).write(to: pokedexFile)
+        let restored = try SaveMigrationBackupService.restoreBackup(from: exported.folder, into: support)
+        XCTAssertEqual(restored.restoredCount, 2)
+        XCTAssertEqual(try Data(contentsOf: pokedexFile), pokedexData)
+        XCTAssertEqual(try Data(contentsOf: momentsIndex), momentsData)
+    }
+
     func testSnapshotTimeoutIsTwentySeconds() {
         XCTAssertEqual(BridgeClient.snapshotTimeoutSeconds, 20)
     }

@@ -36,6 +36,7 @@ struct BRUMCLASSICSMobileApp: App {
                         } else if url.scheme?.lowercased() == "murb" {
                             if let payload = MurbPairingPayload.parse(url, allowLoopback: false) {
                                 MyBrumControlStore().remember(payload)
+                                store.message = "Controle MURB salvo para \(payload.host):\(payload.port). Abra Controles no topo para iniciar."
                             }
                         } else {
                             await store.pair(from: url)

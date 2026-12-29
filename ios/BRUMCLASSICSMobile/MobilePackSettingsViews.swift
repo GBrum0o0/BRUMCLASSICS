@@ -5,9 +5,19 @@ struct GraphicsResolutionSettingsView: View {
     @State private var selectedSystem = "__global__"
     @State private var statusMessage = ""
 
+    private static let supportedSystemIDs: Set<String> = Set(
+        CoreRegistry.all
+            .flatMap(\.supportedSystems)
+            .map { GraphicsResolutionPack.canonicalSystemID($0.rawValue) }
+    )
+
+    private var supportedCatalog: [GraphicsSystemCatalogEntry] {
+        GraphicsResolutionPack.catalog.filter { Self.supportedSystemIDs.contains($0.id) }
+    }
+
     private var selectedEntry: GraphicsSystemCatalogEntry? {
         guard selectedSystem != "__global__" else { return nil }
-        return GraphicsResolutionPack.catalog.first { $0.id == selectedSystem }
+        return supportedCatalog.first { $0.id == selectedSystem }
     }
 
     private var resolvedPreview: ResolvedGraphicsConfig {
@@ -43,9 +53,20 @@ struct GraphicsResolutionSettingsView: View {
             set: { newValue in
                 if selectedSystem == "__global__" {
                     settings.globalMultiplier = newValue
+                    if settings.profile != .custom {
+                        settings.profile = .custom
+                    }
                 } else {
-                    var ov = settings.systems[selectedSystem] ?? GraphicsSystemOverride()
+                    var ov = settings.systems[selectedSystem] ?? GraphicsSystemOverride(
+                        profile: settings.profile,
+                        multiplier: settings.globalMultiplier,
+                        scaleMode: settings.globalScaleMode,
+                        videoFilter: settings.globalVideoFilter
+                    )
                     ov.multiplier = newValue
+                    if (ov.profile ?? settings.profile) != .custom {
+                        ov.profile = .custom
+                    }
                     settings.systems[selectedSystem] = ov
                 }
                 GraphicsResolutionPack.shared.saveSettings(settings)
@@ -62,9 +83,20 @@ struct GraphicsResolutionSettingsView: View {
             set: { newValue in
                 if selectedSystem == "__global__" {
                     settings.globalScaleMode = newValue
+                    if settings.profile != .custom {
+                        settings.profile = .custom
+                    }
                 } else {
-                    var ov = settings.systems[selectedSystem] ?? GraphicsSystemOverride()
+                    var ov = settings.systems[selectedSystem] ?? GraphicsSystemOverride(
+                        profile: settings.profile,
+                        multiplier: settings.globalMultiplier,
+                        scaleMode: settings.globalScaleMode,
+                        videoFilter: settings.globalVideoFilter
+                    )
                     ov.scaleMode = newValue
+                    if (ov.profile ?? settings.profile) != .custom {
+                        ov.profile = .custom
+                    }
                     settings.systems[selectedSystem] = ov
                 }
                 GraphicsResolutionPack.shared.saveSettings(settings)
@@ -81,9 +113,20 @@ struct GraphicsResolutionSettingsView: View {
             set: { newValue in
                 if selectedSystem == "__global__" {
                     settings.globalVideoFilter = newValue
+                    if settings.profile != .custom {
+                        settings.profile = .custom
+                    }
                 } else {
-                    var ov = settings.systems[selectedSystem] ?? GraphicsSystemOverride()
+                    var ov = settings.systems[selectedSystem] ?? GraphicsSystemOverride(
+                        profile: settings.profile,
+                        multiplier: settings.globalMultiplier,
+                        scaleMode: settings.globalScaleMode,
+                        videoFilter: settings.globalVideoFilter
+                    )
                     ov.videoFilter = newValue
+                    if (ov.profile ?? settings.profile) != .custom {
+                        ov.profile = .custom
+                    }
                     settings.systems[selectedSystem] = ov
                 }
                 GraphicsResolutionPack.shared.saveSettings(settings)
@@ -96,7 +139,7 @@ struct GraphicsResolutionSettingsView: View {
             Section("Escopo") {
                 Picker("Sistema", selection: $selectedSystem) {
                     Text("Padrão global").tag("__global__")
-                    ForEach(GraphicsResolutionPack.catalog) { item in
+                    ForEach(supportedCatalog) { item in
                         Text("\(item.label) (\(item.is3D ? "3D" : "2D"))").tag(item.id)
                     }
                 }
@@ -141,13 +184,13 @@ struct GraphicsResolutionSettingsView: View {
             Section("Prévia aplicada") {
                 let preview = resolvedPreview
                 LabeledContent("Multiplicador interno", value: preview.is3D ? "\(preview.internalMultiplier)x" : "Nativo 2D")
-                LabeledContent("Escala", value: preview.scaleMode.rawValue)
-                LabeledContent("Filtro", value: preview.videoFilter.rawValue)
-                LabeledContent("Tier detectado", value: preview.hardwareTier.rawValue)
+                LabeledContent("Escala", value: localizedScaleMode(preview.scaleMode))
+                LabeledContent("Filtro", value: localizedVideoFilter(preview.videoFilter))
+                LabeledContent("Nível do aparelho", value: localizedHardwareTier(preview.hardwareTier))
                 if selectedSystem == "__global__" || selectedSystem == "psp" {
-                    LabeledContent("AF PSP", value: preview.coreVariables["ppsspp_texture_anisotropic_filtering"] ?? "auto")
-                    LabeledContent("Upscale textura PSP", value: preview.coreVariables["ppsspp_texture_scaling_level"] ?? "1")
-                    LabeledContent("Anti-ghosting PSP", value: preview.coreVariables["ppsspp_lower_resolution_for_effects"] ?? "disabled")
+                    LabeledContent("AF PSP", value: localizedPspAF(preview.coreVariables["ppsspp_texture_anisotropic_filtering"] ?? "auto"))
+                    LabeledContent("Upscale textura PSP", value: localizedPspScaleLevel(preview.coreVariables["ppsspp_texture_scaling_level"] ?? "1"))
+                    LabeledContent("Anti-ghosting PSP", value: localizedPspBloomHack(preview.coreVariables["ppsspp_lower_resolution_for_effects"] ?? "disabled"))
                 }
                 Button("Restaurar original", role: .destructive) {
                     settings = GraphicsResolutionPack.shared.resetSettings(systemID: selectedSystem == "__global__" ? nil : selectedSystem)
@@ -232,6 +275,61 @@ struct GraphicsResolutionSettingsView: View {
         .background(BrumTheme.background)
         .navigationTitle("Resolução e Filtros")
     }
+
+    private func localizedScaleMode(_ mode: GraphicsScaleMode) -> String {
+        switch mode {
+        case .original: return "Original (preservar proporção)"
+        case .integer: return "Inteira (Pixel-Perfect)"
+        case .stretch: return "Preencher tela"
+        }
+    }
+
+    private func localizedVideoFilter(_ filter: GraphicsVideoFilter) -> String {
+        switch filter {
+        case .none: return "Nenhum (nítido)"
+        case .casSharpen: return "Nitidez adaptativa (CAS)"
+        case .sharpBilinear: return "Sharp Bilinear"
+        case .edgeUpscale2x: return "Edge Upscale 2x"
+        case .crtScanlines: return "CRT Scanlines"
+        case .lcdGrid: return "Grade LCD"
+        case .bilinearSubtle: return "Bilinear sutil"
+        }
+    }
+
+    private func localizedHardwareTier(_ tier: GraphicsHardwareTier) -> String {
+        switch tier {
+        case .low: return "Básico"
+        case .medium: return "Intermediário"
+        case .high: return "Alto"
+        }
+    }
+
+    private func localizedPspAF(_ raw: String) -> String {
+        switch raw {
+        case "auto": return "Automático"
+        case "off": return "Desativado"
+        default: return raw
+        }
+    }
+
+    private func localizedPspScaleLevel(_ raw: String) -> String {
+        switch raw {
+        case "auto": return "Automático"
+        case "1": return "Desativado (1x)"
+        default: return "\(raw)x"
+        }
+    }
+
+    private func localizedPspBloomHack(_ raw: String) -> String {
+        switch raw {
+        case "auto": return "Automático"
+        case "disabled": return "Desativado"
+        case "Safe": return "Seguro"
+        case "Balanced": return "Balanceado"
+        case "Aggressive": return "Agressivo"
+        default: return raw
+        }
+    }
 }
 
 struct ClassicDriveCloudSettingsView: View {
@@ -276,12 +374,13 @@ struct ClassicDriveCloudSettingsView: View {
             if !checkpoint.items.isEmpty {
                 Section("Jogos encontrados (\(checkpoint.items.count))") {
                     ForEach(checkpoint.items) { item in
+                        let supported = ClassicDriveSupport.isSupportedOnDevice(item)
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.title).font(.subheadline.weight(.semibold))
-                                Text("\(item.systemHint.isEmpty ? "Clássico" : item.systemHint.uppercased()) · \(item.downloadedLocalPath != nil ? "Disponível offline" : "Na nuvem")")
+                                Text("\(item.systemHint.isEmpty ? "Clássico" : item.systemHint.uppercased()) · \(item.downloadedLocalPath != nil ? "Disponível offline" : (supported ? "Na nuvem" : "Incompatível neste iPhone"))")
                                     .font(.caption)
-                                    .foregroundStyle(BrumTheme.muted)
+                                    .foregroundStyle(supported || item.downloadedLocalPath != nil ? BrumTheme.muted : .orange)
                                 if let err = item.downloadError, !err.isEmpty {
                                     Text(err).font(.caption2).foregroundStyle(.red)
                                 }
@@ -296,10 +395,16 @@ struct ClassicDriveCloudSettingsView: View {
                                 }
                                 .font(.caption.bold())
                             } else if item.downloadedLocalPath == nil {
-                                Button("Baixar") {
-                                    Task { await download(item: item) }
+                                if supported {
+                                    Button("Baixar") {
+                                        Task { await download(item: item) }
+                                    }
+                                    .font(.caption.bold())
+                                } else {
+                                    Text("Incompatível")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.orange)
                                 }
-                                .font(.caption.bold())
                             } else {
                                 Button("Jogar") {
                                     launchDownloaded(item: item)
@@ -355,6 +460,10 @@ struct ClassicDriveCloudSettingsView: View {
     }
 
     private func download(item: ClassicDriveGameItem) async {
+        guard ClassicDriveSupport.isSupportedOnDevice(item) else {
+            feedback = "Console incompatível com emulação nativa neste iPhone."
+            return
+        }
         do {
             let localURL = try await driveService.downloadGame(fileID: item.id)
             await pocket.refreshROMFolder()

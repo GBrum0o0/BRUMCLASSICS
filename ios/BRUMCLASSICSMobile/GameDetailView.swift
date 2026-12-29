@@ -27,7 +27,16 @@ struct GameDetailView: View {
                             Spacer()
                         }
                         Text(game.title).font(.system(size: 34, weight: .black)).foregroundStyle(BrumTheme.text)
-                        Text("\(game.platform.uppercased()) · \(game.genre.uppercased())").font(.caption.bold()).tracking(1).foregroundStyle(BrumTheme.primary)
+                        let metaParts = [game.platform, game.genre]
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                            .map { $0.uppercased() }
+                        if !metaParts.isEmpty {
+                            Text(metaParts.joined(separator: " · "))
+                                .font(.caption.bold())
+                                .tracking(1)
+                                .foregroundStyle(BrumTheme.primary)
+                        }
                         Text(game.description).font(.body).foregroundStyle(BrumTheme.muted)
                     }
                     HStack { DetailMetric(label: "TEMPO", value: game.playtimeLabel); DetailMetric(label: "CONQUISTAS", value: game.achievementsAvailable || game.allowsManualAchievements ? "\(game.achievementsCollected ?? 0)/\(game.achievementsTotal ?? 0)" : "INDISP."); DetailMetric(label: "STATUS", value: game.statusLabel) }
@@ -52,7 +61,6 @@ struct GameDetailView: View {
                     ])
                     HStack { Button(game.favorite ? "REMOVER FAVORITO" : "FAVORITAR") { Task { await store.setLibraryState(game: game, favorite: !game.favorite, wantToPlay: game.wantToPlay) } }; Button(game.wantToPlay ? "REMOVER DA LISTA" : "QUERO JOGAR") { Task { await store.setLibraryState(game: game, favorite: game.favorite, wantToPlay: !game.wantToPlay) } } }.font(.caption.bold()).foregroundStyle(BrumTheme.primary)
                     NotesSummary(notes: game.notes) { editNotes = true }
-                    if game.installed { Button("ABRIR B-CARD") { showBCard = true }.buttonStyle(PrimaryButtonStyle()) }
                     if game.achievementsAvailable || game.allowsManualAchievements { AchievementList(game: game) }
                 }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 32)
             }
@@ -120,7 +128,25 @@ struct DetailMetric: View {
 struct NotesSummary: View {
     let notes: Game.Notes; let edit: () -> Void
     var body: some View {
-        BrumCard { VStack(alignment: .leading, spacing: 12) { HStack { BrumSectionLabel(text: "ANOTAÇÕES"); Spacer(); Button("EDITAR", action: edit).font(.caption.bold()).foregroundStyle(BrumTheme.primary) }; note("ONDE PAREI", notes.whereStopped); note("OBJETIVOS", notes.objectives); note("DICAS", notes.tips); note("COMANDOS", notes.commands) } }
+        BrumCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    BrumSectionLabel(text: "ANOTAÇÕES")
+                    Spacer()
+                    Button("EDITAR", action: edit).font(.caption.bold()).foregroundStyle(BrumTheme.primary)
+                }
+                if notes.hasContent {
+                    note("ONDE PAREI", notes.whereStopped)
+                    note("OBJETIVOS", notes.objectives)
+                    note("DICAS", notes.tips)
+                    note("COMANDOS", notes.commands)
+                } else {
+                    Text("Nenhuma anotação registrada ainda. Toque em EDITAR para guardar onde parou, objetivos, dicas e comandos.")
+                        .font(.caption)
+                        .foregroundStyle(BrumTheme.muted)
+                }
+            }
+        }
     }
     @ViewBuilder private func note(_ label: String, _ value: String) -> some View { if !value.isEmpty { VStack(alignment: .leading, spacing: 3) { Text(label).font(.caption2.bold()).foregroundStyle(BrumTheme.primary); Text(value).font(.subheadline).foregroundStyle(BrumTheme.text) } } }
 }

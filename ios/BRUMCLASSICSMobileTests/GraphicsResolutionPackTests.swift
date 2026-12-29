@@ -107,5 +107,22 @@ final class GraphicsResolutionPackTests: XCTestCase {
         XCTAssertEqual(gcOrig.coreVariables["dolphin_efb_scale"], "1")
         XCTAssertEqual(gcOrig.coreVariables["dolphin_efb_scaled_copy"], "disabled")
         XCTAssertEqual(gcOrig.coreVariables["dolphin_disable_copy_filter"], "disabled")
+
+        let ndsAuto = pack.resolve(systemID: "nds", settings: GraphicsResolutionSettings(profile: .automatic), hardwareTier: .high)
+        XCTAssertEqual(ndsAuto.internalMultiplier, 1)
+        XCTAssertEqual(ndsAuto.coreVariables["system_core_override"], "Automatic")
+        XCTAssertEqual(ndsAuto.coreVariables["system_nds_bios_enable"], "ON")
+        XCTAssertNil(ndsAuto.coreVariables["melonds_opengl_resolution"])
+        XCTAssertNil(ndsAuto.coreVariables["desmume_internal_resolution"])
+
+        let saturnOrig = pack.resolve(systemID: "saturn", settings: GraphicsResolutionSettings(profile: .original), hardwareTier: .high)
+        XCTAssertEqual(saturnOrig.internalMultiplier, 1)
+        XCTAssertEqual(saturnOrig.coreVariables["beetle_saturn_horizontal_blend"], "disabled")
+        XCTAssertEqual(saturnOrig.coreVariables["beetle_saturn_mesh_transparency"], "disabled")
+        XCTAssertNil(saturnOrig.coreVariables["yabasanshiro_resolution_mode"])
+        XCTAssertNil(saturnOrig.coreVariables["kronos_resolution_mode"])
+
+        let saturnEnhanced = pack.resolve(systemID: "saturn", settings: GraphicsResolutionSettings(profile: .enhanced), hardwareTier: .high)
+        XCTAssertEqual(saturnEnhanced.coreVariables["beetle_saturn_mesh_transparency"], "enabled")
     }
 }

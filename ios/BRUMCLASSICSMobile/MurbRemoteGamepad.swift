@@ -268,11 +268,18 @@ enum MurbProtocol {
         case "snes": return "Super Nintendo"
         case "nes": return "NES"
         case "gba": return "Game Boy Advance"
+        case "gb": return "Game Boy"
+        case "gbc": return "Game Boy Color"
         case "ps1": return "PlayStation"
         case "ps2": return "PlayStation 2"
         case "psp": return "PSP"
         case "md": return "Mega Drive"
+        case "sms": return "Master System"
+        case "gg": return "Game Gear"
+        case "pce": return "PC Engine"
+        case "atari2600": return "Atari 2600"
         case "dreamcast": return "Dreamcast"
+        case "gamepad": return "Controle Universal PC (MURB)"
         default: return system.uppercased()
         }
     }
@@ -717,8 +724,35 @@ struct MurbRemoteGamepadLauncherSheet: View {
         ("ds", "Nintendo DS (2ª tela + toque)"),
         ("3ds", "Nintendo 3DS (Circle Pad + 2ª tela)"),
         ("wiiu", "Nintendo Wii U (GamePad)"),
+        ("wii", "Nintendo Wii"),
+        ("gamecube", "GameCube"),
+        ("n64", "Nintendo 64"),
+        ("snes", "Super Nintendo"),
+        ("nes", "NES"),
+        ("gba", "Game Boy Advance"),
+        ("gb", "Game Boy"),
+        ("gbc", "Game Boy Color"),
+        ("ps1", "PlayStation"),
+        ("ps2", "PlayStation 2"),
+        ("psp", "PSP"),
+        ("md", "Mega Drive"),
+        ("sms", "Master System"),
+        ("gg", "Game Gear"),
+        ("pce", "PC Engine"),
+        ("atari2600", "Atari 2600"),
+        ("dreamcast", "Dreamcast"),
         ("gamepad", "Controle Universal PC (MURB)")
     ]
+
+    private var safeSystemBinding: Binding<String> {
+        Binding(
+            get: {
+                let normalized = MurbProtocol.normalizeSystem(system)
+                return supportedSystems.contains(where: { $0.0 == normalized }) ? normalized : "gamepad"
+            },
+            set: { system = $0 }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -780,7 +814,7 @@ struct MurbRemoteGamepadLauncherSheet: View {
                         .keyboardType(.numberPad)
                     TextField("Token da sessão", text: $token)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    Picker("Perfil do console", selection: $system) {
+                    Picker("Perfil do console", selection: safeSystemBinding) {
                         ForEach(supportedSystems, id: \.0) { item in
                             Text(item.1).tag(item.0)
                         }
@@ -793,7 +827,7 @@ struct MurbRemoteGamepadLauncherSheet: View {
                             error = "Preencha IP válido, porta e token exibidos no computador."
                             return
                         }
-                        launch(MurbPairingPayload(host: cleanedIP, port: parsedPort, token: cleanedToken, system: system))
+                        launch(MurbPairingPayload(host: cleanedIP, port: parsedPort, token: cleanedToken, system: safeSystemBinding.wrappedValue))
                     }
                     if !error.isEmpty {
                         Text(error).font(.caption).foregroundStyle(.orange)
@@ -808,7 +842,8 @@ struct MurbRemoteGamepadLauncherSheet: View {
                     ip = saved.host
                     portText = String(saved.port)
                     token = saved.token
-                    system = saved.system
+                    let normalized = MurbProtocol.normalizeSystem(saved.system)
+                    system = supportedSystems.contains(where: { $0.0 == normalized }) ? normalized : "gamepad"
                 }
             }
             .sheet(isPresented: $scanning) {
@@ -1587,8 +1622,20 @@ private final class MurbRemotePadUIView: UIView {
 
     private func emit() {
         let buttonMask = activeButtonTouches.values.reduce(dpadMask, |)
-        let nativeWidth = MurbProtocol.normalizeSystem(system) == "3ds" ? 319.0 : 255.0
-        let nativeHeight = MurbProtocol.normalizeSystem(system) == "3ds" ? 239.0 : 191.0
+        let normalizedSystem = MurbProtocol.normalizeSystem(system)
+        let nativeWidth: Double
+        let nativeHeight: Double
+        switch normalizedSystem {
+        case "3ds":
+            nativeWidth = 319.0
+            nativeHeight = 239.0
+        case "wiiu":
+            nativeWidth = 853.0
+            nativeHeight = 479.0
+        default:
+            nativeWidth = 255.0
+            nativeHeight = 191.0
+        }
         let tx = screenTouchID == nil ? 0 : Int((screenTouchNormalized.x * nativeWidth).rounded())
         let ty = screenTouchID == nil ? 0 : Int((screenTouchNormalized.y * nativeHeight).rounded())
         let sx = Int((stickVector.x * 32767.0).rounded())
@@ -1887,12 +1934,6 @@ struct MyBrumControlView: View {
                             }
                             .buttonStyle(PrimaryButtonStyle())
                             .accessibilityIdentifier("mybrumcontrol-open-pad")
-
-                            Button("Reconectar") {
-                                launchTarget(target)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(BrumTheme.primary)
 
                             Button("Encerrar conexão") {
                                 activeTarget = nil

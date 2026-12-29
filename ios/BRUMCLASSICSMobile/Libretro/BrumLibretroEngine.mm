@@ -1298,7 +1298,8 @@ static void BrumAudioQueueOutput(void *context, AudioQueueRef queue, AudioQueueB
     // Keep the pinned WonderSwan X/Y cursor mapping stable for its two
     // separate virtual directional clusters.
     _variables[@"wswan_rotate_keymap"] = @"disabled";
-    _videoFilterMode = @"none";
+    NSString *savedFilter = [NSUserDefaults.standardUserDefaults stringForKey:[self liveVideoFilterDefaultsKey]];
+    _videoFilterMode = [self.class isSupportedVideoFilterMode:savedFilter] ? [savedFilter copy] : @"none";
     _screenLayers = [NSMutableArray array];
     _pixelFormat = BRUM_RETRO_PIXEL_FORMAT_0RGB1555;
     // FIT is the safe default; cropping is an explicit user choice.
@@ -1937,6 +1938,38 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
     _audioInterrupted = NO;
     // Foreground gameplay owns the audio session. Never clear a user/menu pause.
     [self updatePauseState];
+}
+
++ (BOOL)isSupportedVideoFilterMode:(NSString *)mode {
+    if (![mode isKindOfClass:NSString.class]) return NO;
+    static NSSet<NSString *> *supported = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        supported = [NSSet setWithObjects:@"none", @"sharp_bilinear", @"bilinear_subtle", @"cas_sharpen", @"edge_upscale_2x", @"crt_scanlines", @"lcd_grid", nil];
+    });
+    return [supported containsObject:mode];
+}
+
+- (NSString *)liveVideoFilterDefaultsKey {
+    NSString *sys = (_emulatedSystemID.length > 0) ? _emulatedSystemID.lowercaseString : @"default";
+    return [NSString stringWithFormat:@"BrumLiveVideoFilterMode_%@", sys];
+}
+
+- (void)setVideoFilterMode:(NSString *)videoFilterMode {
+    NSString *normalized = [self.class isSupportedVideoFilterMode:videoFilterMode] ? videoFilterMode : @"none";
+    // Before the view loads, a default "none" from host config should not override
+    // a live filter previously persisted via BrumQuickMenu for this system.
+    if (!self.isViewLoaded && [normalized isEqualToString:@"none"]) {
+        NSString *savedFilter = [NSUserDefaults.standardUserDefaults stringForKey:[self liveVideoFilterDefaultsKey]];
+        if ([self.class isSupportedVideoFilterMode:savedFilter]) {
+            _videoFilterMode = [savedFilter copy];
+            return;
+        }
+    }
+    _videoFilterMode = [normalized copy];
+    if (self.isViewLoaded) {
+        [self refreshVideoFilterPresentation];
+    }
 }
 
 - (void)refreshVideoFilterPresentation {
@@ -4515,6 +4548,7 @@ static NSInteger BrumMaxDimensionFromResolutionString(NSString *raw) {
                 NSString *mode = entry[@"mode"];
                 BOOL isSel = [host.videoFilterMode isEqualToString:mode];
                 [_stackView addArrangedSubview:[self menuRowWithTitle:entry[@"title"] selected:isSel enabled:YES destructive:NO action:^{
+                    [NSUserDefaults.standardUserDefaults setObject:mode forKey:[host liveVideoFilterDefaultsKey]];
                     host.videoFilterMode = mode;
                     [host refreshVideoFilterPresentation];
                     [host showStateStatus:[NSString stringWithFormat:@"FILTRO: %@", entry[@"title"]] error:NO];

@@ -204,6 +204,7 @@ enum ROMFolderScanner {
         case "segacd": return .segaCD
         case "ps1", "psx": return .playStation
         case "saturn": return .saturn
+        case "arcade", "mame", "fbneo": return .arcade
         case "a2600", "atari2600": return .atari2600
         case "psp", "ppsspp": return .playStationPortable
         case "dreamcast": return .dreamcast
