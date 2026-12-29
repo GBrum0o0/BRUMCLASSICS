@@ -18,12 +18,6 @@ struct CompanionTrackpadView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                PageHeader(
-                    kicker: "TRACKPAD & TECLADO",
-                    title: "Controle remoto.",
-                    subtitle: "Protótipo opt-in na rede local · controlado pelo computador."
-                )
-
                 BrumCard {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: "hand.raised.fill")
@@ -83,6 +77,7 @@ struct CompanionTrackpadView: View {
                     }
                     .buttonStyle(SecondaryButtonStyle())
                 }
+                .disabled(!store.remoteInputEnabled)
 
                 BrumSectionLabel(text: "ROLAGEM")
                 HStack(spacing: 10) {
@@ -257,6 +252,7 @@ struct CompanionTrackpadView: View {
             Task { await store.sendRemoteInput(["op": "scroll", "dx": dx, "dy": dy], preferWebSocket: true) }
         }
         .buttonStyle(SecondaryButtonStyle())
+        .disabled(!store.remoteInputEnabled)
     }
 
     private func keyButton(_ label: String, key: String) -> some View {
@@ -265,6 +261,7 @@ struct CompanionTrackpadView: View {
             Task { await store.sendRemoteInput(["op": "key", "key": key]) }
         }
         .buttonStyle(SecondaryButtonStyle())
+        .disabled(!store.remoteInputEnabled)
     }
 
     private func sendEphemeralText() {

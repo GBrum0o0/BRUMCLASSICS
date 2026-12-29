@@ -12,19 +12,52 @@ enum ROMArtworkRules {
         case "sfc", "smc": return "Nintendo_-_Super_Nintendo_Entertainment_System"
         case "n64", "z64", "v64": return "Nintendo_-_Nintendo_64"
         case "nds": return "Nintendo_-_Nintendo_DS"
-        case "md", "gen": return "Sega_-_Mega_Drive_-_Genesis"
+        case "3ds", "3dsx", "z3dsx", "cci", "zcci", "cxi", "zcxi": return "Nintendo_-_Nintendo_3DS"
+        case "rvz", "gcz", "gcm", "ciso": return "Nintendo_-_GameCube"
+        case "md", "gen", "smd": return "Sega_-_Mega_Drive_-_Genesis"
+        case "32x": return "Sega_-_32X"
         case "sms": return "Sega_-_Master_System_-_Mark_III"
         case "gg": return "Sega_-_Game_Gear"
+        case "cdi", "gdi": return "Sega_-_Dreamcast"
         case "pce": return "NEC_-_PC_Engine_-_TurboGrafx_16"
         case "neo": return "SNK_-_Neo_Geo"
+        case "ws": return "Bandai_-_WonderSwan"
+        case "wsc": return "Bandai_-_WonderSwan_Color"
+        case "a26": return "Atari_-_2600"
         case "cso": return "Sony_-_PlayStation_Portable"
         default: return nil
         }
     }
 
     static func repository(for rom: ROMFolderGame) -> String? {
-        if IntegratedEmulatorSupport.system(for: rom) == .playStationPortable {
-            return "Sony_-_PlayStation_Portable"
+        if let system = IntegratedEmulatorSupport.system(for: rom) {
+            switch system {
+            case .gameBoyAdvance: return "Nintendo_-_Game_Boy_Advance"
+            case .gameBoy: return "Nintendo_-_Game_Boy"
+            case .gameBoyColor: return "Nintendo_-_Game_Boy_Color"
+            case .nintendoEntertainmentSystem: return "Nintendo_-_Nintendo_Entertainment_System"
+            case .superNintendo: return "Nintendo_-_Super_Nintendo_Entertainment_System"
+            case .nintendo64: return "Nintendo_-_Nintendo_64"
+            case .nintendoDS: return "Nintendo_-_Nintendo_DS"
+            case .nintendo3DS: return "Nintendo_-_Nintendo_3DS"
+            case .gameCube: return "Nintendo_-_GameCube"
+            case .megaDrive: return "Sega_-_Mega_Drive_-_Genesis"
+            case .segaCD: return "Sega_-_Mega-CD_-_Sega_CD"
+            case .sega32X: return "Sega_-_32X"
+            case .saturn: return "Sega_-_Saturn"
+            case .dreamcast: return "Sega_-_Dreamcast"
+            case .masterSystem: return "Sega_-_Master_System_-_Mark_III"
+            case .gameGear: return "Sega_-_Game_Gear"
+            case .pcEngine: return "NEC_-_PC_Engine_-_TurboGrafx_16"
+            case .neoGeo: return "SNK_-_Neo_Geo"
+            case .wonderSwan: return "Bandai_-_WonderSwan"
+            case .wonderSwanColor: return "Bandai_-_WonderSwan_Color"
+            case .playStation: return "Sony_-_PlayStation"
+            case .playStationPortable: return "Sony_-_PlayStation_Portable"
+            case .playStation2: return "Sony_-_PlayStation_2"
+            case .atari2600: return "Atari_-_2600"
+            case .arcade: return "MAME"
+            }
         }
         return repository(filename: rom.filename)
     }
@@ -92,7 +125,7 @@ actor ROMArtworkCache {
         let task = Task<Index, Error> {
             let url = URL(string: "https://api.github.com/repos/libretro-thumbnails/\(repository)/git/trees/master?recursive=1")!
             var request = URLRequest(url: url)
-            request.setValue("BRUMCLASSICS-iOS/0.15.1", forHTTPHeaderField: "User-Agent")
+            request.setValue("BRUMCLASSICS-iOS/0.49.3", forHTTPHeaderField: "User-Agent")
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 12_000_000 else { throw URLError(.badServerResponse) }
             let tree = try JSONDecoder().decode(Tree.self, from: data)

@@ -1,12 +1,12 @@
 {
-  "version": "0.49.2",
-  "build": 86,
+  "version": "0.49.3",
+  "build": 87,
   "minimumIos": "16.0",
-  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.49.2",
-  "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.2/BRUMCLASSICS-MOVEL-IOS-0.49.2.ipa",
+  "buildUrl": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/tag/ios-v0.49.3",
+  "downloadURL": "https://github.com/GBrum0o0/BRUMCLASSICS/releases/download/ios-v0.49.3/BRUMCLASSICS-MOVEL-IOS-0.49.3.ipa",
   "notes": [
-    "Design system tátil com estilos de toque responsivos e feedback AppHaptics preparado em abas, filtros, favoritos, Tucho, B-Card, Trackpad e conquistas.",
-    "Transições suaves na RootView/GamingTabBar com preservação de estado das abas, reveal discreto na abertura e animações com matchedGeometryEffect e numericText no Companion e Gaming Mode.",
-    "Menu rápido pela logo em painel único escuro (sem duplo flicker, preservando a correção 0.48.1), toasts com fade, suspensão de UI durante gameplay e paridade completa com accessibilityReduceMotion."
+    "HUD de desempenho do Companion visível em todas as abas (Controle, Caderno e Moments) e Trackpad remoto com cabeçalho único e botões desabilitados quando bloqueado no PC.",
+    "Resolução e Filtros com troca automática para Personalizada ao editar opções, picker filtrado para os 24 sistemas com núcleo iOS, alinhamento SkyEmu/Beetle Saturn, persistência do filtro ao vivo no BrumQuickMenu e rótulos em português.",
+    "Detecção de Arcade/MAME/FBNeo em pastas, bloqueio consistente de downloads incompatíveis (PS2/Wii/Wii U) no Google Drive, confirmação ao salvar link murb://, suporte completo no picker MURB com coordenadas 16:9 no Wii U e melhorias de empty states, capas libretro-thumbnails e backup de Pokédex/Moments."
   ]
 }

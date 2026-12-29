@@ -717,6 +717,7 @@ final class AppStore: ObservableObject {
         } catch { message = error.localizedDescription }
     }
 
+    func reloadMoments() async { moments = await offline.loadMoments() }
     func updateMoment(_ moment: BrumMoment) async { try? await offline.updateMoment(moment); moments = await offline.loadMoments() }
     func removeMoment(_ moment: BrumMoment) async { try? await offline.removeMoment(moment); moments = await offline.loadMoments() }
     func momentImage(_ moment: BrumMoment) async -> UIImage? { guard let data = await offline.momentImage(moment) else { return nil }; return UIImage(data: data) }

@@ -470,6 +470,7 @@ struct ConflictCenterView: View {
 
 private struct PersonalUpdateCard: View {
     @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var pocket: PocketClassicsStore
     @Environment(\.openURL) private var openURL
     @State private var showMigrationBackup = false
 
@@ -536,7 +537,9 @@ private struct PersonalUpdateCard: View {
             }
         }
         .sheet(isPresented: $showMigrationBackup) {
-            SaveMigrationBackupSheet()
+            SaveMigrationBackupSheet {
+                await pocket.restore(force: true)
+            }
         }
     }
 

@@ -399,8 +399,8 @@ enum DirectSaveSyncOutcome: Sendable {
         let json = try JSONEncoder().encode(updated)
         try SecureStore.write(String(decoding: json, as: UTF8.self), account: Self.accountKey)
     }
-    func restore() async {
-        guard !loaded else { return }
+    func restore(force: Bool = false) async {
+        guard force || !loaded else { return }
         do {
             games = try await files.load()
             loaded = true
@@ -2120,7 +2120,7 @@ struct PocketSetupView: View {
                     Text("Em CLASSICS Everywhere, as ROMs de plataformas identificáveis abrem diretamente com o núcleo compatível. Atualizar vínculo continua disponível para formatos ambíguos e jogos já organizados em playlists. Para atualizar o PC, vincule o mesmo jogo e use a mesma conta; o launcher deve estar atualizado, aberto e na rede local. Não copiamos ROMs nem saves para o PC.")
                 }
             }
-            Section("5 · Horas offline do RetroArch") {
+            Section("\(showAccountSection ? 5 : 3) · Horas offline do RetroArch") {
                 Text("Recomendado para tempo preciso: no RetroArch, use Settings → Playlists → Save runtime log (aggregate): ON. Em Settings → Directory → Runtime Logs, confira a pasta usada e feche o conteúdo após jogar.")
                 Text("Selecione essa pasta no app Arquivos abaixo. Use os logs agregados (.lrtl), não pastas de um núcleo. Sem essa autorização, o BRUMCLASSICS+ registra automaticamente o período entre abrir o RetroArch e voltar ao app; esse tempo é uma contingência e pode incluir pausas no emulador.")
                 Button(pocket.runtimeConfigured ? "REAUTORIZAR PASTA DE LOGS" : "AUTORIZAR PASTA DE LOGS") { choosingRuntime = true }

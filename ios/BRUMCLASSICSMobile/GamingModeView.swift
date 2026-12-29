@@ -448,11 +448,16 @@ struct GamingModeView: View {
     }
 
     private func featuredDriveItem(for entry: GamingCatalogEntry) -> ClassicDriveGameItem? {
+        let candidate: ClassicDriveGameItem?
         switch entry {
-        case .local: return nil
-        case .computer(let game): return catalogSnapshot.matchedDriveByPCID[game.id]
-        case .cloud(let item): return item
+        case .local: candidate = nil
+        case .computer(let game): candidate = catalogSnapshot.matchedDriveByPCID[game.id]
+        case .cloud(let item): candidate = item
         }
+        guard let candidate, ClassicDriveSupport.isSupportedOnDevice(candidate) else {
+            return nil
+        }
+        return candidate
     }
 
     private func startOrCancelDriveDownload(_ item: ClassicDriveGameItem) {
@@ -465,6 +470,10 @@ struct GamingModeView: View {
                 }
                 await reloadDriveItems()
             }
+            return
+        }
+        guard ClassicDriveSupport.isSupportedOnDevice(item) else {
+            driveActionError = "Console incompatível com emulação nativa neste iPhone."
             return
         }
         driveActionError = ""
@@ -1625,7 +1634,9 @@ private struct GamingROMDetailView: View {
     }
     private var missingDriveItems: [ClassicDriveGameItem] {
         let localNames = Set(availableLocalDiscs.map { $0.filename.lowercased() })
-        return (unifiedSources?.driveItems ?? []).filter { !localNames.contains($0.name.lowercased()) }
+        return (unifiedSources?.driveItems ?? []).filter {
+            !localNames.contains($0.name.lowercased()) && ClassicDriveSupport.isSupportedOnDevice($0)
+        }
     }
     private var matchedDriveItemForActiveROM: ClassicDriveGameItem? {
         guard activeROM.relativePath.hasPrefix(ROMFolderScanner.drivePrefix) else { return nil }
@@ -1868,7 +1879,6 @@ private struct GamingROMDetailView: View {
                             Task { associationTarget = await pocket.ensureClassicRecord(for: activeROM) }
                         }
                     }.font(.caption.weight(.semibold)).foregroundStyle(BrumTheme.muted)
-                    if !actionMessage.isEmpty { Text(actionMessage).font(.caption).foregroundStyle(BrumTheme.muted) }
                     if !pocket.lastSaveSyncSummary.isEmpty && pocket.lastSaveSyncSummary != actionMessage {
                         Text(pocket.lastSaveSyncSummary).font(.caption).foregroundStyle(BrumTheme.muted)
                     }
@@ -1914,7 +1924,7 @@ private struct GamingROMDetailView: View {
         }
         .sheet(isPresented: $showLocalMultiplayer) {
             LocalMultiplayerSheet(
-                gameTitle: rom.title,
+                gameTitle: activeROM.title,
                 pcAvailable: store.connection == .online,
                 phoneCoopAvailable: installedCore != nil,
                 onStartPhoneCoop: { virtualPort in
@@ -2057,6 +2067,11 @@ private struct GamingGameTile: View {
     let openDetails: () -> Void
     let onDownload: () -> Void
 
+    private var supportedDriveItem: ClassicDriveGameItem? {
+        guard let driveItem, ClassicDriveSupport.isSupportedOnDevice(driveItem) else { return nil }
+        return driveItem
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
@@ -2067,7 +2082,7 @@ private struct GamingGameTile: View {
                     GameCoverView(game: game, cornerRadius: 11).aspectRatio(0.72, contentMode: .fit)
                 }
                 .buttonStyle(BrumCardButtonStyle())
-                if let driveItem {
+                if let driveItem = supportedDriveItem {
                     Button {
                         AppHaptics.select()
                         onDownload()
@@ -2100,9 +2115,9 @@ private struct GamingGameTile: View {
                     Text(game.title).font(.subheadline.bold()).foregroundStyle(BrumTheme.text).lineLimit(2).multilineTextAlignment(.leading)
                     Text(isDownloading
                          ? GamingModePresentation.downloadingAvailabilityLabel
-                         : (driveItem != nil ? "\(GamingModePresentation.computerAvailabilityLabel) · Drive" : GamingModePresentation.computerAvailabilityLabel))
+                         : (supportedDriveItem != nil ? "\(GamingModePresentation.computerAvailabilityLabel) · Drive" : GamingModePresentation.computerAvailabilityLabel))
                         .font(.caption2.bold())
-                        .foregroundStyle(isDownloading ? Color.orange : (driveItem != nil ? Color.cyan : BrumTheme.muted))
+                        .foregroundStyle(isDownloading ? Color.orange : (supportedDriveItem != nil ? Color.cyan : BrumTheme.muted))
                 }
             }
             .buttonStyle(BrumCardButtonStyle())
@@ -2652,7 +2667,12 @@ private struct GamingGameView: View {
                         }
                     }
                     if let driveItem = activeDriveItem {
-                        if let downloadedROM {
+                        let driveSupported = ClassicDriveSupport.isSupportedOnDevice(driveItem)
+                        if !driveSupported && downloadedROM == nil {
+                            Text("Console sem emulação nativa neste iPhone; o download local do Google Drive fica desativado.")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        } else if let downloadedROM {
                             Button {
                                 launchDownloadedROM = true
                             } label: {
@@ -2857,6 +2877,10 @@ private struct GamingGameView: View {
     }
 
     private func startMatchedDriveDownload(_ item: ClassicDriveGameItem) {
+        guard ClassicDriveSupport.isSupportedOnDevice(item) else {
+            launchState = "Console incompatível com emulação nativa neste iPhone."
+            return
+        }
         downloadingDrive = true
         driveProgress = nil
         launchState = "Baixando \(item.title) do Google Drive…"

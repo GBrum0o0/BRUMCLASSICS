@@ -11,18 +11,34 @@ struct BCardLibraryView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Envie um cartão ao computador para iniciar um jogo instalado.").foregroundStyle(BrumTheme.muted)
                 Picker("Categoria", selection: $segment) { Text("JOGOS").tag("Jogos"); Text("CLASSICS").tag("Classics") }.pickerStyle(.segmented)
-                LazyVGrid(columns: columns, spacing: 20) {
-                    ForEach(games) { game in
-                        Button {
-                            AppHaptics.select()
-                            selected = game
-                        } label: {
-                            VStack(alignment: .leading) {
-                                GameCoverView(game: game).aspectRatio(0.72, contentMode: .fit)
-                                Text(game.title).font(.subheadline.bold()).foregroundStyle(BrumTheme.text).lineLimit(2)
-                            }
+                if games.isEmpty {
+                    BrumCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Nenhum jogo disponível para B-CARD", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(BrumTheme.text)
+                            Text(segment == "Classics"
+                                 ? "Jogos CLASSICS instalados no computador pareado aparecerão aqui para envio rápido via B-CARD."
+                                 : "Jogos instalados no computador pareado aparecerão aqui. Conecte o iPhone ao PC em Perfil para sincronizar sua biblioteca.")
+                                .font(.caption)
+                                .foregroundStyle(BrumTheme.muted)
                         }
-                        .buttonStyle(BrumCardButtonStyle())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    LazyVGrid(columns: columns, spacing: 20) {
+                        ForEach(games) { game in
+                            Button {
+                                AppHaptics.select()
+                                selected = game
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    GameCoverView(game: game).aspectRatio(0.72, contentMode: .fit)
+                                    Text(game.title).font(.subheadline.bold()).foregroundStyle(BrumTheme.text).lineLimit(2)
+                                }
+                            }
+                            .buttonStyle(BrumCardButtonStyle())
+                        }
                     }
                 }
             }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 32)

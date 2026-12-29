@@ -1,6 +1,8 @@
 # Atualizações no iPhone com SideStore
 
-O BRUMCLASSICS+ iOS oferece suporte a **atualizações diretamente no iPhone via SideStore**, mantendo também a instalação tradicional de `.ipa` via **Sideloadly**.
+O BRUMCLASSICS+ iOS oferece suporte a **atualizações diretamente no iPhone via SideStore**, mantendo também a instalação tradicional de `.ipa` via **Sideloadly** e pelo **Brum iOS Bridge** no PC.
+
+> **Nota sobre o fluxo no aplicativo (a partir da `0.34.0`):** os antigos botões in-app do SideStore em **Perfil → Atualização no iPhone** foram substituídos pelo fluxo integrado **Brum iOS Bridge** no BRUMCLASSICS Desktop. O feed JSON oficial do SideStore abaixo continua publicado e atualizado automaticamente a cada release `ios-v*` para quem optar por atualizar pelo SideStore.
 
 ## Endereço oficial da fonte SideStore
 
@@ -18,7 +20,7 @@ Para que o SideStore assine e atualize aplicativos no iPhone sem depender de PC 
 
 1. No computador, instale o **SideStore** no iPhone usando o **AltServer / Jitterbugpair** (ou ferramenta recomendada na documentação atual do SideStore) para gerar o **arquivo de pareamento** do aparelho com a sua conta Apple.
 2. No iPhone, instale o **StosVPN** (App Store oficial, listado na documentação do SideStore) e mantenha-o disponível para criar a conexão de loopback local quando for atualizar ou renovar assinaturas.
-3. No SideStore, importe o arquivo de pareamento gerado e toque em **Sources → +**, colando a URL oficial acima (ou toque em **Abrir fonte oficial no SideStore** dentro de **Perfil → Atualização no iPhone** no BRUMCLASSICS+).
+3. No SideStore, importe o arquivo de pareamento gerado e toque em **Sources → +**, colando a URL oficial acima.
 
 Depois dessa configuração inicial, consultar atualizações e instalar novas versões `ios-v*` do BRUMCLASSICS+ é feito pelo próprio iPhone com o **StosVPN** ativado e acesso à internet.
 

@@ -211,9 +211,9 @@ public final class GraphicsResolutionPack {
         entry3D("jaguar", "Atari Jaguar", "4:3", maxMultiplier: 1, heavy: false),
         entry3D("ps1", "PlayStation 1", "4:3", maxMultiplier: 4, heavy: false),
         entry3D("n64", "Nintendo 64", "4:3", maxMultiplier: 4, heavy: true),
-        entry3D("saturn", "Sega Saturn", "4:3", maxMultiplier: 3, heavy: true),
+        entry3D("saturn", "Sega Saturn", "4:3", maxMultiplier: 1, heavy: true),
         entry3D("dreamcast", "Dreamcast", "4:3", maxMultiplier: 4, heavy: true),
-        entry3D("nds", "Nintendo DS", "4:3 (Dual)", handheld: true, maxMultiplier: 4, heavy: false),
+        entry3D("nds", "Nintendo DS", "4:3 (Dual)", handheld: true, maxMultiplier: 1, heavy: false),
         entry3D("psp", "PlayStation Portable (PSP)", "16:9", handheld: true, maxMultiplier: 3, heavy: true),
         entry3D("n3ds", "Nintendo 3DS", "5:3 / 4:3", handheld: true, maxMultiplier: 3, heavy: true),
         entry3D("gamecube", "GameCube", "4:3", maxMultiplier: 3, heavy: true),
@@ -452,8 +452,8 @@ public final class GraphicsResolutionPack {
             ]
         case "nds":
             return [
-                "melonds_opengl_resolution": "\(m)x native (\(256 * m)x\(192 * m))",
-                "desmume_internal_resolution": "\(256 * m)x\(192 * m)"
+                "system_core_override": "Automatic",
+                "system_nds_bios_enable": "ON"
             ]
         case "ps1":
             return [
@@ -474,8 +474,8 @@ public final class GraphicsResolutionPack {
             ]
         case "saturn":
             return [
-                "yabasanshiro_resolution_mode": m == 1 ? "original" : "\(m)x",
-                "kronos_resolution_mode": m == 1 ? "original" : "\(m)x"
+                "beetle_saturn_horizontal_blend": "disabled",
+                "beetle_saturn_mesh_transparency": (profile == .enhanced || m > 1) ? "enabled" : "disabled"
             ]
         case "gamecube", "wii":
             return [

@@ -227,6 +227,11 @@ struct CompanionView: View {
                         onOpenSwitch: { gamePickerOpen = true }
                     )
 
+                    if telemetryExpanded {
+                        PerformancePanel(nowUptime: telemetryNowUptime)
+                            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    }
+
                     CompanionModeBar(
                         selected: $workspaceTab,
                         notesBadge: notesModeBadge,
@@ -276,11 +281,6 @@ struct CompanionView: View {
     @ViewBuilder
     private var controlWorkspace: some View {
         commandDeck
-
-        if telemetryExpanded {
-            PerformancePanel(nowUptime: telemetryNowUptime)
-                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-        }
 
         if let game = store.activeGame {
             quickNotePreviewCard(game: game)

@@ -217,27 +217,43 @@ enum SaveMigrationBackupService {
         for part in parts where part.isEmpty || part == "." || part == ".." {
             return false
         }
-        return path.hasPrefix("IntegratedEmulator/Saves/") || (path.hasPrefix("ClassicsEverywhere/") && path.hasSuffix(".json") && parts.count == 2)
+        return path.hasPrefix("IntegratedEmulator/Saves/")
+            || (path.hasPrefix("ClassicsEverywhere/") && path.hasSuffix(".json") && parts.count == 2)
+            || path.hasPrefix("Extensions/brum.ext.pokedex/")
+            || path.hasPrefix("BRUMCLASSICS/moments/")
     }
 
-    private static func collectSourceFiles(in supportDirectory: URL, fileManager: FileManager) -> [(relativePath: String, url: URL)] {
-        var collected: [(relativePath: String, url: URL)] = []
-
-        let savesRoot = supportDirectory.appendingPathComponent("IntegratedEmulator/Saves", isDirectory: true)
+    private static func appendTree(
+        under rootURL: URL,
+        prefix: String,
+        into collected: inout [(relativePath: String, url: URL)],
+        fileManager: FileManager
+    ) {
         if let enumerator = fileManager.enumerator(
-            at: savesRoot,
+            at: rootURL,
             includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         ) {
             for case let fileURL as URL in enumerator {
                 let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard values?.isSymbolicLink != true, values?.isRegularFile == true else { continue }
-                let rel = "IntegratedEmulator/Saves/" + relativeSubpath(from: savesRoot, to: fileURL)
+                let rel = prefix + relativeSubpath(from: rootURL, to: fileURL)
                 if isSafeRelativePath(rel) {
                     collected.append((rel, fileURL))
                 }
             }
         }
+    }
+
+    private static func collectSourceFiles(in supportDirectory: URL, fileManager: FileManager) -> [(relativePath: String, url: URL)] {
+        var collected: [(relativePath: String, url: URL)] = []
+
+        appendTree(
+            under: supportDirectory.appendingPathComponent("IntegratedEmulator/Saves", isDirectory: true),
+            prefix: "IntegratedEmulator/Saves/",
+            into: &collected,
+            fileManager: fileManager
+        )
 
         let classicsRoot = supportDirectory.appendingPathComponent("ClassicsEverywhere", isDirectory: true)
         if let topEntries = try? fileManager.contentsOfDirectory(
@@ -256,6 +272,19 @@ enum SaveMigrationBackupService {
                 }
             }
         }
+
+        appendTree(
+            under: supportDirectory.appendingPathComponent("Extensions/brum.ext.pokedex", isDirectory: true),
+            prefix: "Extensions/brum.ext.pokedex/",
+            into: &collected,
+            fileManager: fileManager
+        )
+        appendTree(
+            under: supportDirectory.appendingPathComponent("BRUMCLASSICS/moments", isDirectory: true),
+            prefix: "BRUMCLASSICS/moments/",
+            into: &collected,
+            fileManager: fileManager
+        )
 
         return collected.sorted { $0.relativePath < $1.relativePath }
     }
@@ -302,6 +331,7 @@ enum SaveMigrationBackupService {
 struct SaveMigrationBackupSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: AppStore
+    var onRestored: (() async -> Void)? = nil
 
     @State private var summary = SaveMigrationSummary(fileCount: 0, totalBytes: 0)
     @State private var pickingExportFolder = false
@@ -317,7 +347,7 @@ struct SaveMigrationBackupSheet: View {
                 Section("Saves locais detectados") {
                     LabeledContent("Arquivos de save/vínculo", value: "\(summary.fileCount)")
                     LabeledContent("Tamanho total", value: ByteCountFormatter.string(fromByteCount: summary.totalBytes, countStyle: .file))
-                    Text("Inclui saves nativos em IntegratedEmulator/Saves (inclusive PSP/SAVEDATA) e vínculos JSON locais em ClassicsEverywhere. Tokens e senhas do Keychain não são exportados.")
+                    Text("Inclui saves nativos em IntegratedEmulator/Saves (inclusive PSP/SAVEDATA), vínculos JSON locais em ClassicsEverywhere, coleção Pokédex Universal e BRUMMOMENTS quando existirem. Tokens e senhas do Keychain não são exportados.")
                         .font(.caption)
                         .foregroundStyle(BrumTheme.muted)
                 }
@@ -439,6 +469,11 @@ struct SaveMigrationBackupSheet: View {
             let result = try SaveMigrationBackupService.restoreBackup(from: folder, into: support)
             feedback = "Restaurados \(result.restoredCount) arquivo(s) verificados."
             reloadSummary()
+            Task {
+                await onRestored?()
+                await store.reloadMoments()
+                NotificationCenter.default.post(name: .brumPokedexCollectionUpdated, object: nil)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

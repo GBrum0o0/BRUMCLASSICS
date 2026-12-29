@@ -20,7 +20,7 @@ enum BridgeError: LocalizedError, Equatable {
         case .notPaired: return "Conecte este iPhone ao launcher primeiro."
         case .invalidPairing: return "QR Code de pareamento inválido ou expirado."
         case .unreachable: return "Launcher não encontrado. Confirme o Wi-Fi e abra Configurações → MÓVEL no computador."
-        case .requestTimedOut: return "O PC demorou a responder ao Save Sync PSP. A partida local foi preservada e será tentada novamente; isso não significa que o pareamento foi perdido."
+        case .requestTimedOut: return "O PC demorou a responder à solicitação. A partida local foi preservada e a sincronização será tentada novamente; isso não significa que o pareamento foi perdido."
         case .unauthorized: return "A autorização deste iPhone foi revogada. Faça um novo pareamento."
         case .invalidCertificate: return "A identidade segura do launcher não corresponde ao QR Code."
         case .conflict: return "As anotações mudaram no launcher. Escolha qual versão manter."
