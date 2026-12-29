@@ -1,0 +1,14 @@
+BRUM CLASSICS — INTRO V8 / CRÉDITOS MUSICAIS
+
+A trilha da introdução V8 é uma composição e um arranjo originais preparados
+para o BRUM CLASSICS. A direção lúdica é uma referência conceitual de linguagem;
+não contém música, melodia, gravação ou efeito sonoro copiado da Nintendo.
+
+Instrumentos virtuais utilizados na renderização: GeneralUser GS v2.0.3,
+de S. Christian Collins (Chris), sob GeneralUser GS License v2.0.
+Site do autor: https://schristiancollins.com/generaluser/
+A licença fornecida pelo autor acompanha o aplicativo em
+GeneralUser-GS-LICENSE.txt e permite a criação musical privada ou comercial.
+
+O aplicativo distribui apenas a introdução audiovisual renderizada.
+O banco SoundFont e os arquivos de produção não integram este pacote.

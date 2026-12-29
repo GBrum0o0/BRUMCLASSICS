@@ -15,6 +15,7 @@ import android.util.LruCache;
 import android.util.AtomicFile;
 
 import com.brumclassics.mobile.BuildConfig;
+import com.brumclassics.mobile.classics.SecureSecretStore;
 import com.brumclassics.mobile.emulation.IntegratedEmulatorLaunch;
 import com.brumclassics.mobile.emulation.NativeAutoSaveQueue;
 import com.brumclassics.mobile.emulation.NativeSaveSync;
@@ -958,6 +959,9 @@ public final class BridgeClient {
     private final File artworkDirectory;
     private final File companionOutboxFile;
     private final File libraryStateOutboxFile;
+    private final SecureSecretStore secretStore;
+    private static final Object BRIDGE_TOKEN_LOCK = new Object();
+    public static final String SECURE_BRIDGE_TOKEN_KEY = "bridge_bearer_token";
     private volatile Listener listener;
     private volatile HttpURLConnection eventConnection;
 
@@ -965,6 +969,7 @@ public final class BridgeClient {
         this.context = context.getApplicationContext();
         this.listener = listener;
         preferences = context.getSharedPreferences("brum_bridge", Context.MODE_PRIVATE);
+        secretStore = new SecureSecretStore(this.context);
         snapshotFile = new File(context.getFilesDir(), "launcher-library-cache.json");
         artworkDirectory = new File(context.getFilesDir(), "launcher-artwork");
         companionOutboxFile = new File(context.getFilesDir(), "companion-note-outbox.json");
@@ -985,9 +990,49 @@ public final class BridgeClient {
         executor.execute(() -> migrateLegacyArtworkCache(new File(context.getCacheDir(), "launcher-artwork")));
     }
 
+    public static String readBridgeToken(Context context) {
+        if (context == null) return "";
+        Context app = context.getApplicationContext();
+        return readBridgeToken(
+                new SecureSecretStore(app),
+                app.getSharedPreferences("brum_bridge", Context.MODE_PRIVATE));
+    }
+
+    public static String readBridgeToken(SecureSecretStore secretStore, SharedPreferences bridgePreferences) {
+        if (secretStore == null || bridgePreferences == null) return "";
+        synchronized (BRIDGE_TOKEN_LOCK) {
+            String secure = secretStore.get(SECURE_BRIDGE_TOKEN_KEY);
+            if (secure != null && !secure.isEmpty()) {
+                if (bridgePreferences.contains("token")) {
+                    bridgePreferences.edit().remove("token").apply();
+                }
+                return secure;
+            }
+            String legacy = bridgePreferences.getString("token", "");
+            if (legacy != null && !legacy.isEmpty()) {
+                try {
+                    secretStore.put(SECURE_BRIDGE_TOKEN_KEY, legacy);
+                    String verified = secretStore.get(SECURE_BRIDGE_TOKEN_KEY);
+                    if (legacy.equals(verified)) {
+                        bridgePreferences.edit().remove("token").apply();
+                        return legacy;
+                    }
+                } catch (Exception ignored) {
+                    // Keep legacy value if Keystore write fails so pairing is not lost.
+                }
+                return legacy;
+            }
+            return "";
+        }
+    }
+
+    private String bridgeToken() {
+        return readBridgeToken(secretStore, preferences);
+    }
+
     public boolean isConfigured() {
         return !preferences.getString("host", "").isEmpty()
-            && !preferences.getString("token", "").isEmpty()
+            && !bridgeToken().isEmpty()
             && !preferences.getString("tls_pin", "").isEmpty();
     }
 
@@ -1006,7 +1051,7 @@ public final class BridgeClient {
             int generation = companionPairingGeneration.get();
             if (!isConfigured() || companionSwitchCapabilityGeneration != generation) return null;
             return new CompanionSwitchSession(generation, preferences.getString("tls_pin", ""),
-                preferences.getString("token", ""), preferences.getInt("port", 46991));
+                bridgeToken(), preferences.getInt("port", 46991));
         }
     }
 
@@ -1326,12 +1371,13 @@ public final class BridgeClient {
                         companionSwitchCapabilityGeneration = -1;
                         remoteTrackpadCapabilityGeneration = -1;
                         remoteInputEnabled = false;
+                        secretStore.put(SECURE_BRIDGE_TOKEN_KEY, token);
                         preferences.edit()
                                 .putString("host", host)
                                 .putString("alternate_hosts", android.text.TextUtils.join(",", safeAlternates))
                                 .putString(PREF_ACTIVE_HOST, host)
                                 .putInt("port", port)
-                                .putString("token", token)
+                                .remove("token")
                                 .putString("tls_pin", pin)
                                 .apply();
                     }
@@ -2169,6 +2215,7 @@ public final class BridgeClient {
             companionSwitchCapabilityGeneration = -1;
             remoteTrackpadCapabilityGeneration = -1;
             remoteInputEnabled = false;
+            secretStore.remove(SECURE_BRIDGE_TOKEN_KEY);
             preferences.edit().clear().apply();
         }
     }
@@ -2202,7 +2249,7 @@ public final class BridgeClient {
         connection.setUseCaches(false);
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("User-Agent", USER_AGENT);
-        if (authenticated) connection.setRequestProperty("Authorization", "Bearer " + preferences.getString("token", ""));
+        if (authenticated) connection.setRequestProperty("Authorization", "Bearer " + bridgeToken());
     }
 
     private interface EndpointCall<T> {

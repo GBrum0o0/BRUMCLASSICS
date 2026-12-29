@@ -36,6 +36,7 @@ public final class PspSaveSyncClient {
         public final String message;
         AutomaticResult(boolean completed, String message) { this.completed = completed; this.message = message; }
     }
+    private final Context appContext;
     private final SharedPreferences preferences;
     private final NativePspSaveTransfer local;
     private final String endpoint;
@@ -43,20 +44,21 @@ public final class PspSaveSyncClient {
     public String fingerprint() { return pairedPin; }
     public boolean isCurrentPairing() {
         return !pairedPin.isEmpty() && !pairedToken.isEmpty() && pairedPin.equals(preferences.getString("tls_pin", "")) &&
-                pairedToken.equals(preferences.getString("token", ""));
+                pairedToken.equals(BridgeClient.readBridgeToken(appContext));
     }
     PspSaveSyncClient(Context context, SharedPreferences preferences, String endpoint) throws IOException {
+        this.appContext = context.getApplicationContext();
         this.preferences = preferences; this.endpoint = endpoint;
-        pairedPin = preferences.getString("tls_pin", ""); pairedToken = preferences.getString("token", "");
+        pairedPin = preferences.getString("tls_pin", ""); pairedToken = BridgeClient.readBridgeToken(appContext);
         // Android may expose its own app-data directory through a system alias (/data/user/0).
         // Resolve that trusted base only; links below it remain forbidden by the transfer helper.
         File appFiles = context.getFilesDir().getCanonicalFile();
         local = new NativePspSaveTransfer(new File(appFiles, "integrated-emulator/saves/psp/PSP/SAVEDATA"),
-                () -> !pairedPin.equals(preferences.getString("tls_pin", "")) || !pairedToken.equals(preferences.getString("token", "")));
+                () -> !pairedPin.equals(preferences.getString("tls_pin", "")) || !pairedToken.equals(BridgeClient.readBridgeToken(appContext)));
     }
     private void current(Session s) throws Exception {
         if (Thread.currentThread().isInterrupted()) throw new IOException("Save Sync PSP interrompido; tentativa pendente preservada.");
-        if (!s.fingerprint.equals(preferences.getString("tls_pin", "")) || !s.token.equals(preferences.getString("token", "")) ||
+        if (!s.fingerprint.equals(preferences.getString("tls_pin", "")) || !s.token.equals(BridgeClient.readBridgeToken(appContext)) ||
                 s.token.isEmpty() || s.fingerprint.isEmpty()) throw new IOException("O pareamento mudou. Abra a sincronização PSP novamente.");
     }
     private String query(Session s) throws Exception {

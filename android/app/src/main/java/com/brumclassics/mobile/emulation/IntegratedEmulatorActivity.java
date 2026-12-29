@@ -189,7 +189,10 @@ public final class IntegratedEmulatorActivity extends Activity {
             SharedPreferences prefs = getSharedPreferences("brum_mobile_prefs", MODE_PRIVATE);
             virtualHapticsEnabled = prefs.getBoolean("virtual_haptics", true);
             autoHideWithController = prefs.getBoolean("auto_hide_pad_with_controller", false);
-            if (prefs.getBoolean("default_fill_display", false)) emulatorView.toggleFillDisplay();
+            boolean stretchDisplay = !graphicsConfig.preserveAspectRatio
+                || GraphicsResolutionRules.SCALE_STRETCH.equals(graphicsConfig.scaleMode)
+                || prefs.getBoolean("default_fill_display", false);
+            if (stretchDisplay && !emulatorView.fillsDisplay()) emulatorView.toggleFillDisplay();
             setContentView(buildInterface());
             syncControllerOverlay(false);
             configureRetroAchievementsRuntime(bridge);
@@ -207,14 +210,19 @@ public final class IntegratedEmulatorActivity extends Activity {
         return !new File(azaharSysdata, "aes_keys.txt").isFile() && !new File(sysRoot, "aes_keys.txt").isFile();
     }
 
+    private void updateStatusBanner(String rawText) {
+        if (statusBanner == null) return;
+        String text = rawText == null ? "" : rawText;
+        statusBanner.setText(text);
+        statusBanner.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     private void configureRetroAchievementsRuntime(BrumCoreBridge bridge) {
         if (bridge == null || launch == null) return;
         final boolean missing3dsKeys = isMissing3dsKeys();
         int consoleId = RetroAchievementsConsole.idForSystem(launch.systemId);
         if (consoleId <= 0) {
-            if (statusBanner != null) {
-                statusBanner.setText(BrumAchievementModel.formatStatusBanner(launch.coreDisplayName, launch.systemId, launch.retroAchievementsGameId, "unsupported", missing3dsKeys));
-            }
+            updateStatusBanner(BrumAchievementModel.formatStatusBanner(launch.coreDisplayName, launch.systemId, launch.retroAchievementsGameId, "unsupported", missing3dsKeys));
             return;
         }
         com.brumclassics.mobile.classics.SecureSecretStore secrets = new com.brumclassics.mobile.classics.SecureSecretStore(this);
@@ -247,7 +255,7 @@ public final class IntegratedEmulatorActivity extends Activity {
                 activeRaTotal = totalAchievements;
                 runOnUiThread(() -> {
                     if (closing || statusBanner == null) return;
-                    statusBanner.setText(BrumAchievementModel.formatStatusBanner(
+                    updateStatusBanner(BrumAchievementModel.formatStatusBanner(
                         launch.coreDisplayName, launch.systemId, activeRaGameId, state, missing3dsKeys, unlockedCount, totalAchievements
                     ));
                 });

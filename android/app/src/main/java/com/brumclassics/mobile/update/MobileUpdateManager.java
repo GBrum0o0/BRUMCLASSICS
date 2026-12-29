@@ -10,6 +10,8 @@ import android.provider.Settings;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import com.brumclassics.mobile.classics.SecureSecretStore;
+import com.brumclassics.mobile.sync.BridgeClient;
 import com.brumclassics.mobile.sync.PinnedTls;
 import com.brumclassics.mobile.BuildConfig;
 
@@ -29,7 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class MobileUpdateManager {
     public static final String CURRENT_VERSION = BuildConfig.VERSION_NAME;
     public static final String DISPLAY_VERSION = CURRENT_VERSION;
-    private static final String RELEASES = "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases?per_page=20";
+    private static final String RELEASES = "https://api.github.com/repos/GBrum0o0/BRUMCLASSICS/releases?per_page=100";
     private static final long CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L;
     private static final long MAX_APK_BYTES = 250L * 1024L * 1024L;
 
@@ -54,6 +56,7 @@ public final class MobileUpdateManager {
     private final Listener listener;
     private final SharedPreferences updatePreferences;
     private final SharedPreferences bridgePreferences;
+    private final SecureSecretStore secretStore;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean active = new AtomicBoolean(false);
     private volatile UpdateInfo available;
@@ -64,6 +67,7 @@ public final class MobileUpdateManager {
         this.listener = listener;
         this.updatePreferences = context.getSharedPreferences("brum_mobile_updates", Context.MODE_PRIVATE);
         this.bridgePreferences = context.getSharedPreferences("brum_bridge", Context.MODE_PRIVATE);
+        this.secretStore = new SecureSecretStore(this.context);
     }
 
     public UpdateInfo availableUpdate() { return available; }
@@ -239,11 +243,15 @@ public final class MobileUpdateManager {
         connection.setInstanceFollowRedirects(!authenticated); connection.setUseCaches(false);
         connection.setRequestProperty("Accept", "application/vnd.github+json, application/vnd.android.package-archive, application/json");
         connection.setRequestProperty("User-Agent", "BRUMCLASSICS-MOVEL/" + CURRENT_VERSION + " Android");
-        if (authenticated) connection.setRequestProperty("Authorization", "Bearer " + bridgePreferences.getString("token", ""));
+        if (authenticated) connection.setRequestProperty("Authorization", "Bearer " + bridgeToken());
         return connection;
     }
 
-    private boolean bridgeConfigured() { return !bridgePreferences.getString("host", "").isEmpty() && !bridgePreferences.getString("token", "").isEmpty() && !bridgePreferences.getString("tls_pin", "").isEmpty(); }
+    private String bridgeToken() {
+        return BridgeClient.readBridgeToken(secretStore, bridgePreferences);
+    }
+
+    private boolean bridgeConfigured() { return !bridgePreferences.getString("host", "").isEmpty() && !bridgeToken().isEmpty() && !bridgePreferences.getString("tls_pin", "").isEmpty(); }
     private String baseUrl() { return "https://" + bridgePreferences.getString("host", "") + ":" + bridgePreferences.getInt("port", 46991); }
     private boolean allowedLocalUrl(String value) { return value != null && value.startsWith(baseUrl() + "/v1/mobile-update"); }
     private boolean allowedGitHubUrl(String value) {
