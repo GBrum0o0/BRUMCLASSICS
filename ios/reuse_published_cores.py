@@ -28,7 +28,9 @@ CORES = tuple(name + "_libretro_ios.dylib" for name in (
 ))
 INPUTS = (
     "ios/build-heavy-experimental.sh", "ios/build-arcade-experimental.sh", "ios/build-ios.sh",
-    "ios/prepare_ppsspp_assets.py", "ios/patches", "ios/licenses", "LICENSES",
+    "ios/prepare_ppsspp_assets.py", "ios/patches", "ios/licenses",
+    "LICENSES/GPL-3.0.txt", "LICENSES/rcheevos-LICENSE.txt",
+    "LICENSES/PokeAPI-LICENSE.txt", "LICENSES/POKEDEX-NOTICES.txt",
     "shared/brum-core/libretro_shim", "ios/package_ipa.py", "ios/validate_ipa.py",
     "ios/BRUMCLASSICSMobile/BRUMCLASSICSMobile-Bridging-Header.h",
 )
